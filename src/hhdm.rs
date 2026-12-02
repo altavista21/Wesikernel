@@ -87,20 +87,20 @@ pub fn offset() -> Option<u64> {
     (value != 0).then_some(value)
 }
 
-/// Converts one described physical byte to its HHDM virtual address.
+/// Converts one byte in a Limine-mapped physical region to its HHDM virtual address.
 pub fn physical_to_virtual(physical_address: u64) -> Result<u64, HhdmError> {
     physical_range_to_virtual(physical_address, 1)
 }
 
-/// Converts a physical range fully contained in one memory-map entry to HHDM.
+/// Converts a physical range fully contained in one HHDM-mapped memory-map entry.
 ///
-/// This verifies memory-map provenance, arithmetic overflow, and canonicality.
+/// This verifies mapping eligibility, arithmetic overflow, and canonicality.
 /// It does not prove that the region is safe to allocate from or modify.
 pub fn physical_range_to_virtual(
     physical_base: u64,
     length: u64,
 ) -> Result<u64, HhdmError> {
-    memory::validate_physical_range(physical_base, length)?;
+    memory::validate_hhdm_range(physical_base, length)?;
 
     let last_offset = length.checked_sub(1).ok_or(MemoryMapError::EmptyRange)?;
     let last_physical = physical_base
