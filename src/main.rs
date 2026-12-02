@@ -2,6 +2,7 @@
 #![no_main]
 
 mod acpi;
+mod apic;
 mod exception;
 mod gdt;
 mod hhdm;
@@ -92,7 +93,7 @@ pub extern "C" fn _start() -> ! {
     }
     let _ = serial::write_line("[OK] HHDM");
 
-    match acpi::initialize() {
+    let acpi_summary = match acpi::initialize() {
         Ok(summary) => {
             let _ = writeln!(
                 serial::SerialWriter,
@@ -104,9 +105,27 @@ pub extern "C" fn _start() -> ! {
                 summary.interrupt_override_count,
                 summary.local_x2apic_count
             );
+            summary
         }
         Err(error) => {
             let _ = writeln!(serial::SerialWriter, "ERROR: ACPI discovery: {:?}", error);
+            halt_forever();
+        }
+    };
+
+    match apic::probe(&acpi_summary) {
+        Ok(info) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] Local APIC probe: base {:#x}, enabled {}, x2APIC {}, BSP {}",
+                info.physical_base,
+                info.global_enabled,
+                info.x2apic_enabled,
+                info.is_bsp
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Local APIC probe: {:?}", error);
             halt_forever();
         }
     }
