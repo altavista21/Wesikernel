@@ -49,8 +49,7 @@ pub fn probe(acpi: &AcpiSummary) -> Result<LocalApicInfo, ApicError> {
         return Err(ApicError::InvalidMadtAddress);
     }
 
-    // SAFETY: CPUID leaf 1 is supported on x86-64 processors.
-    let features = unsafe { __cpuid(1) };
+    let features = __cpuid(1);
     if features.edx & (1 << 9) == 0 {
         return Err(ApicError::CpuApicUnsupported);
     }
