@@ -96,10 +96,7 @@ pub fn physical_to_virtual(physical_address: u64) -> Result<u64, HhdmError> {
 ///
 /// This verifies mapping eligibility, arithmetic overflow, and canonicality.
 /// It does not prove that the region is safe to allocate from or modify.
-pub fn physical_range_to_virtual(
-    physical_base: u64,
-    length: u64,
-) -> Result<u64, HhdmError> {
+pub fn physical_range_to_virtual(physical_base: u64, length: u64) -> Result<u64, HhdmError> {
     memory::validate_hhdm_range(physical_base, length)?;
 
     let last_offset = length.checked_sub(1).ok_or(MemoryMapError::EmptyRange)?;
