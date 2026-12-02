@@ -73,10 +73,7 @@ pub fn ticks() -> u64 {
 }
 
 /// Starts the calibrated LAPIC timer at the requested periodic tick rate.
-pub fn start_periodic(
-    calibration: TimerCalibration,
-    tick_hz: u64,
-) -> Result<(), TimerError> {
+pub fn start_periodic(calibration: TimerCalibration, tick_hz: u64) -> Result<(), TimerError> {
     if !interrupts_disabled() {
         return Err(TimerError::CpuInterruptsEnabled);
     }
@@ -88,21 +85,14 @@ pub fn start_periodic(
     if count == 0 {
         return Err(TimerError::InvalidTickRate);
     }
-    let initial_count =
-        u32::try_from(count).map_err(|_| TimerError::TickCountOutOfRange)?;
+    let initial_count = u32::try_from(count).map_err(|_| TimerError::TickCountOutOfRange)?;
 
-    apic::start_periodic_timer(
-        LAPIC_TIMER_VECTOR,
-        TimerDivider::By16,
-        initial_count,
-    )
-    .map_err(TimerError::Apic)
+    apic::start_periodic_timer(LAPIC_TIMER_VECTOR, TimerDivider::By16, initial_count)
+        .map_err(TimerError::Apic)
 }
 
 /// Starts the default 100 Hz periodic timer after successful calibration.
-pub fn start_default_periodic(
-    calibration: TimerCalibration,
-) -> Result<(), TimerError> {
+pub fn start_default_periodic(calibration: TimerCalibration) -> Result<(), TimerError> {
     start_periodic(calibration, DEFAULT_TICK_HZ)
 }
 
@@ -182,7 +172,8 @@ pub fn calibrate_with_pit() -> Result<TimerCalibration, TimerError> {
                 return Err(TimerError::CounterDidNotAdvance);
             }
 
-            let ticks_per_second = u64::from(elapsed) * PIT_INPUT_HZ / u64::from(PIT_RELOAD_10MS);
+            let ticks_per_second =
+                u64::from(elapsed) * PIT_INPUT_HZ / u64::from(PIT_RELOAD_10MS);
             if ticks_per_second == 0 {
                 return Err(TimerError::CounterOutOfRange);
             }
