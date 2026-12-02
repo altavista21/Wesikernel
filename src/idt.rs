@@ -54,6 +54,13 @@ struct IdtPointer {
 static mut IDT: [IdtEntry; IDT_ENTRIES] = [IdtEntry::missing(); IDT_ENTRIES];
 
 global_asm!(
+    ".global wesikernel_interrupt_halt_stub",
+    ".type wesikernel_interrupt_halt_stub, @function",
+    "wesikernel_interrupt_halt_stub:",
+    "    cli",
+    "2:",
+    "    hlt",
+    "    jmp 2b",
     ".macro ISR_NOERR num",
     "    .global wesikernel_isr_\\num",
     "    .type wesikernel_isr_\\num, @function",
