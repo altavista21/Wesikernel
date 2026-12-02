@@ -1,0 +1,444 @@
+use core::arch::asm;
+use core::arch::x86_64::__cpuid;
+use core::hint::spin_loop;
+use core::ptr;
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+use crate::hhdm;
+use crate::pmm;
+
+const PAGE_SIZE: u64 = 4096;
+const PAGE_MASK: u64 = PAGE_SIZE - 1;
+const ENTRY_COUNT: usize = 512;
+const PRESENT: u64 = 1 << 0;
+const WRITABLE: u64 = 1 << 1;
+const USER: u64 = 1 << 2;
+const WRITE_THROUGH: u64 = 1 << 3;
+const CACHE_DISABLE: u64 = 1 << 4;
+const HUGE_PAGE: u64 = 1 << 7;
+const GLOBAL: u64 = 1 << 8;
+const NO_EXECUTE: u64 = 1 << 63;
+const ADDRESS_MASK: u64 = 0x000f_ffff_ffff_f000;
+const CR4_LA57: u64 = 1 << 12;
+const EFER_MSR: u32 = 0xc000_0080;
+const EFER_NXE: u64 = 1 << 11;
+
+static VMM_LOCK: AtomicBool = AtomicBool::new(false);
+static ROOT_LEVELS: AtomicU8 = AtomicU8::new(0);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PageFlags {
+    pub writable: bool,
+    pub user_accessible: bool,
+    pub write_through: bool,
+    pub cache_disable: bool,
+    pub global: bool,
+    pub no_execute: bool,
+}
+
+impl PageFlags {
+    pub const KERNEL_DATA: Self = Self {
+        writable: true,
+        user_accessible: false,
+        write_through: false,
+        cache_disable: false,
+        global: false,
+        no_execute: true,
+    };
+
+    pub const KERNEL_CODE: Self = Self {
+        writable: false,
+        user_accessible: false,
+        write_through: false,
+        cache_disable: false,
+        global: false,
+        no_execute: false,
+    };
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VmmError {
+    NotInitialized,
+    AlreadyInitialized,
+    InvalidVirtualAlignment,
+    InvalidPhysicalAlignment,
+    NonCanonicalAddress,
+    PhysicalAddressOutOfRange,
+    NxUnsupported,
+    MissingPageTable,
+    AlreadyMapped,
+    NotMapped,
+    HugePageConflict,
+    OutOfMemory,
+    AddressOverflow,
+    Hhdm,
+    Pmm,
+}
+
+struct LockGuard;
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        VMM_LOCK.store(false, Ordering::Release);
+    }
+}
+
+fn acquire_lock() -> LockGuard {
+    // SAFETY: The kernel executes at ring 0; disabling local interrupts prevents same-CPU
+    // interrupt handlers from re-entering the page-table mutation critical section.
+    unsafe {
+        asm!("cli", options(nomem, nostack));
+    }
+
+    while VMM_LOCK
+        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        spin_loop();
+    }
+
+    LockGuard
+}
+
+/// Validates paging capabilities and records the active page-table depth.
+pub fn initialize() -> Result<u8, VmmError> {
+    let _guard = acquire_lock();
+
+    if ROOT_LEVELS.load(Ordering::Acquire) != 0 {
+        return Err(VmmError::AlreadyInitialized);
+    }
+
+    // SAFETY: CPUID is available in long mode and this leaf reports extended features.
+    let features = unsafe { __cpuid(0x8000_0001) };
+    if features.edx & (1 << 20) == 0 {
+        return Err(VmmError::NxUnsupported);
+    }
+
+    // SAFETY: EFER is an architectural MSR available in x86-64 long mode.
+    unsafe {
+        let low: u32;
+        let high: u32;
+        asm!(
+            "rdmsr",
+            in("ecx") EFER_MSR,
+            out("eax") low,
+            out("edx") high,
+            options(nomem, nostack),
+        );
+        let efer = (u64::from(high) << 32) | u64::from(low);
+        let updated = efer | EFER_NXE;
+        asm!(
+            "wrmsr",
+            in("ecx") EFER_MSR,
+            in("eax") updated as u32,
+            in("edx") (updated >> 32) as u32,
+            options(nomem, nostack),
+        );
+    }
+
+    // SAFETY: Reading CR4 is permitted while executing the kernel at ring 0.
+    let cr4 = unsafe {
+        let value: u64;
+        asm!("mov {}, cr4", out(reg) value, options(nomem, nostack, preserves_flags));
+        value
+    };
+
+    let levels = if cr4 & CR4_LA57 != 0 { 5 } else { 4 };
+    let root = current_root_physical()?;
+
+    if root == 0 || root & PAGE_MASK != 0 || root & !ADDRESS_MASK != 0 {
+        return Err(VmmError::PhysicalAddressOutOfRange);
+    }
+
+    table_pointer(root)?;
+    ROOT_LEVELS.store(levels, Ordering::Release);
+    Ok(levels)
+}
+
+/// Maps one 4 KiB physical page into the currently active address space.
+///
+/// Intermediate page tables are allocated from the PMM and zeroed before use.
+/// The mapped physical frame remains owned by the caller.
+pub fn map_page(
+    virtual_address: u64,
+    physical_address: u64,
+    flags: PageFlags,
+) -> Result<(), VmmError> {
+    validate_page_addresses(virtual_address, physical_address)?;
+    let _guard = acquire_lock();
+    let levels = initialized_levels()?;
+    validate_canonical(virtual_address, levels)?;
+
+    let root = current_root_physical()?;
+    let mut table_physical = root;
+    let mut created: [(u64, usize, u64); 4] = [(0, 0, 0); 4];
+    let mut created_count = 0usize;
+
+    for level in (2..=levels).rev() {
+        let index = page_table_index(virtual_address, level);
+        let table = table_pointer(table_physical)?;
+        // SAFETY: The table pointer refers to a mapped, page-aligned 4 KiB page table.
+        let entry = unsafe { ptr::read_volatile(table.add(index)) };
+
+        if entry & PRESENT != 0 {
+            if entry & HUGE_PAGE != 0 {
+                rollback_created(&created, created_count);
+                return Err(VmmError::HugePageConflict);
+            }
+
+            let mut updated = entry;
+            if flags.writable {
+                updated |= WRITABLE;
+            }
+            if flags.user_accessible {
+                updated |= USER;
+            }
+            // SAFETY: The VMM lock serializes page-table updates on this CPU.
+            unsafe {
+                ptr::write_volatile(table.add(index), updated);
+            }
+            table_physical = entry & ADDRESS_MASK;
+        } else {
+            let frame = match pmm::allocate_frame() {
+                Ok(Some(frame)) => frame,
+                Ok(None) | Err(_) => {
+                    rollback_created(&created, created_count);
+                    return Err(VmmError::OutOfMemory);
+                }
+            };
+
+            let child = match table_pointer(frame) {
+                Ok(pointer) => pointer,
+                Err(_) => {
+                    let _ = pmm::free_frame(frame);
+                    rollback_created(&created, created_count);
+                    return Err(VmmError::Hhdm);
+                }
+            };
+
+            // SAFETY: The PMM returned an exclusively allocated frame for this new table.
+            unsafe {
+                for slot in 0..ENTRY_COUNT {
+                    ptr::write_volatile(child.add(slot), 0);
+                }
+            }
+
+            let mut parent_flags = PRESENT;
+            if flags.writable {
+                parent_flags |= WRITABLE;
+            }
+            if flags.user_accessible {
+                parent_flags |= USER;
+            }
+
+            // SAFETY: The VMM lock serializes updates to this parent entry.
+            unsafe {
+                ptr::write_volatile(table.add(index), frame | parent_flags);
+            }
+
+            created[created_count] = (table_physical, index, frame);
+            created_count += 1;
+            table_physical = frame;
+        }
+    }
+
+    let leaf_index = page_table_index(virtual_address, 1);
+    let leaf_table = table_pointer(table_physical)?;
+    // SAFETY: The leaf table is a valid page-table page reached through present entries.
+    let existing = unsafe { ptr::read_volatile(leaf_table.add(leaf_index)) };
+
+    if existing & PRESENT != 0 {
+        rollback_created(&created, created_count);
+        return Err(VmmError::AlreadyMapped);
+    }
+
+    let mut entry = physical_address | PRESENT;
+    if flags.writable {
+        entry |= WRITABLE;
+    }
+    if flags.user_accessible {
+        entry |= USER;
+    }
+    if flags.write_through {
+        entry |= WRITE_THROUGH;
+    }
+    if flags.cache_disable {
+        entry |= CACHE_DISABLE;
+    }
+    if flags.global {
+        entry |= GLOBAL;
+    }
+    if flags.no_execute {
+        entry |= NO_EXECUTE;
+    }
+
+    // SAFETY: The VMM lock serializes updates to this leaf entry.
+    unsafe {
+        ptr::write_volatile(leaf_table.add(leaf_index), entry);
+    }
+    invalidate_page(virtual_address);
+    Ok(())
+}
+
+/// Removes one 4 KiB mapping without freeing the mapped physical frame or page tables.
+pub fn unmap_page(virtual_address: u64) -> Result<u64, VmmError> {
+    if virtual_address & PAGE_MASK != 0 {
+        return Err(VmmError::InvalidVirtualAlignment);
+    }
+
+    let _guard = acquire_lock();
+    let levels = initialized_levels()?;
+    validate_canonical(virtual_address, levels)?;
+
+    let mut table_physical = current_root_physical()?;
+
+    for level in (2..=levels).rev() {
+        let index = page_table_index(virtual_address, level);
+        let table = table_pointer(table_physical)?;
+        // SAFETY: The table pointer refers to a mapped page-table page.
+        let entry = unsafe { ptr::read_volatile(table.add(index)) };
+
+        if entry & PRESENT == 0 {
+            return Err(VmmError::NotMapped);
+        }
+        if entry & HUGE_PAGE != 0 {
+            return Err(VmmError::HugePageConflict);
+        }
+
+        table_physical = entry & ADDRESS_MASK;
+    }
+
+    let leaf_index = page_table_index(virtual_address, 1);
+    let leaf_table = table_pointer(table_physical)?;
+    // SAFETY: The leaf table was reached through validated present entries.
+    let entry = unsafe { ptr::read_volatile(leaf_table.add(leaf_index)) };
+
+    if entry & PRESENT == 0 {
+        return Err(VmmError::NotMapped);
+    }
+
+    // SAFETY: The VMM lock serializes updates to this leaf entry.
+    unsafe {
+        ptr::write_volatile(leaf_table.add(leaf_index), 0);
+    }
+    invalidate_page(virtual_address);
+    Ok(entry & ADDRESS_MASK)
+}
+
+/// Translates a virtual address using the active page tables.
+pub fn translate(virtual_address: u64) -> Result<Option<u64>, VmmError> {
+    let _guard = acquire_lock();
+    let levels = initialized_levels()?;
+    validate_canonical(virtual_address, levels)?;
+
+    let mut table_physical = current_root_physical()?;
+
+    for level in (1..=levels).rev() {
+        let index = page_table_index(virtual_address, level);
+        let table = table_pointer(table_physical)?;
+        // SAFETY: The table pointer refers to a mapped page-table page.
+        let entry = unsafe { ptr::read_volatile(table.add(index)) };
+
+        if entry & PRESENT == 0 {
+            return Ok(None);
+        }
+
+        if level > 1 && entry & HUGE_PAGE != 0 {
+            let page_shift = 12 + 9 * (level as u32 - 1);
+            let offset_mask = (1_u64 << page_shift) - 1;
+            let base_mask = ADDRESS_MASK & !offset_mask;
+            return Ok(Some((entry & base_mask) | (virtual_address & offset_mask)));
+        }
+
+        if level == 1 {
+            return Ok(Some((entry & ADDRESS_MASK) | (virtual_address & PAGE_MASK)));
+        }
+
+        table_physical = entry & ADDRESS_MASK;
+    }
+
+    Ok(None)
+}
+
+fn validate_page_addresses(virtual_address: u64, physical_address: u64) -> Result<(), VmmError> {
+    if virtual_address & PAGE_MASK != 0 {
+        return Err(VmmError::InvalidVirtualAlignment);
+    }
+    if physical_address & PAGE_MASK != 0 {
+        return Err(VmmError::InvalidPhysicalAlignment);
+    }
+    if physical_address & !ADDRESS_MASK != 0 {
+        return Err(VmmError::PhysicalAddressOutOfRange);
+    }
+    Ok(())
+}
+
+fn initialized_levels() -> Result<u8, VmmError> {
+    let levels = ROOT_LEVELS.load(Ordering::Acquire);
+    if levels == 0 {
+        Err(VmmError::NotInitialized)
+    } else {
+        Ok(levels)
+    }
+}
+
+fn current_root_physical() -> Result<u64, VmmError> {
+    // SAFETY: Reading CR3 is permitted while executing the kernel at ring 0.
+    let cr3 = unsafe {
+        let value: u64;
+        asm!("mov {}, cr3", out(reg) value, options(nomem, nostack, preserves_flags));
+        value
+    };
+    Ok(cr3 & ADDRESS_MASK)
+}
+
+fn table_pointer(physical_address: u64) -> Result<*mut u64, VmmError> {
+    let virtual_address =
+        hhdm::physical_to_virtual(physical_address).map_err(|_| VmmError::Hhdm)?;
+    if virtual_address & (core::mem::align_of::<u64>() as u64 - 1) != 0 {
+        return Err(VmmError::Hhdm);
+    }
+    Ok(virtual_address as *mut u64)
+}
+
+fn page_table_index(virtual_address: u64, level: u8) -> usize {
+    let shift = 12 + 9 * (u32::from(level) - 1);
+    ((virtual_address >> shift) & 0x1ff) as usize
+}
+
+fn validate_canonical(address: u64, levels: u8) -> Result<(), VmmError> {
+    let width = if levels == 5 { 57 } else { 48 };
+    let sign_bit = 1_u64 << (width - 1);
+    let upper_mask = !((1_u64 << width) - 1);
+    let canonical = if address & sign_bit == 0 {
+        address & upper_mask == 0
+    } else {
+        address & upper_mask == upper_mask
+    };
+
+    if canonical {
+        Ok(())
+    } else {
+        Err(VmmError::NonCanonicalAddress)
+    }
+}
+
+fn rollback_created(created: &[(u64, usize, u64); 4], count: usize) {
+    for index in (0..count).rev() {
+        let (parent_physical, entry_index, child_physical) = created[index];
+        if let Ok(parent) = table_pointer(parent_physical) {
+            // SAFETY: This entry was created by the current mapping operation under the VMM lock.
+            unsafe {
+                ptr::write_volatile(parent.add(entry_index), 0);
+            }
+        }
+        let _ = pmm::free_frame(child_physical);
+    }
+}
+
+fn invalidate_page(virtual_address: u64) {
+    // SAFETY: INVLPG invalidates one translation in the current address space.
+    unsafe {
+        asm!("invlpg [{}]", in(reg) virtual_address, options(nostack, preserves_flags));
+    }
+}
