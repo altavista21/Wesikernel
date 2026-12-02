@@ -399,17 +399,20 @@ pub fn unmask_irq0(
         return Err(IoApicError::InvalidLegacyIrq);
     }
     let resolved = resolve_isa_irq(acpi, ioapic, 0)?;
-    if *route != resolved || ioapic.controller_count == 0 || ioapic.controller_count > MAX_IO_APICS {
+    if *route != resolved || ioapic.controller_count == 0 || ioapic.controller_count > MAX_IO_APICS
+    {
         return Err(IoApicError::InvalidSummary);
     }
 
-    let controller = ioapic.controllers
+    let controller = ioapic
+        .controllers
         .get(route.controller_index)
         .filter(|controller| {
             route.controller_index < ioapic.controller_count
                 && controller.id == route.controller_id
                 && controller.redirection_entry_count > route.redirection_index
-                && controller.global_system_interrupt_base
+                && controller
+                    .global_system_interrupt_base
                     .checked_add(u32::from(route.redirection_index))
                     == Some(route.global_system_interrupt)
                 && controller.virtual_base != 0
@@ -441,7 +444,11 @@ pub fn unmask_irq0(
         return Err(IoApicError::InvalidSummary);
     }
 
-    write_register(controller.virtual_base, low_register, low & !IOAPIC_REDIR_MASKED);
+    write_register(
+        controller.virtual_base,
+        low_register,
+        low & !IOAPIC_REDIR_MASKED,
+    );
     let verified = read_register(controller.virtual_base, low_register);
     if verified & IOAPIC_REDIR_MASKED != 0
         || verified & 0xff != expected_vector

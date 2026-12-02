@@ -291,16 +291,28 @@ pub extern "C" fn _start() -> ! {
     let irq0_route = match ioapic::resolve_isa_irq(&acpi_summary, &ioapic_summary, 0) {
         Ok(route) => route,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: IRQ0 route resolution: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: IRQ0 route resolution: {:?}",
+                error
+            );
             halt_forever();
         }
     };
     if let Err(error) = exception::register_irq_handler(0, pit::interrupt_handler) {
-        let _ = writeln!(serial::SerialWriter, "ERROR: IRQ0 handler registration: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: IRQ0 handler registration: {:?}",
+            error
+        );
         halt_forever();
     }
     if let Err(error) = pit::initialize_one_shot(11_932) {
-        let _ = writeln!(serial::SerialWriter, "ERROR: PIT initialization: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: PIT initialization: {:?}",
+            error
+        );
         halt_forever();
     }
 
@@ -309,9 +321,12 @@ pub extern "C" fn _start() -> ! {
         let _ = writeln!(serial::SerialWriter, "ERROR: Local APIC TPR: {:?}", error);
         halt_forever();
     }
-    if let Err(error) =
-        ioapic::unmask_irq0(&acpi_summary, &ioapic_summary, &irq0_route, apic_registers.apic_id)
-    {
+    if let Err(error) = ioapic::unmask_irq0(
+        &acpi_summary,
+        &ioapic_summary,
+        &irq0_route,
+        apic_registers.apic_id,
+    ) {
         let _ = writeln!(serial::SerialWriter, "ERROR: IRQ0 unmask: {:?}", error);
         halt_forever();
     }
