@@ -108,6 +108,22 @@ global_asm!(
     "ISR_ERR 29",
     "ISR_ERR 30",
     "ISR_NOERR 31",
+    "ISR_NOERR 32",
+    "ISR_NOERR 33",
+    "ISR_NOERR 34",
+    "ISR_NOERR 35",
+    "ISR_NOERR 36",
+    "ISR_NOERR 37",
+    "ISR_NOERR 38",
+    "ISR_NOERR 39",
+    "ISR_NOERR 40",
+    "ISR_NOERR 41",
+    "ISR_NOERR 42",
+    "ISR_NOERR 43",
+    "ISR_NOERR 44",
+    "ISR_NOERR 45",
+    "ISR_NOERR 46",
+    "ISR_NOERR 47",
     ".global wesikernel_exception_common",
     ".type wesikernel_exception_common, @function",
     "wesikernel_exception_common:",
@@ -135,6 +151,34 @@ global_asm!(
     "    cli",
     "    hlt",
     "    jmp 2b",
+    ".global wesikernel_interrupt_common",
+    ".type wesikernel_interrupt_common, @function",
+    "wesikernel_interrupt_common:",
+    "    cli",
+    "    push rax",
+    "    push rbx",
+    "    push rcx",
+    "    push rdx",
+    "    push rsi",
+    "    push rdi",
+    "    push rbp",
+    "    push r8",
+    "    push r9",
+    "    push r10",
+    "    push r11",
+    "    push r12",
+    "    push r13",
+    "    push r14",
+    "    push r15",
+    "    mov rdi, qword ptr [rsp + 120]",
+    "    mov rsi, qword ptr [rsp + 128]",
+    "    and rsp, -16",
+    "    cld",
+    "    call wesikernel_interrupt_handler",
+    "3:",
+    "    cli",
+    "    hlt",
+    "    jmp 3b",
 );
 
 unsafe extern "C" {
@@ -171,6 +215,22 @@ unsafe extern "C" {
     fn wesikernel_isr_29();
     fn wesikernel_isr_30();
     fn wesikernel_isr_31();
+    fn wesikernel_isr_32();
+    fn wesikernel_isr_33();
+    fn wesikernel_isr_34();
+    fn wesikernel_isr_35();
+    fn wesikernel_isr_36();
+    fn wesikernel_isr_37();
+    fn wesikernel_isr_38();
+    fn wesikernel_isr_39();
+    fn wesikernel_isr_40();
+    fn wesikernel_isr_41();
+    fn wesikernel_isr_42();
+    fn wesikernel_isr_43();
+    fn wesikernel_isr_44();
+    fn wesikernel_isr_45();
+    fn wesikernel_isr_46();
+    fn wesikernel_isr_47();
 }
 
 /// Installs a complete IDT whose entries safely halt on unexpected events.
@@ -226,6 +286,31 @@ pub fn initialize() {
         for (vector, handler) in exception_handlers.iter().enumerate() {
             idt_ptr
                 .add(vector)
+                .write(IdtEntry::interrupt_gate(*handler));
+        }
+
+        let irq_handlers: [u64; 16] = [
+            wesikernel_isr_32 as *const () as u64,
+            wesikernel_isr_33 as *const () as u64,
+            wesikernel_isr_34 as *const () as u64,
+            wesikernel_isr_35 as *const () as u64,
+            wesikernel_isr_36 as *const () as u64,
+            wesikernel_isr_37 as *const () as u64,
+            wesikernel_isr_38 as *const () as u64,
+            wesikernel_isr_39 as *const () as u64,
+            wesikernel_isr_40 as *const () as u64,
+            wesikernel_isr_41 as *const () as u64,
+            wesikernel_isr_42 as *const () as u64,
+            wesikernel_isr_43 as *const () as u64,
+            wesikernel_isr_44 as *const () as u64,
+            wesikernel_isr_45 as *const () as u64,
+            wesikernel_isr_46 as *const () as u64,
+            wesikernel_isr_47 as *const () as u64,
+        ];
+
+        for (irq, handler) in irq_handlers.iter().enumerate() {
+            idt_ptr
+                .add(32 + irq)
                 .write(IdtEntry::interrupt_gate(*handler));
         }
     }
