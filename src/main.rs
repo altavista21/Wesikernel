@@ -5,6 +5,7 @@ mod gdt;
 mod hhdm;
 mod idt;
 mod memory;
+mod pmm;
 
 use core::arch::asm;
 use core::panic::PanicInfo;
@@ -54,6 +55,10 @@ pub extern "C" fn _start() -> ! {
     }
 
     if hhdm::initialize().is_err() {
+        halt_forever();
+    }
+
+    if pmm::initialize().is_err() {
         halt_forever();
     }
 
