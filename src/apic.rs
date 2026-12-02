@@ -50,6 +50,7 @@ pub enum ApicError {
     InvalidRegisterValue,
     UnsupportedLvtCount,
     RegisterWriteFailed,
+    CpuInterruptsEnabled,
     NoUncachedPatEntry,
     InvalidPatMemoryType,
     CacheAliasConflict,
@@ -185,6 +186,16 @@ pub fn initialize(info: &LocalApicInfo, registers: &LocalApicRegisters) -> Resul
         return Err(ApicError::UnsupportedLvtCount);
     }
 
+    // Refuse controller programming if the CPU can accept maskable interrupts.
+    let rflags: u64;
+    // SAFETY: PUSHFQ reads the current RFLAGS without changing interrupt state.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    if rflags & (1 << 9) != 0 {
+        return Err(ApicError::CpuInterruptsEnabled);
+    }
+
     // Block maskable APIC delivery while controller state is being configured.
     write_register(APIC_REGISTER_TPR, APIC_TPR_BLOCK_ALL);
     if read_register(APIC_REGISTER_TPR) & 0xff != APIC_TPR_BLOCK_ALL {
@@ -194,11 +205,11 @@ pub fn initialize(info: &LocalApicInfo, registers: &LocalApicRegisters) -> Resul
     // LVT index order is architectural, not the order of MMIO register offsets.
     const LVT_REGISTERS: [(u8, u64, bool); 7] = [
         (0, 0x320, false), // Timer
-        (1, 0x350, true),  // LINT0
-        (2, 0x360, true),  // LINT1
-        (3, 0x370, false), // Error
-        (4, 0x340, false), // Performance monitoring
-        (5, 0x330, false), // Thermal
+        (1, 0x330, false), // Thermal
+        (2, 0x340, false), // Performance monitoring
+        (3, 0x350, true),  // LINT0
+        (4, 0x360, true),  // LINT1
+        (5, 0x370, false), // Error
         (6, 0x2f0, false), // CMCI
     ];
 
