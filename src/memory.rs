@@ -1,4 +1,4 @@
-use core::ptr::{addr_of, addr_of_mut};
+use core::ptr::addr_of;
 
 const LIMINE_MEMORY_MAP_REQUEST_ID: [u64; 4] = [
     0xc7b1_dd30_df4c_8b88,
