@@ -2,7 +2,10 @@ use core::arch::asm;
 use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
-use crate::acpi::{AcpiSummary, IoApicInfo, MAX_IO_APICS};
+use crate::acpi::{
+    AcpiSummary, InterruptPolarity, InterruptSignal, InterruptTrigger, IoApicInfo,
+    MAX_IO_APICS,
+};
 use crate::hhdm;
 use crate::memory::{self, MemoryMapError};
 use crate::pat::PatInfo;
@@ -26,11 +29,30 @@ pub struct IoApicController {
     pub redirection_entry_count: u8,
 }
 
+impl IoApicController {
+    const EMPTY: Self = Self {
+        id: 0,
+        version: 0,
+        global_system_interrupt_base: 0,
+        redirection_entry_count: 0,
+    };
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IoApicSummary {
     pub controller_count: usize,
     pub total_redirection_entries: u32,
     pub masked_redirection_entries: u32,
+    pub controllers: [IoApicController; MAX_IO_APICS],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IoApicRoute {
+    pub irq: u8,
+    pub global_system_interrupt: u32,
+    pub controller_id: u8,
+    pub redirection_index: u8,
+    pub signal: InterruptSignal,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,6 +73,9 @@ pub enum IoApicError {
     GsiRangeOverflow,
     OverlappingGsiRanges,
     RegisterReadbackFailed,
+    InvalidLegacyIrq,
+    InvalidSummary,
+    GsiNotCovered,
 }
 
 #[derive(Clone, Copy)]
@@ -191,6 +216,18 @@ pub fn initialize(acpi: &AcpiSummary, pat: &PatInfo) -> Result<IoApicSummary, Io
         };
     }
 
+    let mut controllers = [IoApicController::EMPTY; MAX_IO_APICS];
+    for (index, controller) in mapped.iter().take(acpi.io_apic_count).enumerate() {
+        let id_value = read_register(controller.virtual_base, IOAPIC_REG_ID);
+        let version_value = read_register(controller.virtual_base, IOAPIC_REG_VERSION);
+        controllers[index] = IoApicController {
+            id: ((id_value >> 24) & 0x0f) as u8,
+            version: (version_value & 0xff) as u8,
+            global_system_interrupt_base: controller.info.global_system_interrupt_base,
+            redirection_entry_count: controller.redirection_count,
+        };
+    }
+
     // Phase 2: mask every redirection entry only after all controllers validate.
     let mut total_entries = 0_u32;
     for controller in mapped.iter().take(acpi.io_apic_count) {
@@ -213,7 +250,62 @@ pub fn initialize(acpi: &AcpiSummary, pat: &PatInfo) -> Result<IoApicSummary, Io
         controller_count: acpi.io_apic_count,
         total_redirection_entries: total_entries,
         masked_redirection_entries: total_entries,
+        controllers,
     })
+}
+
+/// Resolves an ISA IRQ through MADT overrides and the validated IOAPIC GSI ranges.
+/// This computes routing metadata only; it does not program or unmask hardware.
+pub fn resolve_isa_irq(
+    acpi: &AcpiSummary,
+    ioapic: &IoApicSummary,
+    irq: u8,
+) -> Result<IoApicRoute, IoApicError> {
+    if irq >= 16 {
+        return Err(IoApicError::InvalidLegacyIrq);
+    }
+    if ioapic.controller_count == 0 || ioapic.controller_count > MAX_IO_APICS {
+        return Err(IoApicError::InvalidSummary);
+    }
+    if acpi.interrupt_override_count > acpi.interrupt_overrides.len() {
+        return Err(IoApicError::InvalidSummary);
+    }
+
+    let override_entry = acpi.interrupt_overrides[..acpi.interrupt_override_count]
+        .iter()
+        .find(|entry| entry.bus == 0 && entry.source_irq == irq);
+    let (gsi, signal) = match override_entry {
+        Some(entry) => (entry.global_system_interrupt, entry.signal().map_err(|_| IoApicError::InvalidSummary)?),
+        None => (
+            u32::from(irq),
+            InterruptSignal {
+                polarity: InterruptPolarity::ActiveHigh,
+                trigger: InterruptTrigger::Edge,
+            },
+        ),
+    };
+
+    for (index, controller) in ioapic.controllers.iter().take(ioapic.controller_count).enumerate() {
+        if controller.redirection_entry_count == 0 {
+            return Err(IoApicError::InvalidSummary);
+        }
+        let end = controller
+            .global_system_interrupt_base
+            .checked_add(u32::from(controller.redirection_entry_count) - 1)
+            .ok_or(IoApicError::GsiRangeOverflow)?;
+        if (controller.global_system_interrupt_base..=end).contains(&gsi) {
+            return Ok(IoApicRoute {
+                irq,
+                global_system_interrupt: gsi,
+                controller_id: controller.id,
+                redirection_index: (gsi - controller.global_system_interrupt_base) as u8,
+                signal,
+            });
+        }
+        let _ = index;
+    }
+
+    Err(IoApicError::GsiNotCovered)
 }
 
 fn ensure_interrupts_disabled() -> Result<(), IoApicError> {
