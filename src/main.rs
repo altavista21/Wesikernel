@@ -97,7 +97,11 @@ pub extern "C" fn _start() -> ! {
 
     match vmm::initialize() {
         Ok(levels) => {
-            let _ = writeln!(serial::SerialWriter, "[OK] VMM: {}-level paging, NX enabled", levels);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] VMM: {}-level paging, NX enabled",
+                levels
+            );
         }
         Err(_) => {
             let _ = serial::write_line("ERROR: VMM initialization");
