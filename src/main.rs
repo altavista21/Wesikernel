@@ -5,7 +5,8 @@ mod gdt;
 mod hhdm;
 mod idt;
 mod memory;
-mod pmm;\nmod vmm;
+mod pmm;
+mod vmm;
 
 use core::arch::asm;
 use core::panic::PanicInfo;
@@ -59,6 +60,10 @@ pub extern "C" fn _start() -> ! {
     }
 
     if pmm::initialize().is_err() {
+        halt_forever();
+    }
+
+    if vmm::initialize().is_err() {
         halt_forever();
     }
 
