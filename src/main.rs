@@ -25,7 +25,7 @@ static REQUESTS_START_MARKER: [u64; 4] = LIMINE_REQUESTS_START;
 static mut BASE_REVISION: [u64; 3] = [
     0xf956_2b2d_5c95_a6c8,
     0x6a7b_3849_4453_6bdc,
-    3,
+    6,
 ];
 
 #[used]
