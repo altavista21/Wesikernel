@@ -14,6 +14,11 @@ const APIC_BASE_BSP: u64 = 1 << 8;
 const APIC_BASE_X2APIC_ENABLE: u64 = 1 << 10;
 const APIC_BASE_GLOBAL_ENABLE: u64 = 1 << 11;
 const APIC_MMIO_VIRTUAL_BASE: u64 = 0xffff_fe00_0000_0000;
+const APIC_SPURIOUS_VECTOR: u32 = 0xff;
+const APIC_REGISTER_TPR: u64 = 0x80;
+const APIC_REGISTER_SVR: u64 = 0xf0;
+const APIC_LVT_MASKED: u32 = 1 << 16;
+const APIC_TPR_BLOCK_ALL: u32 = 0xf0;
 const PAGE_SIZE: u64 = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,6 +48,8 @@ pub enum ApicError {
     ApicDisabled,
     X2ApicMode,
     InvalidRegisterValue,
+    UnsupportedLvtCount,
+    RegisterWriteFailed,
     NoUncachedPatEntry,
     InvalidPatMemoryType,
     CacheAliasConflict,
@@ -159,6 +166,92 @@ pub fn map_mmio(info: &LocalApicInfo, pat: &PatInfo) -> Result<u64, ApicError> {
     vmm::map_page(APIC_MMIO_VIRTUAL_BASE, info.physical_base, flags).map_err(ApicError::Vmm)?;
 
     Ok(APIC_MMIO_VIRTUAL_BASE)
+}
+
+/// Initializes the xAPIC while keeping all local interrupt sources masked.
+///
+//// The APIC MMIO page must have been mapped by map_mmio(), and the register
+/// information must come from read_registers(). CPU interrupts must remain
+/// disabled. The task-priority threshold is set to the highest class before
+/// the software-enable bit is set in SVR.
+pub fn initialize(
+    info: &LocalApicInfo,
+    registers: &LocalApicRegisters,
+) -> Result<(), ApicError> {
+    if !info.global_enabled {
+        return Err(ApicError::ApicDisabled);
+    }
+    if info.x2apic_enabled {
+        return Err(ApicError::X2ApicMode);
+    }
+    if registers.max_lvt_entry > 6 {
+        return Err(ApicError::UnsupportedLvtCount);
+    }
+
+    // Block maskable APIC delivery while controller state is being configured.
+    write_register(APIC_REGISTER_TPR, APIC_TPR_BLOCK_ALL);
+    if read_register(APIC_REGISTER_TPR) & 0xff != APIC_TPR_BLOCK_ALL {
+        return Err(ApicError::RegisterWriteFailed);
+    }
+
+    // LVT index order is architectural, not the order of MMIO register offsets.
+    const LVT_REGISTERS: [(u8, u64, bool); 7] = [
+        (0, 0x320, false), // Timer
+        (1, 0x350, true),  // LINT0
+        (2, 0x360, true),  // LINT1
+        (3, 0x370, false), // Error
+        (4, 0x340, false), // Performance monitoring
+        (5, 0x330, false), // Thermal
+        (6, 0x2f0, false), // CMCI
+    ];
+
+    for (index, offset, lint) in LVT_REGISTERS {
+        if index > registers.max_lvt_entry {
+            continue;
+        }
+
+        let mut value = read_register(offset);
+        if lint {
+            // Force fixed delivery mode before masking so NMI/SMI/ExtINT
+            // delivery modes cannot remain configured on the LINT pins.
+            value &= !(0b111 << 8);
+        }
+        write_register(offset, value | APIC_LVT_MASKED);
+
+        if read_register(offset) & APIC_LVT_MASKED == 0 {
+            return Err(ApicError::RegisterWriteFailed);
+        }
+    }
+
+    // Publish a valid spurious vector and enable the APIC only after LVT masking.
+    let svr = read_register(APIC_REGISTER_SVR);
+    let configured_svr = (svr & !0xff) | APIC_SPURIOUS_VECTOR | (1 << 8);
+    write_register(APIC_REGISTER_SVR, configured_svr);
+
+    let verified_svr = read_register(APIC_REGISTER_SVR);
+    if verified_svr & 0x1ff != (1 << 8) | APIC_SPURIOUS_VECTOR {
+        return Err(ApicError::RegisterWriteFailed);
+    }
+
+    Ok(())
+}
+
+#[inline]
+fn read_register(offset: u64) -> u32 {
+    let address = (APIC_MMIO_VIRTUAL_BASE + offset) as *const u32;
+
+    // SAFETY: The caller ensures the APIC page was mapped as uncached MMIO.
+    unsafe { ptr::read_volatile(address) }
+}
+
+#[inline]
+fn write_register(offset: u64, value: u32) {
+    let address = (APIC_MMIO_VIRTUAL_BASE + offset) as *mut u32;
+
+    // SAFETY: The caller ensures the APIC page was mapped as uncached MMIO.
+    unsafe {
+        ptr::write_volatile(address, value);
+    }
 }
 
 /// Reads the Local APIC ID and Version registers without modifying controller state.
