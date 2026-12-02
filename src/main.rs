@@ -6,9 +6,11 @@ mod hhdm;
 mod idt;
 mod memory;
 mod pmm;
+mod serial;
 mod vmm;
 
 use core::arch::asm;
+use core::fmt::Write;
 use core::panic::PanicInfo;
 
 const LIMINE_REQUESTS_START: [u64; 4] = [
@@ -35,6 +37,8 @@ static REQUESTS_END_MARKER: [u64; 2] = LIMINE_REQUESTS_END;
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     disable_interrupts();
+    let _ = serial::initialize();
+    let _ = serial::write_line("Wesikernel: boot sequence started");
 
     // SAFETY: Limine updates the base-revision tag before transferring control.
     let loaded_revision = unsafe {
@@ -45,28 +49,63 @@ pub extern "C" fn _start() -> ! {
     };
 
     if loaded_revision != 0 {
+        let _ = serial::write_line("ERROR: unsupported Limine base revision");
         halt_forever();
     }
 
     gdt::initialize();
-    idt::initialize();
+    let _ = serial::write_line("[OK] GDT and TSS");
 
-    if memory::initialize().is_err() {
-        halt_forever();
+    idt::initialize();
+    let _ = serial::write_line("[OK] IDT");
+
+    match memory::initialize() {
+        Ok(summary) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] memory map: {} entries, {} usable regions",
+                summary.entry_count,
+                summary.usable_region_count
+            );
+        }
+        Err(_) => {
+            let _ = serial::write_line("ERROR: memory map initialization");
+            halt_forever();
+        }
     }
 
     if hhdm::initialize().is_err() {
+        let _ = serial::write_line("ERROR: HHDM initialization");
         halt_forever();
     }
+    let _ = serial::write_line("[OK] HHDM");
 
-    if pmm::initialize().is_err() {
-        halt_forever();
+    match pmm::initialize() {
+        Ok(stats) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] PMM: {} free frames, bitmap at {:#x}",
+                stats.free_frames,
+                stats.bitmap_physical_base
+            );
+        }
+        Err(_) => {
+            let _ = serial::write_line("ERROR: PMM initialization");
+            halt_forever();
+        }
     }
 
-    if vmm::initialize().is_err() {
-        halt_forever();
+    match vmm::initialize() {
+        Ok(levels) => {
+            let _ = writeln!(serial::SerialWriter, "[OK] VMM: {}-level paging, NX enabled", levels);
+        }
+        Err(_) => {
+            let _ = serial::write_line("ERROR: VMM initialization");
+            halt_forever();
+        }
     }
 
+    let _ = serial::write_line("Wesikernel: core memory initialization complete");
     halt_forever()
 }
 
@@ -89,7 +128,8 @@ fn halt_forever() -> ! {
 }
 
 #[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
+fn panic(info: &PanicInfo) -> ! {
     disable_interrupts();
+    let _ = writeln!(serial::SerialWriter, "KERNEL PANIC: {}", info);
     halt_forever()
 }
