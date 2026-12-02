@@ -54,17 +54,116 @@ struct IdtPointer {
 static mut IDT: [IdtEntry; IDT_ENTRIES] = [IdtEntry::missing(); IDT_ENTRIES];
 
 global_asm!(
-    ".global wesikernel_interrupt_halt_stub",
-    ".type wesikernel_interrupt_halt_stub, @function",
-    "wesikernel_interrupt_halt_stub:",
-    "cli",
+    ".macro ISR_NOERR num",
+    "    .global wesikernel_isr_\\\\num",
+    "    .type wesikernel_isr_\\\\num, @function",
+    "wesikernel_isr_\\\\num:",
+    "    push 0",
+    "    push \\\\num",
+    "    jmp wesikernel_exception_common",
+    ".endm",
+    ".macro ISR_ERR num",
+    "    .global wesikernel_isr_\\\\num",
+    "    .type wesikernel_isr_\\\\num, @function",
+    "wesikernel_isr_\\\\num:",
+    "    push \\\\num",
+    "    jmp wesikernel_exception_common",
+    ".endm",
+    "ISR_NOERR 0",
+    "ISR_NOERR 1",
+    "ISR_NOERR 2",
+    "ISR_NOERR 3",
+    "ISR_NOERR 4",
+    "ISR_NOERR 5",
+    "ISR_NOERR 6",
+    "ISR_NOERR 7",
+    "ISR_ERR 8",
+    "ISR_NOERR 9",
+    "ISR_ERR 10",
+    "ISR_ERR 11",
+    "ISR_ERR 12",
+    "ISR_ERR 13",
+    "ISR_ERR 14",
+    "ISR_NOERR 15",
+    "ISR_NOERR 16",
+    "ISR_ERR 17",
+    "ISR_NOERR 18",
+    "ISR_NOERR 19",
+    "ISR_NOERR 20",
+    "ISR_ERR 21",
+    "ISR_NOERR 22",
+    "ISR_NOERR 23",
+    "ISR_NOERR 24",
+    "ISR_NOERR 25",
+    "ISR_NOERR 26",
+    "ISR_NOERR 27",
+    "ISR_NOERR 28",
+    "ISR_ERR 29",
+    "ISR_ERR 30",
+    "ISR_NOERR 31",
+    ".global wesikernel_exception_common",
+    ".type wesikernel_exception_common, @function",
+    "wesikernel_exception_common:",
+    "    cli",
+    "    push rax",
+    "    push rbx",
+    "    push rcx",
+    "    push rdx",
+    "    push rsi",
+    "    push rdi",
+    "    push rbp",
+    "    push r8",
+    "    push r9",
+    "    push r10",
+    "    push r11",
+    "    push r12",
+    "    push r13",
+    "    push r14",
+    "    push r15",
+    "    mov rdi, qword ptr [rsp + 120]",
+    "    mov rsi, qword ptr [rsp + 128]",
+    "    and rsp, -16",
+    "    call wesikernel_exception_handler",
     "2:",
-    "hlt",
-    "jmp 2b",
+    "    cli",
+    "    hlt",
+    "    jmp 2b",
 );
 
 unsafe extern "C" {
     fn wesikernel_interrupt_halt_stub();
+    fn wesikernel_isr_0();
+    fn wesikernel_isr_1();
+    fn wesikernel_isr_2();
+    fn wesikernel_isr_3();
+    fn wesikernel_isr_4();
+    fn wesikernel_isr_5();
+    fn wesikernel_isr_6();
+    fn wesikernel_isr_7();
+    fn wesikernel_isr_8();
+    fn wesikernel_isr_9();
+    fn wesikernel_isr_10();
+    fn wesikernel_isr_11();
+    fn wesikernel_isr_12();
+    fn wesikernel_isr_13();
+    fn wesikernel_isr_14();
+    fn wesikernel_isr_15();
+    fn wesikernel_isr_16();
+    fn wesikernel_isr_17();
+    fn wesikernel_isr_18();
+    fn wesikernel_isr_19();
+    fn wesikernel_isr_20();
+    fn wesikernel_isr_21();
+    fn wesikernel_isr_22();
+    fn wesikernel_isr_23();
+    fn wesikernel_isr_24();
+    fn wesikernel_isr_25();
+    fn wesikernel_isr_26();
+    fn wesikernel_isr_27();
+    fn wesikernel_isr_28();
+    fn wesikernel_isr_29();
+    fn wesikernel_isr_30();
+    fn wesikernel_isr_31();
 }
 
 /// Installs a complete IDT whose entries safely halt on unexpected events.
@@ -80,6 +179,45 @@ pub fn initialize() {
         let idt_ptr = addr_of_mut!(IDT).cast::<IdtEntry>();
         for index in 0..IDT_ENTRIES {
             idt_ptr.add(index).write(entry);
+        }
+
+        let exception_handlers: [u64; 32] = [
+        wesikernel_isr_0 as *const () as u64,
+        wesikernel_isr_1 as *const () as u64,
+        wesikernel_isr_2 as *const () as u64,
+        wesikernel_isr_3 as *const () as u64,
+        wesikernel_isr_4 as *const () as u64,
+        wesikernel_isr_5 as *const () as u64,
+        wesikernel_isr_6 as *const () as u64,
+        wesikernel_isr_7 as *const () as u64,
+        wesikernel_isr_8 as *const () as u64,
+        wesikernel_isr_9 as *const () as u64,
+        wesikernel_isr_10 as *const () as u64,
+        wesikernel_isr_11 as *const () as u64,
+        wesikernel_isr_12 as *const () as u64,
+        wesikernel_isr_13 as *const () as u64,
+        wesikernel_isr_14 as *const () as u64,
+        wesikernel_isr_15 as *const () as u64,
+        wesikernel_isr_16 as *const () as u64,
+        wesikernel_isr_17 as *const () as u64,
+        wesikernel_isr_18 as *const () as u64,
+        wesikernel_isr_19 as *const () as u64,
+        wesikernel_isr_20 as *const () as u64,
+        wesikernel_isr_21 as *const () as u64,
+        wesikernel_isr_22 as *const () as u64,
+        wesikernel_isr_23 as *const () as u64,
+        wesikernel_isr_24 as *const () as u64,
+        wesikernel_isr_25 as *const () as u64,
+        wesikernel_isr_26 as *const () as u64,
+        wesikernel_isr_27 as *const () as u64,
+        wesikernel_isr_28 as *const () as u64,
+        wesikernel_isr_29 as *const () as u64,
+        wesikernel_isr_30 as *const () as u64,
+        wesikernel_isr_31 as *const () as u64
+        ];
+
+        for (vector, handler) in exception_handlers.iter().enumerate() {
+            idt_ptr.add(vector).write(IdtEntry::interrupt_gate(*handler));
         }
     }
 
