@@ -1,5 +1,7 @@
 use core::arch::asm;
 use core::arch::x86_64::__cpuid;
+use core::hint::spin_loop;
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::ptr;
 
 use crate::acpi::AcpiSummary;
@@ -18,6 +20,12 @@ const APIC_SPURIOUS_VECTOR: u32 = 0xff;
 const APIC_REGISTER_TPR: u64 = 0x80;
 const APIC_REGISTER_SVR: u64 = 0xf0;
 const APIC_REGISTER_EOI: u64 = 0xb0;
+const APIC_REGISTER_ICR_LOW: u64 = 0x300;
+const APIC_REGISTER_ICR_HIGH: u64 = 0x310;
+const APIC_ICR_DELIVERY_PENDING: u32 = 1 << 12;
+const MAX_IPI_POLL_ITERATIONS: usize = 1_000_000;
+
+static IPI_LOCK: AtomicBool = AtomicBool::new(false);
 const APIC_REGISTER_LVT_TIMER: u64 = 0x320;
 const APIC_REGISTER_TIMER_INITIAL_COUNT: u64 = 0x380;
 const APIC_REGISTER_TIMER_DIVIDE: u64 = 0x3e0;
@@ -74,6 +82,10 @@ pub enum ApicError {
     InvalidTimerVector,
     InvalidTimerDivider,
     InvalidTimerCount,
+    InvalidIpiDestination,
+    InvalidIpiVector,
+    CpuInterruptsEnabledForIpi,
+    IpiDeliveryTimeout,
     NoUncachedPatEntry,
     InvalidPatMemoryType,
     CacheAliasConflict,
@@ -464,6 +476,79 @@ pub fn stop_timer_masked() -> Result<(), ApicError> {
     }
     write_register(APIC_REGISTER_TIMER_INITIAL_COUNT, 0);
     Ok(())
+}
+
+/// Sends a fixed, physical-destination IPI through the local xAPIC.
+ ///
+ /// The target CPU must already have a valid IDT gate and registered handler
+ /// for the vector. This routine only confirms that the local APIC accepted
+ /// the command; it does not wait for target-side execution or acknowledgement.
+ /// CPU maskable interrupts must be disabled and x2APIC mode must be off.
+pub fn send_fixed_ipi(destination_apic_id: u8, vector: u8) -> Result<(), ApicError> {
+    if destination_apic_id == u8::MAX {
+        return Err(ApicError::InvalidIpiDestination);
+    }
+    if !(0x41..=0xfe).contains(&vector) {
+        return Err(ApicError::InvalidIpiVector);
+    }
+
+    let rflags: u64;
+    // SAFETY: PUSHFQ reads RFLAGS without changing the current interrupt state.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    if rflags & (1 << 9) != 0 {
+        return Err(ApicError::CpuInterruptsEnabledForIpi);
+    }
+
+    let _guard = IpiLockGuard::acquire()?;
+
+    if !wait_for_ipi_idle() {
+        return Err(ApicError::IpiDeliveryTimeout);
+    }
+
+    write_register(APIC_REGISTER_ICR_HIGH, u32::from(destination_apic_id) << 24);
+    // Delivery mode 000 is fixed; destination mode 0 is physical.
+    write_register(APIC_REGISTER_ICR_LOW, u32::from(vector));
+
+    if !wait_for_ipi_idle() {
+        return Err(ApicError::IpiDeliveryTimeout);
+    }
+
+    Ok(())
+}
+
+struct IpiLockGuard;
+
+impl IpiLockGuard {
+    fn acquire() -> Result<Self, ApicError> {
+        for _ in 0..MAX_IPI_POLL_ITERATIONS {
+            if IPI_LOCK
+                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+            {
+                return Ok(Self);
+            }
+            spin_loop();
+        }
+        Err(ApicError::IpiDeliveryTimeout)
+    }
+}
+
+impl Drop for IpiLockGuard {
+    fn drop(&mut self) {
+        IPI_LOCK.store(false, Ordering::Release);
+    }
+}
+
+fn wait_for_ipi_idle() -> bool {
+    for _ in 0..MAX_IPI_POLL_ITERATIONS {
+        if read_register(APIC_REGISTER_ICR_LOW) & APIC_ICR_DELIVERY_PENDING == 0 {
+            return true;
+        }
+        spin_loop();
+    }
+    false
 }
 
 /// Sends an End-Of-Interrupt command to the local xAPIC.
