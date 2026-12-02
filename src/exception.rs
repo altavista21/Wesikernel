@@ -10,8 +10,7 @@ pub extern "C" fn wesikernel_exception_handler(vector: u64, error_code: u64) -> 
     let _ = writeln!(
         writer,
         "FATAL CPU EXCEPTION: vector={} error={:#018x}",
-        vector,
-        error_code
+        vector, error_code
     );
 
     loop {
