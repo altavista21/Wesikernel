@@ -1,6 +1,6 @@
 use core::arch::asm;
 use core::ptr;
-use core::sync::atomic::{compiler_fence, Ordering};
+use core::sync::atomic::{Ordering, compiler_fence};
 
 use crate::acpi::{AcpiSummary, IoApicInfo, MAX_IO_APICS};
 use crate::hhdm;
@@ -65,10 +65,7 @@ struct MappedController {
 /// This routine never unmasks an entry, configures a destination, sends an EOI,
 /// or enables CPU interrupts. All controller metadata and GSI ranges are checked
 /// before any redirection entry is modified.
-pub fn initialize(
-    acpi: &AcpiSummary,
-    pat: &PatInfo,
-) -> Result<IoApicSummary, IoApicError> {
+pub fn initialize(acpi: &AcpiSummary, pat: &PatInfo) -> Result<IoApicSummary, IoApicError> {
     ensure_interrupts_disabled()?;
 
     if acpi.io_apic_count == 0 {
@@ -108,7 +105,11 @@ pub fn initialize(
         }
 
         let virtual_base = IOAPIC_VIRTUAL_BASE
-            .checked_add((index as u64).checked_mul(PAGE_SIZE).ok_or(IoApicError::InvalidPhysicalAddress)?)
+            .checked_add(
+                (index as u64)
+                    .checked_mul(PAGE_SIZE)
+                    .ok_or(IoApicError::InvalidPhysicalAddress)?,
+            )
             .ok_or(IoApicError::InvalidPhysicalAddress)?;
 
         match memory::validate_hhdm_range(info.physical_address, PAGE_SIZE) {
