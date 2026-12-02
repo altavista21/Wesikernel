@@ -107,7 +107,10 @@ fn acquire_lock() -> LockGuard {
         spin_loop();
     }
 
-    LockGuard {\n        restore_interrupts: flags & (1 << 9) != 0,\n    }\n}
+    LockGuard {
+        restore_interrupts: flags & (1 << 9) != 0,
+    }
+}
 
 /// Validates paging capabilities and records the active page-table depth.
 pub fn initialize() -> Result<u8, VmmError> {
