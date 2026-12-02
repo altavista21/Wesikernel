@@ -485,9 +485,10 @@ fn push_local_apic_cpu(summary: &mut AcpiSummary, info: LocalApicCpuInfo) -> Res
     }
 
     let existing = &summary.local_apic_cpus[..summary.local_apic_cpu_count];
-    if existing.iter().any(|cpu| {
-        cpu.apic_id == info.apic_id || cpu.processor_uid == info.processor_uid
-    }) {
+    if existing
+        .iter()
+        .any(|cpu| cpu.apic_id == info.apic_id || cpu.processor_uid == info.processor_uid)
+    {
         return Err(AcpiError::DuplicateLocalApicCpu);
     }
 
