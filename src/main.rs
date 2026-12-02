@@ -11,10 +11,7 @@ const LIMINE_REQUESTS_START: [u64; 4] = [
     0x181e_920a_7852_b9d9,
 ];
 
-const LIMINE_REQUESTS_END: [u64; 2] = [
-    0xadc0_e053_1bb1_0d03,
-    0x9572_709f_3176_4c62,
-];
+const LIMINE_REQUESTS_END: [u64; 2] = [0xadc0_e053_1bb1_0d03, 0x9572_709f_3176_4c62];
 
 #[used]
 #[unsafe(link_section = ".limine_requests_start")]
@@ -22,11 +19,7 @@ static REQUESTS_START_MARKER: [u64; 4] = LIMINE_REQUESTS_START;
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-static mut BASE_REVISION: [u64; 3] = [
-    0xf956_2b2d_5c95_a6c8,
-    0x6a7b_3849_4453_6bdc,
-    6,
-];
+static mut BASE_REVISION: [u64; 3] = [0xf956_2b2d_5c95_a6c8, 0x6a7b_3849_4453_6bdc, 6];
 
 #[used]
 #[unsafe(link_section = ".limine_requests_end")]
