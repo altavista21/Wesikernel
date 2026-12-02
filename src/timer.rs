@@ -13,6 +13,7 @@ const PIT_RELOAD_10MS: u16 = 11_932;
 const PIT_INPUT_HZ: u64 = 1_193_182;
 const LAPIC_CALIBRATION_INITIAL_COUNT: u32 = u32::MAX;
 const CALIBRATION_SPIN_LIMIT: u32 = 100_000_000;
+const DEFAULT_TICK_HZ: u64 = 100;
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
@@ -22,6 +23,8 @@ pub enum TimerError {
     PitTimeout,
     CounterDidNotAdvance,
     CounterOutOfRange,
+    InvalidTickRate,
+    TickCountOutOfRange,
     Apic(ApicError),
 }
 
@@ -67,6 +70,45 @@ pub extern "C" fn interrupt_handler(vector: u8) {
 /// Returns the number of Local APIC timer interrupts handled on this CPU.
 pub fn ticks() -> u64 {
     TICKS.load(Ordering::Acquire)
+}
+
+/// Starts the calibrated LAPIC timer at the requested periodic tick rate.
+pub fn start_periodic(
+    calibration: TimerCalibration,
+    tick_hz: u64,
+) -> Result<(), TimerError> {
+    if !interrupts_disabled() {
+        return Err(TimerError::CpuInterruptsEnabled);
+    }
+    if tick_hz == 0 || tick_hz > calibration.ticks_per_second {
+        return Err(TimerError::InvalidTickRate);
+    }
+
+    let count = calibration.ticks_per_second / tick_hz;
+    if count == 0 {
+        return Err(TimerError::InvalidTickRate);
+    }
+    let initial_count =
+        u32::try_from(count).map_err(|_| TimerError::TickCountOutOfRange)?;
+
+    apic::start_periodic_timer(
+        LAPIC_TIMER_VECTOR,
+        TimerDivider::By16,
+        initial_count,
+    )
+    .map_err(TimerError::Apic)
+}
+
+/// Starts the default 100 Hz periodic timer after successful calibration.
+pub fn start_default_periodic(
+    calibration: TimerCalibration,
+) -> Result<(), TimerError> {
+    start_periodic(calibration, DEFAULT_TICK_HZ)
+}
+
+/// Masks and stops the timer after the interrupt-delivery self-check.
+pub fn stop() -> Result<(), TimerError> {
+    apic::stop_timer().map_err(TimerError::Apic)
 }
 
 /// Measures the masked LAPIC down-counter against PIT channel 2 for 10 ms.

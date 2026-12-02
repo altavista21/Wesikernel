@@ -353,6 +353,86 @@ pub fn prepare_timer_masked(
     Ok(())
 }
 
+/// Programs and unmasks the local APIC timer in periodic mode.
+///
+/// The caller must keep CPU maskable interrupts disabled. The LVT is first
+/// masked, then divider and initial count are programmed and verified. The
+/// final LVT write is the only operation that unmasks timer delivery.
+pub fn start_periodic_timer(
+    vector: u8,
+    divider: TimerDivider,
+    initial_count: u32,
+) -> Result<(), ApicError> {
+    if !(0x20..=0xfe).contains(&vector) {
+        return Err(ApicError::InvalidTimerVector);
+    }
+    if initial_count == 0 {
+        return Err(ApicError::InvalidTimerCount);
+    }
+
+    let rflags: u64;
+    // SAFETY: PUSHFQ reads RFLAGS without changing interrupt state.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    if rflags & (1 << 9) != 0 {
+        return Err(ApicError::CpuInterruptsEnabled);
+    }
+
+    const PERIODIC_MODE: u32 = 1 << 17;
+    write_register(
+        APIC_REGISTER_LVT_TIMER,
+        u32::from(vector) | APIC_TIMER_MASKED | PERIODIC_MODE,
+    );
+    write_register(APIC_REGISTER_TIMER_DIVIDE, divider as u32);
+    if read_register(APIC_REGISTER_TIMER_DIVIDE) & 0b1011 != divider as u32 {
+        return Err(ApicError::InvalidTimerDivider);
+    }
+
+    write_register(APIC_REGISTER_TIMER_INITIAL_COUNT, initial_count);
+    if read_register(APIC_REGISTER_TIMER_INITIAL_COUNT) != initial_count {
+        return Err(ApicError::InvalidTimerCount);
+    }
+
+    // Unmask only after all timer registers have been programmed successfully.
+    write_register(APIC_REGISTER_LVT_TIMER, u32::from(vector) | PERIODIC_MODE);
+    let lvt = read_register(APIC_REGISTER_LVT_TIMER);
+    if lvt & 0xff != u32::from(vector)
+        || lvt & APIC_TIMER_MASKED != 0
+        || lvt & PERIODIC_MODE == 0
+        || lvt & (1 << 18) != 0
+    {
+        write_register(
+            APIC_REGISTER_LVT_TIMER,
+            u32::from(vector) | APIC_TIMER_MASKED,
+        );
+        write_register(APIC_REGISTER_TIMER_INITIAL_COUNT, 0);
+        return Err(ApicError::RegisterWriteFailed);
+    }
+
+    Ok(())
+}
+
+/// Masks and stops the local APIC timer while CPU maskable interrupts are disabled.
+pub fn stop_timer() -> Result<(), ApicError> {
+    let rflags: u64;
+    // SAFETY: PUSHFQ reads RFLAGS without changing interrupt state.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    if rflags & (1 << 9) != 0 {
+        return Err(ApicError::CpuInterruptsEnabled);
+    }
+
+    let lvt = read_register(APIC_REGISTER_LVT_TIMER);
+    write_register(APIC_REGISTER_LVT_TIMER, lvt | APIC_TIMER_MASKED);
+    if read_register(APIC_REGISTER_LVT_TIMER) & APIC_TIMER_MASKED == 0 {
+        return Err(ApicError::RegisterWriteFailed);
+    }
+    write_register(APIC_REGISTER_TIMER_INITIAL_COUNT, 0);
+    Ok(())
+}
+
 /// Reads the down-counter while the local APIC timer is masked and CPU IRQs are disabled.
 pub fn timer_current_count_masked() -> Result<u32, ApicError> {
     let rflags: u64;

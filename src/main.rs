@@ -368,7 +368,7 @@ pub extern "C" fn _start() -> ! {
         delivered
     );
 
-    match timer::calibrate_with_pit() {
+    let calibration = match timer::calibrate_with_pit() {
         Ok(calibration) => {
             let _ = writeln!(
                 serial::SerialWriter,
@@ -376,6 +376,7 @@ pub extern "C" fn _start() -> ! {
                 calibration.elapsed_lapic_ticks,
                 calibration.ticks_per_second
             );
+            calibration
         }
         Err(error) => {
             let _ = writeln!(
@@ -385,7 +386,44 @@ pub extern "C" fn _start() -> ! {
             );
             halt_forever();
         }
+    };
+
+    if let Err(error) = timer::start_default_periodic(calibration) {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: LAPIC periodic timer start: {:?}",
+            error
+        );
+        halt_forever();
     }
+
+    // STI's interrupt shadow makes HLT an atomic wait for the first LAPIC tick.
+    // CLI immediately after wake keeps the timer stop and verification atomic.
+    // SAFETY: The timer vector is registered, the LVT is programmed and unmasked,
+    // and the dispatcher sends EOI after the callback.
+    unsafe {
+        asm!("sti", "hlt", "cli", options(nostack));
+    }
+
+    if let Err(error) = timer::stop() {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: LAPIC timer stop after self-check: {:?}",
+            error
+        );
+        halt_forever();
+    }
+
+    let timer_ticks = timer::ticks();
+    if timer_ticks == 0 {
+        let _ = serial::write_line("ERROR: LAPIC timer self-check received no tick");
+        halt_forever();
+    }
+    let _ = writeln!(
+        serial::SerialWriter,
+        "[OK] LAPIC periodic timer self-check: {} tick(s) at 100 Hz; timer masked",
+        timer_ticks
+    );
 
     halt_forever()
 }
