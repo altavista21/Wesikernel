@@ -17,22 +17,41 @@ const UART_TIMEOUT: u32 = 1_000_000;
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static WRITE_LOCK: AtomicBool = AtomicBool::new(false);
 
-struct SerialLock;
+struct SerialLock {
+    restore_interrupts: bool,
+}
 
 impl Drop for SerialLock {
     fn drop(&mut self) {
         WRITE_LOCK.store(false, Ordering::Release);
+
+        if self.restore_interrupts {
+            // SAFETY: Interrupts were enabled before this guard disabled them.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+        }
     }
 }
 
 fn acquire_write_lock() -> SerialLock {
+    // SAFETY: Save IF and disable local interrupts to prevent same-CPU UART lock re-entry.
+    let flags = unsafe {
+        let value: u64;
+        asm!("pushfq", "pop {}", "cli", out(reg) value);
+        value
+    };
+
     while WRITE_LOCK
         .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
         spin_loop();
     }
-    SerialLock
+
+    SerialLock {
+        restore_interrupts: flags & (1 << 9) != 0,
+    }
 }
 
 /// Initializes COM1 as an 115200 baud, 8-N-1 serial port.
