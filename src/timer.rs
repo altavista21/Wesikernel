@@ -96,7 +96,18 @@ pub fn calibrate_with_pit() -> Result<TimerCalibration, TimerError> {
         outb(PIT_CHANNEL_2, (PIT_RELOAD_10MS >> 8) as u8);
     }
 
-    let start = apic::timer_current_count_masked().map_err(TimerError::Apic)?;
+    let start = match apic::timer_current_count_masked() {
+        Ok(count) => count,
+        Err(error) => {
+            // Restore channel 2 even if the APIC counter cannot be sampled.
+            unsafe {
+                outb(PIT_SPEAKER_PORT, original_speaker);
+            }
+            let _ = apic::stop_timer_masked();
+            return Err(TimerError::Apic(error));
+        }
+    };
+
     // A low-to-high gate transition starts the one-shot PIT channel.
     unsafe {
         outb(PIT_SPEAKER_PORT, quiet_gate | 0x01);
@@ -112,33 +123,41 @@ pub fn calibrate_with_pit() -> Result<TimerCalibration, TimerError> {
         core::hint::spin_loop();
     }
 
-    // Restore the speaker/gate state before returning from every normal path.
+    // Restore the speaker/gate state before sampling or returning.
     unsafe {
         outb(PIT_SPEAKER_PORT, original_speaker);
     }
 
-    let result = if !completed {
+    let measured = if !completed {
         Err(TimerError::PitTimeout)
     } else {
-        let end = apic::timer_current_count_masked().map_err(TimerError::Apic)?;
-        let elapsed = start.checked_sub(end).ok_or(TimerError::CounterOutOfRange)?;
-        if elapsed == 0 {
-            Err(TimerError::CounterDidNotAdvance)
-        } else {
+        (|| {
+            let end = apic::timer_current_count_masked().map_err(TimerError::Apic)?;
+            let elapsed = start
+                .checked_sub(end)
+                .ok_or(TimerError::CounterOutOfRange)?;
+            if elapsed == 0 {
+                return Err(TimerError::CounterDidNotAdvance);
+            }
+
             let ticks_per_second =
                 u64::from(elapsed) * PIT_INPUT_HZ / u64::from(PIT_RELOAD_10MS);
             if ticks_per_second == 0 {
-                Err(TimerError::CounterOutOfRange)
-            } else {
-                Ok(TimerCalibration {
-                    elapsed_lapic_ticks: elapsed,
-                    ticks_per_second,
-                    pit_reload: PIT_RELOAD_10MS,
-                })
+                return Err(TimerError::CounterOutOfRange);
             }
-        }
+
+            Ok(TimerCalibration {
+                elapsed_lapic_ticks: elapsed,
+                ticks_per_second,
+                pit_reload: PIT_RELOAD_10MS,
+            })
+        })()
     };
 
-    apic::stop_timer_masked().map_err(TimerError::Apic)?;
-    result
+    let stopped = apic::stop_timer_masked().map_err(TimerError::Apic);
+    match (measured, stopped) {
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(calibration), Ok(())) => Ok(calibration),
+    }
 }

@@ -383,9 +383,6 @@ pub fn stop_timer_masked() -> Result<(), ApicError> {
         return Err(ApicError::RegisterWriteFailed);
     }
     write_register(APIC_REGISTER_TIMER_INITIAL_COUNT, 0);
-    if read_register(APIC_REGISTER_TIMER_INITIAL_COUNT) != 0 {
-        return Err(ApicError::RegisterWriteFailed);
-    }
     Ok(())
 }
 
