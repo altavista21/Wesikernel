@@ -224,7 +224,7 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
     let _ = serial::write_line(
-        "[OK] Local APIC initialized: TPR blocked, supported LVT entries masked, SVR enabled"
+        "[OK] Local APIC initialized: TPR blocked, supported LVT entries masked, SVR enabled",
     );
 
     let _ = serial::write_line("Wesikernel: core memory initialization complete");
