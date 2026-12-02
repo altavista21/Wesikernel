@@ -75,20 +75,30 @@ pub enum VmmError {
     Pmm,
 }
 
-struct LockGuard;
+struct LockGuard {
+    restore_interrupts: bool,
+}
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
         VMM_LOCK.store(false, Ordering::Release);
+
+        if self.restore_interrupts {
+            // SAFETY: Interrupts were enabled before this guard disabled them.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+        }
     }
 }
 
 fn acquire_lock() -> LockGuard {
-    // SAFETY: The kernel executes at ring 0; disabling local interrupts prevents same-CPU
-    // interrupt handlers from re-entering the page-table mutation critical section.
-    unsafe {
-        asm!("cli", options(nomem, nostack));
-    }
+    // SAFETY: Save IF and disable local interrupts before entering the page-table lock.
+    let flags = unsafe {
+        let value: u64;
+        asm!("pushfq", "pop {}", "cli", out(reg) value);
+        value
+    };
 
     while VMM_LOCK
         .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -97,8 +107,7 @@ fn acquire_lock() -> LockGuard {
         spin_loop();
     }
 
-    LockGuard
-}
+    LockGuard {\n        restore_interrupts: flags & (1 << 9) != 0,\n    }\n}
 
 /// Validates paging capabilities and records the active page-table depth.
 pub fn initialize() -> Result<u8, VmmError> {
@@ -176,7 +185,13 @@ pub fn map_page(
 
     for level in (2..=levels).rev() {
         let index = page_table_index(virtual_address, level);
-        let table = table_pointer(table_physical)?;
+        let table = match table_pointer(table_physical) {
+            Ok(pointer) => pointer,
+            Err(error) => {
+                rollback_created(&created, created_count);
+                return Err(error);
+            }
+        };
         // SAFETY: The table pointer refers to a mapped, page-aligned 4 KiB page table.
         let entry = unsafe { ptr::read_volatile(table.add(index)) };
 
@@ -243,7 +258,13 @@ pub fn map_page(
     }
 
     let leaf_index = page_table_index(virtual_address, 1);
-    let leaf_table = table_pointer(table_physical)?;
+    let leaf_table = match table_pointer(table_physical) {
+        Ok(pointer) => pointer,
+        Err(error) => {
+            rollback_created(&created, created_count);
+            return Err(error);
+        }
+    };
     // SAFETY: The leaf table is a valid page-table page reached through present entries.
     let existing = unsafe { ptr::read_volatile(leaf_table.add(leaf_index)) };
 
