@@ -3,6 +3,7 @@
 
 mod gdt;
 mod idt;
+mod memory;
 
 use core::arch::asm;
 use core::panic::PanicInfo;
@@ -46,6 +47,11 @@ pub extern "C" fn _start() -> ! {
 
     gdt::initialize();
     idt::initialize();
+
+    if memory::initialize().is_err() {
+        halt_forever();
+    }
+
     halt_forever()
 }
 
