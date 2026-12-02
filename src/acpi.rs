@@ -44,23 +44,52 @@ pub const MAX_X2APIC_CPUS: usize = 256;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IoApicInfo { pub id: u8, pub physical_address: u64, pub global_system_interrupt_base: u32 }
-impl IoApicInfo { const EMPTY: Self = Self { id: 0, physical_address: 0, global_system_interrupt_base: 0 }; }
+impl IoApicInfo {
+    const EMPTY: Self = Self {
+        id: 0,
+        physical_address: 0,
+        global_system_interrupt_base: 0,
+    };
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InterruptOverride { pub bus: u8, pub source_irq: u8, pub global_system_interrupt: u32, pub flags: u16 }
-impl InterruptOverride { const EMPTY: Self = Self { bus: 0, source_irq: 0, global_system_interrupt: 0, flags: 0 }; }
+impl InterruptOverride {
+    const EMPTY: Self = Self {
+        bus: 0,
+        source_irq: 0,
+        global_system_interrupt: 0,
+        flags: 0,
+    };
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct X2ApicInfo { pub apic_id: u32, pub processor_uid: u32, pub flags: u32 }
-impl X2ApicInfo { const EMPTY: Self = Self { apic_id: 0, processor_uid: 0, flags: 0 }; }
+pub struct X2ApicInfo {
+    pub apic_id: u32,
+    pub processor_uid: u32,
+    pub flags: u32,
+}
+impl X2ApicInfo {
+    const EMPTY: Self = Self {
+        apic_id: 0,
+        processor_uid: 0,
+        flags: 0,
+    };
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AcpiSummary {
-    pub rsdp_revision: u8, pub root_table_signature: [u8; 4], pub root_table_count: u32,
-    pub madt_found: bool, pub local_apic_address: u64,
-    pub io_apics: [IoApicInfo; MAX_IO_APICS], pub io_apic_count: usize,
-    pub interrupt_overrides: [InterruptOverride; MAX_INTERRUPT_OVERRIDES], pub interrupt_override_count: usize,
-    pub x2apic_cpus: [X2ApicInfo; MAX_X2APIC_CPUS], pub local_x2apic_count: usize,
+    pub rsdp_revision: u8,
+    pub root_table_signature: [u8; 4],
+    pub root_table_count: u32,
+    pub madt_found: bool,
+    pub local_apic_address: u64,
+    pub io_apics: [IoApicInfo; MAX_IO_APICS],
+    pub io_apic_count: usize,
+    pub interrupt_overrides: [InterruptOverride; MAX_INTERRUPT_OVERRIDES],
+    pub interrupt_override_count: usize,
+    pub x2apic_cpus: [X2ApicInfo; MAX_X2APIC_CPUS],
+    pub local_x2apic_count: usize,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AcpiError {
@@ -280,14 +309,20 @@ fn parse_madt(
                 if entry_length < 12 {
                     return Err(AcpiError::InvalidMadtEntry);
                 }
-                if summary.io_apic_count == MAX_IO_APICS { return Err(AcpiError::TooManyIoApics); }
+                if summary.io_apic_count == MAX_IO_APICS {
+                    return Err(AcpiError::TooManyIoApics);
+                }
                 // SAFETY: The entry length check guarantees all IO APIC fields are present.
-                let info = unsafe { IoApicInfo {
+                let info = unsafe {
+                    IoApicInfo {
                     id: table.add(offset as usize + 2).read_volatile(),
                     physical_address: read_u32(table, offset + 4)? as u64,
                     global_system_interrupt_base: read_u32(table, offset + 8)?,
-                }};
-                if info.physical_address == 0 || info.physical_address & 0xfff != 0 { return Err(AcpiError::InvalidMadtEntry); }
+                    }
+                };
+                if info.physical_address == 0 || info.physical_address & 0xfff != 0 {
+                    return Err(AcpiError::InvalidMadtEntry);
+                }
                 summary.io_apics[summary.io_apic_count] = info;
                 summary.io_apic_count += 1;
             }
@@ -295,14 +330,18 @@ fn parse_madt(
                 if entry_length < 10 {
                     return Err(AcpiError::InvalidMadtEntry);
                 }
-                if summary.interrupt_override_count == MAX_INTERRUPT_OVERRIDES { return Err(AcpiError::TooManyInterruptOverrides); }
+                if summary.interrupt_override_count == MAX_INTERRUPT_OVERRIDES {
+                    return Err(AcpiError::TooManyInterruptOverrides);
+                }
                 // SAFETY: The entry length check guarantees all override fields are present.
-                let info = unsafe { InterruptOverride {
+                let info = unsafe {
+                    InterruptOverride {
                     bus: table.add(offset as usize + 2).read_volatile(),
                     source_irq: table.add(offset as usize + 3).read_volatile(),
                     global_system_interrupt: read_u32(table, offset + 4)?,
                     flags: read_u16(table, offset + 8)?,
-                }};
+                    }
+                };
                 summary.interrupt_overrides[summary.interrupt_override_count] = info;
                 summary.interrupt_override_count += 1;
             }
@@ -318,13 +357,17 @@ fn parse_madt(
                 if entry_length < 16 {
                     return Err(AcpiError::InvalidMadtEntry);
                 }
-                if summary.local_x2apic_count == MAX_X2APIC_CPUS { return Err(AcpiError::TooManyX2ApicCpus); }
+                if summary.local_x2apic_count == MAX_X2APIC_CPUS {
+                    return Err(AcpiError::TooManyX2ApicCpus);
+                }
                 // SAFETY: The entry length check guarantees all x2APIC fields are present.
-                let info = unsafe { X2ApicInfo {
+                let info = unsafe {
+                    X2ApicInfo {
                     apic_id: read_u32(table, offset + 4)?,
                     flags: read_u32(table, offset + 8)?,
                     processor_uid: read_u32(table, offset + 12)?,
-                }};
+                    }
+                };
                 summary.x2apic_cpus[summary.local_x2apic_count] = info;
                 summary.local_x2apic_count += 1;
             }
