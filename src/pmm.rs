@@ -1,3 +1,4 @@
+use core::arch::asm;
 use core::hint::spin_loop;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
@@ -56,15 +57,37 @@ impl From<HhdmError> for PmmError {
     }
 }
 
-struct LockGuard<'a>(&'a AtomicBool);
+struct LockGuard<'a> {
+    lock: &'a AtomicBool,
+    restore_interrupts: bool,
+}
 
 impl Drop for LockGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        self.lock.store(false, Ordering::Release);
+
+        if self.restore_interrupts {
+            // SAFETY: Interrupts were enabled before this guard disabled them.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+        }
     }
 }
 
 fn acquire_lock() -> LockGuard<'static> {
+    // SAFETY: The kernel runs at ring 0; save the current IF flag and disable local interrupts.
+    let flags = unsafe {
+        let value: u64;
+        asm!(
+            "pushfq",
+            "pop {}",
+            "cli",
+            out(reg) value,
+        );
+        value
+    };
+
     while PMM_LOCK
         .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
@@ -72,7 +95,10 @@ fn acquire_lock() -> LockGuard<'static> {
         spin_loop();
     }
 
-    LockGuard(&PMM_LOCK)
+    LockGuard {
+        lock: &PMM_LOCK,
+        restore_interrupts: flags & (1 << 9) != 0,
+    }
 }
 
 /// Initializes a 4 KiB physical-frame allocator from Limine's usable memory map.
