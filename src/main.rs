@@ -334,11 +334,26 @@ pub extern "C" fn _start() -> ! {
     let _ = serial::write_line(
         "[OK] IRQ0 armed: one-shot PIT, dedicated handler, all other IOAPIC routes masked",
     );
-    // SAFETY: IDT, handler, LAPIC, and the single IRQ0 route are ready; other
-    // device routes remain masked and the PIT is programmed for one one-shot event.
+    // STI's interrupt shadow makes the following HLT an atomic wait:
+    // a pending IRQ0 cannot be serviced before the CPU reaches HLT.
+    // CLI immediately after wake keeps the rest of early boot single-threaded.
+    // SAFETY: IDT, handler, LAPIC, and the single IRQ0 route are ready; all
+    // other device routes remain masked and the PIT is programmed one-shot.
     unsafe {
-        asm!("sti", options(nomem, nostack));
+        asm!("sti", "hlt", "cli", options(nostack));
     }
+
+    let delivered = pit::interrupt_count();
+    if delivered == 0 {
+        let _ = serial::write_line("ERROR: IRQ0 self-check woke without a PIT callback");
+        halt_forever();
+    }
+    let _ = writeln!(
+        serial::SerialWriter,
+        "[OK] IRQ0 delivery self-check: {} PIT interrupt(s) received",
+        delivered
+    );
+
     halt_forever()
 }
 
