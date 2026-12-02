@@ -46,5 +46,11 @@ END {
 }
 ' <<<"$program_headers"
 
-readelf -SW "$elf" | grep -q '\.limine_requests'
-printf '%s\n' "ELF security checks passed: ELF64 x86-64, static executable, LOAD segments are not W+X."
+limine_section="$(readelf -SW "$elf" | awk '/[.]limine_requests[[:space:]]/ { print; found = 1 } END { if (!found) exit 1 }')"
+
+if ! grep -Eq '[[:space:]]WA[[:space:]]' <<<"$limine_section"; then
+    printf '%s\n' "ERROR: Limine request section must be writable and non-executable." >&2
+    exit 1
+fi
+
+printf '%s\n' "ELF security checks passed: ELF64 x86-64, static executable, no W+X LOAD segments, writable non-executable Limine requests."
