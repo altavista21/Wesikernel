@@ -58,49 +58,22 @@ pub enum MemoryMapError {
     AddressOverflow,
     UsableMemoryOverflow,
     NoUsableMemory,
+    EmptyRange,
+    RangeOverflow,
+    RangeNotDescribed,
 }
 
 /// Reads and validates the memory map supplied by Limine.
 ///
 /// The bootloader owns the response and entry storage; this function only reads it.
 pub fn initialize() -> Result<MemoryMapSummary, MemoryMapError> {
-    // SAFETY: Limine writes the response pointer before transferring control to the kernel.
-    let response_ptr = unsafe { addr_of!(MEMORY_MAP_REQUEST.response).read_volatile() };
-
-    if response_ptr.is_null() {
-        return Err(MemoryMapError::MissingResponse);
-    }
-
-    // SAFETY: A non-null response pointer is provided by the Limine memory-map protocol.
-    let entry_count = unsafe { addr_of!((*response_ptr).entry_count).read_volatile() };
-    // SAFETY: The response pointer references the protocol-defined response structure.
-    let entries = unsafe { addr_of!((*response_ptr).entries).read_volatile() };
-
-    if entry_count == 0 {
-        return Err(MemoryMapError::EmptyMap);
-    }
-
-    if entry_count > MAX_MEMORY_MAP_ENTRIES {
-        return Err(MemoryMapError::TooManyEntries);
-    }
-
-    if entries.is_null() {
-        return Err(MemoryMapError::MissingEntries);
-    }
+    let (entry_count, entries) = memory_map_entries()?;
 
     let mut usable_region_count = 0_u64;
     let mut total_usable_bytes = 0_u64;
 
     for index in 0..entry_count as usize {
-        // SAFETY: Limine guarantees an entries array containing entry_count pointers.
-        let entry_ptr = unsafe { entries.add(index).read_volatile() };
-
-        if entry_ptr.is_null() {
-            return Err(MemoryMapError::NullEntry);
-        }
-
-        // SAFETY: Each non-null array element points to a protocol-defined memory-map entry.
-        let entry = unsafe { entry_ptr.read_volatile() };
+        let entry = read_entry(entries, index)?;
 
         if entry.length == 0 {
             return Err(MemoryMapError::EmptyRegion);
@@ -127,4 +100,85 @@ pub fn initialize() -> Result<MemoryMapSummary, MemoryMapError> {
         usable_region_count,
         total_usable_bytes,
     })
+}
+
+/// Validates that a non-empty physical range is fully described by one memory-map entry.
+///
+/// This accepts usable and reserved regions. It validates address provenance, not
+/// whether the region is safe to allocate from or write to.
+pub fn validate_physical_range(
+    physical_base: u64,
+    length: u64,
+) -> Result<(), MemoryMapError> {
+    if length == 0 {
+        return Err(MemoryMapError::EmptyRange);
+    }
+
+    let range_end = physical_base
+        .checked_add(length)
+        .ok_or(MemoryMapError::RangeOverflow)?;
+
+    let (entry_count, entries) = memory_map_entries()?;
+
+    for index in 0..entry_count as usize {
+        let entry = read_entry(entries, index)?;
+
+        if entry.length == 0 {
+            return Err(MemoryMapError::EmptyRegion);
+        }
+
+        let entry_end = entry
+            .base
+            .checked_add(entry.length)
+            .ok_or(MemoryMapError::AddressOverflow)?;
+
+        if physical_base >= entry.base && range_end <= entry_end {
+            return Ok(());
+        }
+    }
+
+    Err(MemoryMapError::RangeNotDescribed)
+}
+
+fn memory_map_entries() -> Result<(u64, *mut *mut MemoryMapEntry), MemoryMapError> {
+    // SAFETY: Limine writes the response pointer before transferring control to the kernel.
+    let response_ptr = unsafe { addr_of!(MEMORY_MAP_REQUEST.response).read_volatile() };
+
+    if response_ptr.is_null() {
+        return Err(MemoryMapError::MissingResponse);
+    }
+
+    // SAFETY: A non-null response pointer is provided by the Limine memory-map protocol.
+    let entry_count = unsafe { addr_of!((*response_ptr).entry_count).read_volatile() };
+    // SAFETY: The response pointer references the protocol-defined response structure.
+    let entries = unsafe { addr_of!((*response_ptr).entries).read_volatile() };
+
+    if entry_count == 0 {
+        return Err(MemoryMapError::EmptyMap);
+    }
+
+    if entry_count > MAX_MEMORY_MAP_ENTRIES {
+        return Err(MemoryMapError::TooManyEntries);
+    }
+
+    if entries.is_null() {
+        return Err(MemoryMapError::MissingEntries);
+    }
+
+    Ok((entry_count, entries))
+}
+
+fn read_entry(
+    entries: *mut *mut MemoryMapEntry,
+    index: usize,
+) -> Result<MemoryMapEntry, MemoryMapError> {
+    // SAFETY: The validated Limine response declares an entries array of entry_count elements.
+    let entry_ptr = unsafe { entries.add(index).read_volatile() };
+
+    if entry_ptr.is_null() {
+        return Err(MemoryMapError::NullEntry);
+    }
+
+    // SAFETY: Each non-null array element points to a protocol-defined memory-map entry.
+    Ok(unsafe { entry_ptr.read_volatile() })
 }
