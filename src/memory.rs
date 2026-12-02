@@ -25,11 +25,11 @@ struct MemoryMapResponse {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
-struct MemoryMapEntry {
-    base: u64,
-    length: u64,
-    entry_type: u64,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MemoryMapEntry {
+    pub base: u64,
+    pub length: u64,
+    pub entry_type: u64,
 }
 
 #[used]
@@ -64,29 +64,27 @@ pub enum MemoryMapError {
 }
 
 /// Reads and validates the memory map supplied by Limine.
-///
-/// The bootloader owns the response and entry storage; this function only reads it.
 pub fn initialize() -> Result<MemoryMapSummary, MemoryMapError> {
-    let (entry_count, entries) = memory_map_entries()?;
-
+    let count = entry_count()?;
     let mut usable_region_count = 0_u64;
     let mut total_usable_bytes = 0_u64;
 
-    for index in 0..entry_count as usize {
-        let entry = read_entry(entries, index)?;
+    for index in 0..count {
+        let region = entry(index)?;
 
-        if entry.length == 0 {
+        if region.length == 0 {
             return Err(MemoryMapError::EmptyRegion);
         }
 
-        if entry.base.checked_add(entry.length).is_none() {
-            return Err(MemoryMapError::AddressOverflow);
-        }
+        region
+            .base
+            .checked_add(region.length)
+            .ok_or(MemoryMapError::AddressOverflow)?;
 
-        if entry.entry_type == LIMINE_MEMMAP_USABLE {
+        if region.entry_type == LIMINE_MEMMAP_USABLE {
             usable_region_count += 1;
             total_usable_bytes = total_usable_bytes
-                .checked_add(entry.length)
+                .checked_add(region.length)
                 .ok_or(MemoryMapError::UsableMemoryOverflow)?;
         }
     }
@@ -96,10 +94,35 @@ pub fn initialize() -> Result<MemoryMapSummary, MemoryMapError> {
     }
 
     Ok(MemoryMapSummary {
-        entry_count,
+        entry_count: count,
         usable_region_count,
         total_usable_bytes,
     })
+}
+
+/// Returns the validated number of entries in the Limine memory map.
+pub fn entry_count() -> Result<u64, MemoryMapError> {
+    let (count, _) = memory_map_entries()?;
+    Ok(count)
+}
+
+/// Returns one copied entry from the Limine memory map.
+pub fn entry(index: u64) -> Result<MemoryMapEntry, MemoryMapError> {
+    let (count, entries) = memory_map_entries()?;
+
+    if index >= count {
+        return Err(MemoryMapError::EmptyMap);
+    }
+
+    // SAFETY: The validated Limine response declares an entries array of count pointers.
+    let entry_ptr = unsafe { entries.add(index as usize).read_volatile() };
+
+    if entry_ptr.is_null() {
+        return Err(MemoryMapError::NullEntry);
+    }
+
+    // SAFETY: Each non-null array element points to a protocol-defined memory-map entry.
+    Ok(unsafe { entry_ptr.read_volatile() })
 }
 
 /// Validates that a non-empty physical range is fully described by one memory-map entry.
@@ -118,21 +141,21 @@ pub fn validate_physical_range(
         .checked_add(length)
         .ok_or(MemoryMapError::RangeOverflow)?;
 
-    let (entry_count, entries) = memory_map_entries()?;
+    let count = entry_count()?;
 
-    for index in 0..entry_count as usize {
-        let entry = read_entry(entries, index)?;
+    for index in 0..count {
+        let region = entry(index)?;
 
-        if entry.length == 0 {
+        if region.length == 0 {
             return Err(MemoryMapError::EmptyRegion);
         }
 
-        let entry_end = entry
+        let region_end = region
             .base
-            .checked_add(entry.length)
+            .checked_add(region.length)
             .ok_or(MemoryMapError::AddressOverflow)?;
 
-        if physical_base >= entry.base && range_end <= entry_end {
+        if physical_base >= region.base && range_end <= region_end {
             return Ok(());
         }
     }
@@ -166,19 +189,4 @@ fn memory_map_entries() -> Result<(u64, *mut *mut MemoryMapEntry), MemoryMapErro
     }
 
     Ok((entry_count, entries))
-}
-
-fn read_entry(
-    entries: *mut *mut MemoryMapEntry,
-    index: usize,
-) -> Result<MemoryMapEntry, MemoryMapError> {
-    // SAFETY: The validated Limine response declares an entries array of entry_count elements.
-    let entry_ptr = unsafe { entries.add(index).read_volatile() };
-
-    if entry_ptr.is_null() {
-        return Err(MemoryMapError::NullEntry);
-    }
-
-    // SAFETY: Each non-null array element points to a protocol-defined memory-map entry.
-    Ok(unsafe { entry_ptr.read_volatile() })
 }
