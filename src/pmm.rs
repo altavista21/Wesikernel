@@ -174,7 +174,7 @@ pub fn initialize() -> Result<PmmStats, PmmError> {
     for word_index in 0..bitmap_word_count {
         // SAFETY: The selected bitmap region is usable RAM mapped by the validated HHDM range.
         unsafe {
-            ptr::write(bitmap_ptr.add(word_index), u64::MAX / 3 * 2);
+            ptr::write(bitmap_ptr.add(word_index), 0xAAAA_AAAA_AAAA_AAAA);
         }
     }
 
@@ -252,30 +252,37 @@ pub fn allocate_frame() -> Result<Option<u64>, PmmError> {
         .checked_add(FRAMES_PER_WORD - 1)
         .ok_or(PmmError::AddressOverflow)?
         / FRAMES_PER_WORD;
+    let word_count = usize::try_from(word_count).map_err(|_| PmmError::BitmapTooLarge)?;
 
     for word_index in 0..word_count {
-        for slot in 0..FRAMES_PER_WORD {
-            let frame = word_index * FRAMES_PER_WORD + slot;
+        // SAFETY: Every bitmap word is inside the allocated bitmap storage.
+        let word = unsafe { ptr::read(bitmap.add(word_index)) };
+        let free_slots = !(word | (word >> 1)) & 0x5555_5555_5555_5555;
 
-            if frame >= frame_count {
-                break;
-            }
-
-            // SAFETY: The bitmap was allocated for frame_count two-bit frame states.
-            let state = unsafe { get_frame_state(bitmap, frame) };
-
-            if state == FRAME_STATE_FREE {
-                // SAFETY: The PMM lock serializes all bitmap mutations.
-                unsafe {
-                    set_frame_state(bitmap, frame, FRAME_STATE_ALLOCATED);
-                }
-                FREE_FRAME_COUNT.fetch_sub(1, Ordering::Relaxed);
-                return frame
-                    .checked_mul(PAGE_SIZE)
-                    .map(Some)
-                    .ok_or(PmmError::AddressOverflow);
-            }
+        if free_slots == 0 {
+            continue;
         }
+
+        let slot = u64::from(free_slots.trailing_zeros() / 2);
+        let frame = (word_index as u64)
+            .checked_mul(FRAMES_PER_WORD)
+            .and_then(|base| base.checked_add(slot))
+            .ok_or(PmmError::AddressOverflow)?;
+
+        if frame >= frame_count {
+            continue;
+        }
+
+        // SAFETY: The PMM lock serializes all bitmap mutations.
+        unsafe {
+            set_frame_state(bitmap, frame, FRAME_STATE_ALLOCATED);
+        }
+        FREE_FRAME_COUNT.fetch_sub(1, Ordering::Relaxed);
+
+        return frame
+            .checked_mul(PAGE_SIZE)
+            .map(Some)
+            .ok_or(PmmError::AddressOverflow);
     }
 
     Ok(None)
