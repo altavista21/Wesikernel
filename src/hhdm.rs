@@ -52,6 +52,8 @@ pub fn initialize() -> Result<(), HhdmError> {
     }
 
     // SAFETY: A non-null response pointer is supplied by the Limine HHDM protocol.
+    let _response_revision = unsafe { addr_of!((*response_ptr).revision).read_volatile() };
+    // SAFETY: The response pointer references the protocol-defined HHDM response.
     let offset = unsafe { addr_of!((*response_ptr).offset).read_volatile() };
 
     if offset & (PAGE_SIZE - 1) != 0 {
