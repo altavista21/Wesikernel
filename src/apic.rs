@@ -18,6 +18,10 @@ const APIC_SPURIOUS_VECTOR: u32 = 0xff;
 const APIC_REGISTER_TPR: u64 = 0x80;
 const APIC_REGISTER_SVR: u64 = 0xf0;
 const APIC_REGISTER_EOI: u64 = 0xb0;
+const APIC_REGISTER_LVT_TIMER: u64 = 0x320;
+const APIC_REGISTER_TIMER_INITIAL_COUNT: u64 = 0x380;
+const APIC_REGISTER_TIMER_DIVIDE: u64 = 0x3e0;
+const APIC_TIMER_MASKED: u32 = 1 << 16;
 const APIC_LVT_MASKED: u32 = 1 << 16;
 const APIC_TPR_BLOCK_ALL: u32 = 0xf0;
 const PAGE_SIZE: u64 = 4096;
@@ -39,6 +43,20 @@ pub struct LocalApicRegisters {
     pub eoi_broadcast_suppression: bool,
 }
 
+/// Architectural divide encodings for the Local APIC timer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum TimerDivider {
+    By2 = 0b0000,
+    By4 = 0b0001,
+    By8 = 0b0010,
+    By16 = 0b0011,
+    By32 = 0b1000,
+    By64 = 0b1001,
+    By128 = 0b1010,
+    By1 = 0b1011,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApicError {
     CpuApicUnsupported,
@@ -52,6 +70,9 @@ pub enum ApicError {
     UnsupportedLvtCount,
     RegisterWriteFailed,
     CpuInterruptsEnabled,
+    InvalidTimerVector,
+    InvalidTimerDivider,
+    InvalidTimerCount,
     NoUncachedPatEntry,
     InvalidPatMemoryType,
     CacheAliasConflict,
@@ -278,6 +299,53 @@ pub fn set_task_priority(priority: u8) -> Result<(), ApicError> {
     if read_register(APIC_REGISTER_TPR) & 0xff != u32::from(priority) {
         return Err(ApicError::RegisterWriteFailed);
     }
+    Ok(())
+}
+
+/// Programs the timer divider and initial count without enabling delivery.
+/// The vector must already have a valid IDT gate and handler before the caller
+/// later unmasks the timer. This routine never enables CPU interrupts.
+pub fn prepare_timer_masked(
+    vector: u8,
+    divider: TimerDivider,
+    initial_count: u32,
+) -> Result<(), ApicError> {
+    if !(0x20..=0xfe).contains(&vector) {
+        return Err(ApicError::InvalidTimerVector);
+    }
+    if initial_count == 0 {
+        return Err(ApicError::InvalidTimerCount);
+    }
+
+    let rflags: u64;
+    // SAFETY: PUSHFQ reads RFLAGS without changing the current interrupt state.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    if rflags & (1 << 9) != 0 {
+        return Err(ApicError::CpuInterruptsEnabled);
+    }
+
+    // Keep the timer masked and in one-shot mode while programming its source.
+    write_register(APIC_REGISTER_LVT_TIMER, u32::from(vector) | APIC_TIMER_MASKED);
+    let lvt = read_register(APIC_REGISTER_LVT_TIMER);
+    if lvt & 0xff != u32::from(vector)
+        || lvt & APIC_TIMER_MASKED == 0
+        || lvt & ((1 << 17) | (1 << 18)) != 0
+    {
+        return Err(ApicError::RegisterWriteFailed);
+    }
+
+    write_register(APIC_REGISTER_TIMER_DIVIDE, divider as u32);
+    if read_register(APIC_REGISTER_TIMER_DIVIDE) & 0b1011 != divider as u32 {
+        return Err(ApicError::InvalidTimerDivider);
+    }
+
+    write_register(APIC_REGISTER_TIMER_INITIAL_COUNT, initial_count);
+    if read_register(APIC_REGISTER_TIMER_INITIAL_COUNT) != initial_count {
+        return Err(ApicError::InvalidTimerCount);
+    }
+
     Ok(())
 }
 
