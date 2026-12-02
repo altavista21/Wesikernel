@@ -112,8 +112,8 @@ pub fn map_mmio(info: &LocalApicInfo, pat: &PatInfo) -> Result<u64, ApicError> {
 
     match memory::validate_hhdm_range(info.physical_base, PAGE_SIZE) {
         Ok(()) => {
-            let alias = hhdm::physical_to_virtual(info.physical_base)
-                .map_err(|_| ApicError::Hhdm)?;
+            let alias =
+                hhdm::physical_to_virtual(info.physical_base).map_err(|_| ApicError::Hhdm)?;
             if let Some(alias_index) = vmm::cache_index(alias).map_err(ApicError::Vmm)? {
                 let alias_type = *pat
                     .entries
@@ -138,8 +138,7 @@ pub fn map_mmio(info: &LocalApicInfo, pat: &PatInfo) -> Result<u64, ApicError> {
         no_execute: true,
     };
 
-    vmm::map_page(APIC_MMIO_VIRTUAL_BASE, info.physical_base, flags)
-        .map_err(ApicError::Vmm)?;
+    vmm::map_page(APIC_MMIO_VIRTUAL_BASE, info.physical_base, flags).map_err(ApicError::Vmm)?;
 
     Ok(APIC_MMIO_VIRTUAL_BASE)
 }
