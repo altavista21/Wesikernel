@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod exception;
 mod gdt;
 mod hhdm;
 mod idt;
