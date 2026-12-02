@@ -254,7 +254,11 @@ pub extern "C" fn _start() -> ! {
             summary
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: SMP topology initialization: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: SMP topology initialization: {:?}",
+                error
+            );
             halt_forever();
         }
     };
