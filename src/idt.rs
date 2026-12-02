@@ -182,42 +182,44 @@ pub fn initialize() {
         }
 
         let exception_handlers: [u64; 32] = [
-        wesikernel_isr_0 as *const () as u64,
-        wesikernel_isr_1 as *const () as u64,
-        wesikernel_isr_2 as *const () as u64,
-        wesikernel_isr_3 as *const () as u64,
-        wesikernel_isr_4 as *const () as u64,
-        wesikernel_isr_5 as *const () as u64,
-        wesikernel_isr_6 as *const () as u64,
-        wesikernel_isr_7 as *const () as u64,
-        wesikernel_isr_8 as *const () as u64,
-        wesikernel_isr_9 as *const () as u64,
-        wesikernel_isr_10 as *const () as u64,
-        wesikernel_isr_11 as *const () as u64,
-        wesikernel_isr_12 as *const () as u64,
-        wesikernel_isr_13 as *const () as u64,
-        wesikernel_isr_14 as *const () as u64,
-        wesikernel_isr_15 as *const () as u64,
-        wesikernel_isr_16 as *const () as u64,
-        wesikernel_isr_17 as *const () as u64,
-        wesikernel_isr_18 as *const () as u64,
-        wesikernel_isr_19 as *const () as u64,
-        wesikernel_isr_20 as *const () as u64,
-        wesikernel_isr_21 as *const () as u64,
-        wesikernel_isr_22 as *const () as u64,
-        wesikernel_isr_23 as *const () as u64,
-        wesikernel_isr_24 as *const () as u64,
-        wesikernel_isr_25 as *const () as u64,
-        wesikernel_isr_26 as *const () as u64,
-        wesikernel_isr_27 as *const () as u64,
-        wesikernel_isr_28 as *const () as u64,
-        wesikernel_isr_29 as *const () as u64,
-        wesikernel_isr_30 as *const () as u64,
-        wesikernel_isr_31 as *const () as u64
+            wesikernel_isr_0 as *const () as u64,
+            wesikernel_isr_1 as *const () as u64,
+            wesikernel_isr_2 as *const () as u64,
+            wesikernel_isr_3 as *const () as u64,
+            wesikernel_isr_4 as *const () as u64,
+            wesikernel_isr_5 as *const () as u64,
+            wesikernel_isr_6 as *const () as u64,
+            wesikernel_isr_7 as *const () as u64,
+            wesikernel_isr_8 as *const () as u64,
+            wesikernel_isr_9 as *const () as u64,
+            wesikernel_isr_10 as *const () as u64,
+            wesikernel_isr_11 as *const () as u64,
+            wesikernel_isr_12 as *const () as u64,
+            wesikernel_isr_13 as *const () as u64,
+            wesikernel_isr_14 as *const () as u64,
+            wesikernel_isr_15 as *const () as u64,
+            wesikernel_isr_16 as *const () as u64,
+            wesikernel_isr_17 as *const () as u64,
+            wesikernel_isr_18 as *const () as u64,
+            wesikernel_isr_19 as *const () as u64,
+            wesikernel_isr_20 as *const () as u64,
+            wesikernel_isr_21 as *const () as u64,
+            wesikernel_isr_22 as *const () as u64,
+            wesikernel_isr_23 as *const () as u64,
+            wesikernel_isr_24 as *const () as u64,
+            wesikernel_isr_25 as *const () as u64,
+            wesikernel_isr_26 as *const () as u64,
+            wesikernel_isr_27 as *const () as u64,
+            wesikernel_isr_28 as *const () as u64,
+            wesikernel_isr_29 as *const () as u64,
+            wesikernel_isr_30 as *const () as u64,
+            wesikernel_isr_31 as *const () as u64
         ];
 
         for (vector, handler) in exception_handlers.iter().enumerate() {
-            idt_ptr.add(vector).write(IdtEntry::interrupt_gate(*handler));
+            idt_ptr
+                .add(vector)
+                .write(IdtEntry::interrupt_gate(*handler));
         }
     }
 
