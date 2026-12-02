@@ -26,6 +26,7 @@ pub struct IoApicController {
     pub version: u8,
     pub global_system_interrupt_base: u32,
     pub redirection_entry_count: u8,
+    pub virtual_base: u64,
 }
 
 impl IoApicController {
@@ -34,6 +35,7 @@ impl IoApicController {
         version: 0,
         global_system_interrupt_base: 0,
         redirection_entry_count: 0,
+        virtual_base: 0,
     };
 }
 
@@ -50,6 +52,7 @@ pub struct IoApicRoute {
     pub irq: u8,
     pub global_system_interrupt: u32,
     pub controller_id: u8,
+    pub controller_index: usize,
     pub redirection_index: u8,
     pub signal: InterruptSignal,
 }
@@ -224,6 +227,7 @@ pub fn initialize(acpi: &AcpiSummary, pat: &PatInfo) -> Result<IoApicSummary, Io
             version: (version_value & 0xff) as u8,
             global_system_interrupt_base: controller.info.global_system_interrupt_base,
             redirection_entry_count: controller.redirection_count,
+            virtual_base: controller.virtual_base,
         };
     }
 
@@ -300,6 +304,7 @@ pub fn resolve_isa_irq(
                 irq,
                 global_system_interrupt: gsi,
                 controller_id: controller.id,
+                controller_index: ioapic.controllers.iter().position(|item| item.id == controller.id && item.global_system_interrupt_base == controller.global_system_interrupt_base).ok_or(IoApicError::InvalidSummary)?,
                 redirection_index: (gsi - controller.global_system_interrupt_base) as u8,
                 signal,
             });
@@ -307,6 +312,72 @@ pub fn resolve_isa_irq(
     }
 
     Err(IoApicError::GsiNotCovered)
+}
+
+/// Programs an ISA route but deliberately leaves its IOAPIC entry masked.
+pub fn configure_route_masked(
+    ioapic: &IoApicSummary,
+    route: &IoApicRoute,
+    destination_apic_id: u8,
+) -> Result<(), IoApicError> {
+    ensure_interrupts_disabled()?;
+
+    if ioapic.controller_count == 0 || ioapic.controller_count > MAX_IO_APICS {
+        return Err(IoApicError::InvalidSummary);
+    }
+    let controller = ioapic
+        .controllers
+        .get(route.controller_index)
+        .filter(|controller| {
+            route.controller_index < ioapic.controller_count
+                && controller.id == route.controller_id
+                && controller.redirection_entry_count > route.redirection_index
+                && controller.global_system_interrupt_base
+                    .checked_add(u32::from(route.redirection_index))
+                    == Some(route.global_system_interrupt)
+                && controller.virtual_base != 0
+        })
+        .ok_or(IoApicError::InvalidSummary)?;
+
+    // The existing IDT/dispatcher supports only legacy vectors 0x20..0x2f.
+    let vector = 32_u8
+        .checked_add(route.irq)
+        .filter(|vector| *vector < 48)
+        .ok_or(IoApicError::InvalidLegacyIrq)?;
+
+    let low_register = IOAPIC_REG_REDIR_BASE + route.redirection_index * 2;
+    let high_register = low_register + 1;
+    let current_low = read_register(controller.virtual_base, low_register);
+    let current_high = read_register(controller.virtual_base, high_register);
+
+    let mut low = current_low
+        & !((0xff) | (0b111 << 8) | (1 << 11) | (1 << 13) | (1 << 15) | IOAPIC_REDIR_MASKED);
+    low |= u32::from(vector) | IOAPIC_REDIR_MASKED;
+    if route.signal.polarity == InterruptPolarity::ActiveLow {
+        low |= 1 << 13;
+    }
+    if route.signal.trigger == InterruptTrigger::Level {
+        low |= 1 << 15;
+    }
+    let high = (current_high & 0x00ff_ffff) | (u32::from(destination_apic_id) << 24);
+
+    // Keep the entry masked throughout programming. Write destination first,
+    // then publish the vector and signal mode, and verify both registers.
+    write_register(controller.virtual_base, high_register, high);
+    write_register(controller.virtual_base, low_register, low);
+
+    let verified_low = read_register(controller.virtual_base, low_register);
+    let verified_high = read_register(controller.virtual_base, high_register);
+    if verified_low & IOAPIC_REDIR_MASKED == 0
+        || verified_low & 0xff != u32::from(vector)
+        || verified_high >> 24 != u32::from(destination_apic_id)
+        || verified_low & (1 << 13) != low & (1 << 13)
+        || verified_low & (1 << 15) != low & (1 << 15)
+    {
+        return Err(IoApicError::RegisterReadbackFailed);
+    }
+
+    Ok(())
 }
 
 fn ensure_interrupts_disabled() -> Result<(), IoApicError> {
