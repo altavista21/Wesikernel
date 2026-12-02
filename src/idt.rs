@@ -140,6 +140,7 @@ global_asm!(
     ".type wesikernel_exception_common, @function",
     "wesikernel_exception_common:",
     "    cli",
+    "    cld",
     "    push rax",
     "    push rbx",
     "    push rcx",
