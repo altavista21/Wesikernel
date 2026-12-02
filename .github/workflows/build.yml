@@ -9,7 +9,6 @@ on:
       - "Cargo.lock"
       - "linker.ld"
       - ".cargo/**"
-      - "limine.conf"
       - "scripts/**"
       - ".github/workflows/build.yml"
   pull_request:
@@ -25,7 +24,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build, package and inspect kernel
+    name: Build and inspect kernel ELF
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -34,10 +33,10 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
-      - name: Install host tools
+      - name: Install inspection tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y xorriso binutils ca-certificates build-essential
+          sudo apt-get install --no-install-recommends -y binutils
           sudo rm -rf /var/lib/apt/lists/*
 
       - name: Install freestanding Rust target
@@ -46,56 +45,23 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Build kernel
+      - name: Build kernel ELF
         run: cargo build --locked --release
 
       - name: Check kernel ELF security properties
         run: bash scripts/check-kernel-elf.sh target/x86_64-unknown-none/release/wesikernel
 
-      - name: Download and verify pinned Limine binaries
-        shell: bash
+      - name: Inspect kernel ELF
         run: |
-          set -euo pipefail
-          curl --fail --location --proto '=https' --tlsv1.2 \
-            --output limine-binary.tar.gz \
-            https://github.com/limine-bootloader/limine/releases/download/v12.11.3/limine-binary.tar.gz
-          echo "1bd3116e73f58024abd4b288e6045aa5b2b74a3be5326820c7b06a0a9a6d30e6  limine-binary.tar.gz" | sha256sum --check -
-          tar --extract --gzip --file limine-binary.tar.gz
-          test -f limine-binary/limine.c
-          test -f limine-binary/limine-bios.sys
-          test -f limine-binary/limine-bios-cd.bin
-          test -f limine-binary/limine-uefi-cd.bin
-          test -f limine-binary/BOOTX64.EFI
-          make -C limine-binary CC=cc CFLAGS="-O2 -pipe"
-          test -x limine-binary/limine
+          readelf -h target/x86_64-unknown-none/release/wesikernel
+          readelf -lW target/x86_64-unknown-none/release/wesikernel
+          readelf -SW target/x86_64-unknown-none/release/wesikernel
 
-      - name: Create BIOS and UEFI bootable ISO
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -rf iso_root
-          mkdir -p iso_root/boot/limine iso_root/EFI/BOOT
-          install -m 0644 target/x86_64-unknown-none/release/wesikernel iso_root/boot/wesikernel
-          install -m 0644 limine.conf iso_root/boot/limine/limine.conf
-          install -m 0644 limine-binary/limine-bios.sys iso_root/boot/limine/
-          install -m 0644 limine-binary/limine-bios-cd.bin iso_root/boot/limine/
-          install -m 0644 limine-binary/limine-uefi-cd.bin iso_root/boot/limine/
-          install -m 0644 limine-binary/BOOTX64.EFI iso_root/EFI/BOOT/
-          xorriso -as mkisofs -R -r -J \
-            -b boot/limine/limine-bios-cd.bin \
-            -no-emul-boot -boot-load-size 4 -boot-info-table \
-            --efi-boot boot/limine/limine-uefi-cd.bin \
-            -efi-boot-part --efi-boot-image --protective-msdos-label \
-            iso_root -o wesikernel.iso
-          ./limine-binary/limine bios-install wesikernel.iso
-          test -s wesikernel.iso
-          xorriso -indev wesikernel.iso -find /boot -type f -print
-
-      - name: Upload bootable ISO
+      - name: Upload kernel ELF
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: wesikernel-iso
-          path: wesikernel.iso
+          name: wesikernel-elf
+          path: target/x86_64-unknown-none/release/wesikernel
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
