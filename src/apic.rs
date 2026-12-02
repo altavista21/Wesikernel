@@ -170,7 +170,7 @@ pub fn map_mmio(info: &LocalApicInfo, pat: &PatInfo) -> Result<u64, ApicError> {
 
 /// Initializes the xAPIC while keeping all local interrupt sources masked.
 ///
-//// The APIC MMIO page must have been mapped by map_mmio(), and the register
+/// The APIC MMIO page must have been mapped by map_mmio(), and the register
 /// information must come from read_registers(). CPU interrupts must remain
 /// disabled. The task-priority threshold is set to the highest class before
 /// the software-enable bit is set in SVR.
