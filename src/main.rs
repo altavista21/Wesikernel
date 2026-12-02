@@ -194,6 +194,26 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    match apic::read_registers(&apic_info) {
+        Ok(registers) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] Local APIC registers: ID {}, version {:#04x}, max LVT {}",
+                registers.apic_id,
+                registers.version,
+                registers.max_lvt_entry
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Local APIC register validation: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    }
+
     let _ = serial::write_line("Wesikernel: core memory initialization complete");
     halt_forever()
 }
