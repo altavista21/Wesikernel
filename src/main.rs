@@ -238,7 +238,11 @@ pub extern "C" fn _start() -> ! {
             );
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: IOAPIC initialization: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: IOAPIC initialization: {:?}",
+                error
+            );
             halt_forever();
         }
     }
