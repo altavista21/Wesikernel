@@ -8,8 +8,7 @@ const LEGACY_IRQ_COUNT: usize = 16;
 const LEGACY_IRQ_VECTOR_BASE: u64 = 32;
 const APIC_VECTOR_LIMIT: u64 = 0xff;
 
-static VECTOR_HANDLERS: [AtomicUsize; 256] =
-    [const { AtomicUsize::new(0) }; 256];
+static VECTOR_HANDLERS: [AtomicUsize; 256] = [const { AtomicUsize::new(0) }; 256];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IrqRegistrationError {
@@ -99,9 +98,7 @@ pub extern "C" fn wesikernel_exception_handler(vector: u64, error_code: u64) -> 
 /// Dispatches registered APIC vectors and returns through the saved interrupt frame.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_interrupt_handler(vector: u64, error_code: u64) {
-    if error_code != 0
-        || !(LEGACY_IRQ_VECTOR_BASE..APIC_VECTOR_LIMIT).contains(&vector)
-    {
+    if error_code != 0 || !(LEGACY_IRQ_VECTOR_BASE..APIC_VECTOR_LIMIT).contains(&vector) {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
     }
