@@ -133,10 +133,7 @@ pub fn entry(index: u64) -> Result<MemoryMapEntry, MemoryMapError> {
 }
 
 /// Validates that a non-empty physical range is fully described by one memory-map entry.
-pub fn validate_physical_range(
-    physical_base: u64,
-    length: u64,
-) -> Result<(), MemoryMapError> {
+pub fn validate_physical_range(physical_base: u64, length: u64) -> Result<(), MemoryMapError> {
     let region = containing_region(physical_base, length)?;
 
     if region.length == 0 {
@@ -151,10 +148,7 @@ pub fn validate_physical_range(
 /// Limine base revision 6 maps usable, ACPI reclaimable, ACPI NVS,
 /// bootloader reclaimable, executable/modules, framebuffer, and reserved-mapped
 /// regions. Reserved and bad-memory regions are deliberately rejected.
-pub fn validate_hhdm_range(
-    physical_base: u64,
-    length: u64,
-) -> Result<(), MemoryMapError> {
+pub fn validate_hhdm_range(physical_base: u64, length: u64) -> Result<(), MemoryMapError> {
     let region = containing_region(physical_base, length)?;
 
     match region.entry_type {
@@ -169,10 +163,7 @@ pub fn validate_hhdm_range(
     }
 }
 
-fn containing_region(
-    physical_base: u64,
-    length: u64,
-) -> Result<MemoryMapEntry, MemoryMapError> {
+fn containing_region(physical_base: u64, length: u64) -> Result<MemoryMapEntry, MemoryMapError> {
     if length == 0 {
         return Err(MemoryMapError::EmptyRange);
     }
