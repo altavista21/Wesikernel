@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod acpi;
 mod exception;
 mod gdt;
 mod hhdm;
@@ -90,6 +91,25 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
     let _ = serial::write_line("[OK] HHDM");
+
+    match acpi::initialize() {
+        Ok(summary) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] ACPI: RSDP rev {}, {} root tables, MADT LAPIC {:#x}, IOAPIC {}, overrides {}, x2APIC CPUs {}",
+                summary.rsdp_revision,
+                summary.root_table_count,
+                summary.local_apic_address,
+                summary.io_apic_count,
+                summary.interrupt_override_count,
+                summary.local_x2apic_count
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: ACPI discovery: {:?}", error);
+            halt_forever();
+        }
+    }
 
     match pmm::initialize() {
         Ok(stats) => {
