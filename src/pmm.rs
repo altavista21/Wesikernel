@@ -139,12 +139,13 @@ pub fn initialize() -> Result<PmmStats, PmmError> {
     }
 
     let frame_count = highest_physical_address / PAGE_SIZE
-        + if highest_physical_address % PAGE_SIZE != 0 { 1 } else { 0 };
+        + if highest_physical_address % PAGE_SIZE != 0 {
+            1
+        } else {
+            0
+        };
 
-    let bitmap_bytes = frame_count
-        .checked_add(3)
-        .ok_or(PmmError::BitmapTooLarge)?
-        / 4;
+    let bitmap_bytes = frame_count.checked_add(3).ok_or(PmmError::BitmapTooLarge)? / 4;
     let bitmap_words = bitmap_bytes
         .checked_add(7)
         .ok_or(PmmError::BitmapTooLarge)?
@@ -397,10 +398,7 @@ pub fn stats() -> Result<PmmStats, PmmError> {
     })
 }
 
-fn find_bitmap_region(
-    entry_count: u64,
-    allocation_bytes: u64,
-) -> Result<(u64, u64), PmmError> {
+fn find_bitmap_region(entry_count: u64, allocation_bytes: u64) -> Result<(u64, u64), PmmError> {
     for index in 0..entry_count {
         let region = memory::entry(index)?;
 
@@ -424,8 +422,7 @@ fn find_bitmap_region(
             .ok_or(PmmError::AddressOverflow)?;
 
         if candidate_end <= region_end {
-            let virtual_base =
-                hhdm::physical_range_to_virtual(candidate_base, allocation_bytes)?;
+            let virtual_base = hhdm::physical_range_to_virtual(candidate_base, allocation_bytes)?;
             return Ok((candidate_base, virtual_base));
         }
     }
@@ -453,6 +450,9 @@ unsafe fn set_frame_state(bitmap: *mut u64, frame: u64, state: u64) {
     let word = unsafe { ptr::read(word_ptr) };
     // SAFETY: The PMM lock or single-threaded initialization prevents concurrent bitmap access.
     unsafe {
-        ptr::write(word_ptr, (word & !mask) | ((state & FRAME_STATE_MASK) << shift));
+        ptr::write(
+            word_ptr,
+            (word & !mask) | ((state & FRAME_STATE_MASK) << shift),
+        );
     }
 }
