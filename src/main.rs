@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+mod gdt;
+
 use core::arch::asm;
 use core::panic::PanicInfo;
 
@@ -41,6 +43,7 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
 
+    gdt::initialize();
     halt_forever()
 }
 
