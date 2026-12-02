@@ -213,7 +213,7 @@ pub fn initialize() {
             wesikernel_isr_28 as *const () as u64,
             wesikernel_isr_29 as *const () as u64,
             wesikernel_isr_30 as *const () as u64,
-            wesikernel_isr_31 as *const () as u64
+            wesikernel_isr_31 as *const () as u64,
         ];
 
         for (vector, handler) in exception_handlers.iter().enumerate() {
