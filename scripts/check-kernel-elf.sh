@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-elf="${1:?Usage: check-kernel-elf.sh <kernel-elf>}"
+elf="$1"
+if [[ -z "$elf" ]]; then
+    printf '%s\n' "ERROR: Usage: check-kernel-elf.sh <kernel-elf>" >&2
+    exit 1
+fi
 
 command -v readelf >/dev/null 2>&1 || {
     printf '%s\n' "ERROR: readelf is required." >&2
@@ -46,11 +50,33 @@ END {
 }
 ' <<<"$program_headers"
 
-limine_section="$(readelf -SW "$elf" | awk '/[.]limine_requests[[:space:]]/ { print; found = 1 } END { if (!found) exit 1 }')"
+limine_section="$(readelf -SW "$elf" | awk 'index($0, ".limine_requests") { print; found = 1 } END { if (!found) exit 1 }')" || {
+    printf '%s\n' "ERROR: Limine request section is missing." >&2
+    exit 1
+}
 
-if ! grep -Eq '[[:space:]]WA[[:space:]]' <<<"$limine_section"; then
-    printf '%s\n' "ERROR: Limine request section must be writable and non-executable." >&2
+if ! awk '
+{
+    writable = 0
+    allocatable = 0
+    executable = 0
+
+    for (i = 1; i <= NF; i++) {
+        if ($i ~ /^[A-Z]+$/) {
+            if ($i ~ /W/) writable = 1
+            if ($i ~ /A/) allocatable = 1
+            if ($i ~ /X/) executable = 1
+        }
+    }
+
+    if (!writable || !allocatable || executable) {
+        exit 1
+    }
+}
+' <<<"$limine_section"; then
+    printf '%s\n' "ERROR: Limine request section must be writable, allocatable, and non-executable." >&2
+    printf '%s\n' "$limine_section" >&2
     exit 1
 fi
 
-printf '%s\n' "ELF security checks passed: ELF64 x86-64, static executable, no W+X LOAD segments, writable non-executable Limine requests."
+printf '%s\n' "ELF security checks passed: ELF64 x86-64, static executable, no W+X LOAD segments, writable allocatable non-executable Limine requests."
