@@ -37,7 +37,7 @@ jobs:
       - name: Install host tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y xorriso binutils ca-certificates
+          sudo apt-get install --no-install-recommends -y xorriso binutils ca-certificates build-essential
           sudo rm -rf /var/lib/apt/lists/*
 
       - name: Install freestanding Rust target
@@ -61,11 +61,13 @@ jobs:
             https://github.com/limine-bootloader/limine/releases/download/v12.11.3/limine-binary.tar.gz
           echo "1bd3116e73f58024abd4b288e6045aa5b2b74a3be5326820c7b06a0a9a6d30e6  limine-binary.tar.gz" | sha256sum --check -
           tar --extract --gzip --file limine-binary.tar.gz
-          test -x limine-binary/limine
+          test -f limine-binary/limine.c
           test -f limine-binary/limine-bios.sys
           test -f limine-binary/limine-bios-cd.bin
           test -f limine-binary/limine-uefi-cd.bin
           test -f limine-binary/BOOTX64.EFI
+          make -C limine-binary CC=cc CFLAGS="-O2 -pipe"
+          test -x limine-binary/limine
 
       - name: Create BIOS and UEFI bootable ISO
         shell: bash
