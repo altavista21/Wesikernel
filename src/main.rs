@@ -131,19 +131,20 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
-    match pat::initialize() {
+    let pat_info = match pat::initialize() {
         Ok(info) => {
             let _ = writeln!(
                 serial::SerialWriter,
                 "[OK] PAT: uncached memory type index {}",
                 info.uncached_index.unwrap_or(0)
             );
+            info
         }
         Err(error) => {
             let _ = writeln!(serial::SerialWriter, "ERROR: PAT inspection: {:?}", error);
             halt_forever();
         }
-    }
+    };
 
     match pmm::initialize() {
         Ok(stats) => {
@@ -170,6 +171,26 @@ pub extern "C" fn _start() -> ! {
         }
         Err(_) => {
             let _ = serial::write_line("ERROR: VMM initialization");
+            halt_forever();
+        }
+    }
+
+    match apic::map_mmio(
+        &apic::probe(&acpi_summary).unwrap_or_else(|error| {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Local APIC reprobe: {:?}", error);
+            halt_forever();
+        }),
+        &pat_info,
+    ) {
+        Ok(virtual_address) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] Local APIC MMIO mapped uncached at {:#x}",
+                virtual_address
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Local APIC MMIO mapping: {:?}", error);
             halt_forever();
         }
     }
