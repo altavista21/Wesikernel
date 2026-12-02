@@ -113,7 +113,7 @@ pub fn initialize() -> Result<PmmStats, PmmError> {
     }
 
     let frame_count = highest_physical_address / PAGE_SIZE
-        + u64::from(highest_physical_address % PAGE_SIZE != 0);
+        + if highest_physical_address % PAGE_SIZE != 0 { 1 } else { 0 };
 
     let bitmap_bytes = frame_count
         .checked_add(3)
