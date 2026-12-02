@@ -102,8 +102,8 @@ pub fn initialize() {
             "ltr ax",
             gdtr = in(reg) &gdtr,
             code_selector = const KERNEL_CODE_SELECTOR,
-            data_selector = const KERNEL_DATA_SELECTOR,
-            tss_selector = const TSS_SELECTOR,
+            data_selector = in(reg) KERNEL_DATA_SELECTOR,
+            tss_selector = in(reg) TSS_SELECTOR,
             out("rax") _,
         );
     }
