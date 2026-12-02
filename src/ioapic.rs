@@ -3,8 +3,7 @@ use core::ptr;
 use core::sync::atomic::{Ordering, compiler_fence};
 
 use crate::acpi::{
-    AcpiSummary, InterruptPolarity, InterruptSignal, InterruptTrigger, IoApicInfo,
-    MAX_IO_APICS,
+    AcpiSummary, InterruptPolarity, InterruptSignal, InterruptTrigger, IoApicInfo, MAX_IO_APICS,
 };
 use crate::hhdm;
 use crate::memory::{self, MemoryMapError};
@@ -275,7 +274,10 @@ pub fn resolve_isa_irq(
         .iter()
         .find(|entry| entry.bus == 0 && entry.source_irq == irq);
     let (gsi, signal) = match override_entry {
-        Some(entry) => (entry.global_system_interrupt, entry.signal().map_err(|_| IoApicError::InvalidSummary)?),
+        Some(entry) => (
+            entry.global_system_interrupt,
+            entry.signal().map_err(|_| IoApicError::InvalidSummary)?,
+        ),
         None => (
             u32::from(irq),
             InterruptSignal {
@@ -285,7 +287,11 @@ pub fn resolve_isa_irq(
         ),
     };
 
-    for (index, controller) in ioapic.controllers.iter().take(ioapic.controller_count).enumerate() {
+    for controller in ioapic
+        .controllers
+        .iter()
+        .take(ioapic.controller_count)
+    {
         if controller.redirection_entry_count == 0 {
             return Err(IoApicError::InvalidSummary);
         }
@@ -302,7 +308,6 @@ pub fn resolve_isa_irq(
                 signal,
             });
         }
-        let _ = index;
     }
 
     Err(IoApicError::GsiNotCovered)
