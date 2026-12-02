@@ -121,7 +121,7 @@ pub fn initialize() -> Result<u8, VmmError> {
     }
 
     // SAFETY: CPUID is available in long mode and this leaf reports extended features.
-    let features = unsafe { __cpuid(0x8000_0001) };
+    let features = __cpuid(0x8000_0001);
     if features.edx & (1 << 20) == 0 {
         return Err(VmmError::NxUnsupported);
     }
