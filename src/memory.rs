@@ -8,6 +8,12 @@ const LIMINE_MEMORY_MAP_REQUEST_ID: [u64; 4] = [
 ];
 
 const LIMINE_MEMMAP_USABLE: u64 = 0;
+const LIMINE_MEMMAP_ACPI_RECLAIMABLE: u64 = 2;
+const LIMINE_MEMMAP_ACPI_NVS: u64 = 3;
+const LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE: u64 = 5;
+const LIMINE_MEMMAP_EXECUTABLE_AND_MODULES: u64 = 6;
+const LIMINE_MEMMAP_FRAMEBUFFER: u64 = 7;
+const LIMINE_MEMMAP_RESERVED_MAPPED: u64 = 8;
 const MAX_MEMORY_MAP_ENTRIES: u64 = 16_384;
 
 #[repr(C)]
@@ -61,6 +67,7 @@ pub enum MemoryMapError {
     EmptyRange,
     RangeOverflow,
     RangeNotDescribed,
+    RangeNotMapped,
 }
 
 /// Reads and validates the memory map supplied by Limine.
@@ -126,13 +133,46 @@ pub fn entry(index: u64) -> Result<MemoryMapEntry, MemoryMapError> {
 }
 
 /// Validates that a non-empty physical range is fully described by one memory-map entry.
-///
-/// This accepts usable and reserved regions. It validates address provenance, not
-/// whether the region is safe to allocate from or write to.
 pub fn validate_physical_range(
     physical_base: u64,
     length: u64,
 ) -> Result<(), MemoryMapError> {
+    let region = containing_region(physical_base, length)?;
+
+    if region.length == 0 {
+        return Err(MemoryMapError::EmptyRegion);
+    }
+
+    Ok(())
+}
+
+/// Validates that a physical range is in a region Limine maps into the HHDM.
+///
+/// Limine base revision 6 maps usable, ACPI reclaimable, ACPI NVS,
+/// bootloader reclaimable, executable/modules, framebuffer, and reserved-mapped
+/// regions. Reserved and bad-memory regions are deliberately rejected.
+pub fn validate_hhdm_range(
+    physical_base: u64,
+    length: u64,
+) -> Result<(), MemoryMapError> {
+    let region = containing_region(physical_base, length)?;
+
+    match region.entry_type {
+        LIMINE_MEMMAP_USABLE
+        | LIMINE_MEMMAP_ACPI_RECLAIMABLE
+        | LIMINE_MEMMAP_ACPI_NVS
+        | LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE
+        | LIMINE_MEMMAP_EXECUTABLE_AND_MODULES
+        | LIMINE_MEMMAP_FRAMEBUFFER
+        | LIMINE_MEMMAP_RESERVED_MAPPED => Ok(()),
+        _ => Err(MemoryMapError::RangeNotMapped),
+    }
+}
+
+fn containing_region(
+    physical_base: u64,
+    length: u64,
+) -> Result<MemoryMapEntry, MemoryMapError> {
     if length == 0 {
         return Err(MemoryMapError::EmptyRange);
     }
@@ -156,7 +196,7 @@ pub fn validate_physical_range(
             .ok_or(MemoryMapError::AddressOverflow)?;
 
         if physical_base >= region.base && range_end <= region_end {
-            return Ok(());
+            return Ok(region);
         }
     }
 
