@@ -53,6 +53,7 @@ impl PageFlags {
         user_accessible: false,
         write_through: false,
         cache_disable: false,
+        pat: false,
         global: false,
         no_execute: false,
     };
