@@ -104,7 +104,7 @@ pub fn write_emergency(message: &str) -> bool {
     }
 
     for byte in message.bytes() {
-        if byte == b'\\n' && !write_byte(b'\\r') {
+        if byte == b'\n' && !write_byte(b'\r') {
             return false;
         }
         if !write_byte(byte) {
