@@ -7,6 +7,7 @@ mod exception;
 mod gdt;
 mod hhdm;
 mod idt;
+mod ioapic;
 mod memory;
 mod pat;
 mod pic;
@@ -227,7 +228,22 @@ pub extern "C" fn _start() -> ! {
         "[OK] Local APIC initialized: TPR blocked, supported LVT entries masked, SVR enabled",
     );
 
-    let _ = serial::write_line("Wesikernel: core memory initialization complete");
+    match ioapic::initialize(&acpi_summary, &pat_info) {
+        Ok(summary) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] IOAPIC: {} controllers, {} redirection entries masked",
+                summary.controller_count,
+                summary.masked_redirection_entries
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: IOAPIC initialization: {:?}", error);
+            halt_forever();
+        }
+    }
+
+    let _ = serial::write_line("Wesikernel: core interrupt-controller initialization complete");
     halt_forever()
 }
 
