@@ -185,7 +185,11 @@ pub extern "C" fn _start() -> ! {
             );
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Local APIC MMIO mapping: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Local APIC MMIO mapping: {:?}",
+                error
+            );
             halt_forever();
         }
     }
