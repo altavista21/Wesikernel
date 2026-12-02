@@ -7,8 +7,7 @@ const MAX_XAPIC_DESTINATION_ID: u32 = 0xfe;
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CPU_COUNT: AtomicU32 = AtomicU32::new(0);
-static CPUS: [CpuSlot; MAX_LOCAL_APIC_CPUS] =
-    [const { CpuSlot::new() }; MAX_LOCAL_APIC_CPUS];
+static CPUS: [CpuSlot; MAX_LOCAL_APIC_CPUS] = [const { CpuSlot::new() }; MAX_LOCAL_APIC_CPUS];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -85,15 +84,11 @@ impl CpuSlot {
 /// The bootstrap processor is always logical CPU 0. Only CPUs addressable by
 /// the current xAPIC mode are admitted. This prepares metadata only: it does
 /// not allocate stacks, send INIT/SIPI, or start application processors.
-pub fn initialize(
-    topology: &AcpiSummary,
-    bsp_apic_id: u32,
-) -> Result<SmpSummary, SmpError> {
+pub fn initialize(topology: &AcpiSummary, bsp_apic_id: u32) -> Result<SmpSummary, SmpError> {
     if INITIALIZED.load(Ordering::Acquire) {
         return Err(SmpError::AlreadyInitialized);
     }
-    if topology.local_apic_cpu_count == 0
-        || topology.local_apic_cpu_count > MAX_LOCAL_APIC_CPUS
+    if topology.local_apic_cpu_count == 0 || topology.local_apic_cpu_count > MAX_LOCAL_APIC_CPUS
     {
         return Err(SmpError::InvalidTopology);
     }
@@ -206,11 +201,7 @@ pub fn mark_failed(logical_id: usize) -> Result<(), SmpError> {
     transition_ap(logical_id, CpuState::Starting, CpuState::Failed)
 }
 
-fn transition_ap(
-    logical_id: usize,
-    expected: CpuState,
-    next: CpuState,
-) -> Result<(), SmpError> {
+fn transition_ap(logical_id: usize, expected: CpuState, next: CpuState) -> Result<(), SmpError> {
     let count = cpu_count()?;
     if logical_id == 0 || logical_id >= count {
         return Err(SmpError::InvalidLogicalId);
