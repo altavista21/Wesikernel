@@ -57,7 +57,6 @@ pub enum IoApicError {
 struct MappedController {
     info: IoApicInfo,
     virtual_base: u64,
-    version: u8,
     redirection_count: u8,
 }
 
@@ -95,14 +94,16 @@ pub fn initialize(
             global_system_interrupt_base: 0,
         },
         virtual_base: 0,
-        version: 0,
         redirection_count: 0,
     }; MAX_IO_APICS];
 
     // Phase 1: map and validate every controller without changing its routing.
     for index in 0..acpi.io_apic_count {
         let info = acpi.io_apics[index];
-        if info.physical_address == 0 || info.physical_address & (PAGE_SIZE - 1) != 0 {
+        if info.physical_address == 0
+            || info.physical_address & (PAGE_SIZE - 1) != 0
+            || info.physical_address == acpi.local_apic_address
+        {
             return Err(IoApicError::InvalidPhysicalAddress);
         }
 
@@ -185,7 +186,6 @@ pub fn initialize(
         mapped[index] = MappedController {
             info,
             virtual_base,
-            version: version_value as u8,
             redirection_count,
         };
     }
