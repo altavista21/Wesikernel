@@ -21,8 +21,7 @@ pub enum PatError {
 
 /// Reads and validates the active IA32_PAT configuration without changing it.
 pub fn initialize() -> Result<PatInfo, PatError> {
-    // SAFETY: CPUID leaf 1 is supported on x86-64 processors.
-    let features = unsafe { __cpuid(1) };
+    let features = __cpuid(1);
     if features.edx & CPUID_PAT == 0 {
         return Err(PatError::Unsupported);
     }
