@@ -263,6 +263,24 @@ fn write_register(offset: u64, value: u32) {
     }
 }
 
+/// Sets the Local APIC task-priority threshold while CPU interrupts are disabled.
+pub fn set_task_priority(priority: u8) -> Result<(), ApicError> {
+    let rflags: u64;
+    // SAFETY: PUSHFQ reads the current RFLAGS without changing interrupt state.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    if rflags & (1 << 9) != 0 {
+        return Err(ApicError::CpuInterruptsEnabled);
+    }
+
+    write_register(APIC_REGISTER_TPR, u32::from(priority));
+    if read_register(APIC_REGISTER_TPR) & 0xff != u32::from(priority) {
+        return Err(ApicError::RegisterWriteFailed);
+    }
+    Ok(())
+}
+
 /// Sends an End-Of-Interrupt command to the local xAPIC.
 ///
 /// The caller must run after map_mmio() and only for a vector that was

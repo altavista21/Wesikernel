@@ -386,6 +386,74 @@ pub fn configure_route_masked(
     Ok(())
 }
 
+/// Unmasks only the validated ISA IRQ0 route after its handler and device are ready.
+pub fn unmask_irq0(
+    acpi: &AcpiSummary,
+    ioapic: &IoApicSummary,
+    route: &IoApicRoute,
+    destination_apic_id: u8,
+) -> Result<(), IoApicError> {
+    ensure_interrupts_disabled()?;
+
+    if route.irq != 0 {
+        return Err(IoApicError::InvalidLegacyIrq);
+    }
+    let resolved = resolve_isa_irq(acpi, ioapic, 0)?;
+    if *route != resolved || ioapic.controller_count == 0 || ioapic.controller_count > MAX_IO_APICS {
+        return Err(IoApicError::InvalidSummary);
+    }
+
+    let controller = ioapic.controllers
+        .get(route.controller_index)
+        .filter(|controller| {
+            route.controller_index < ioapic.controller_count
+                && controller.id == route.controller_id
+                && controller.redirection_entry_count > route.redirection_index
+                && controller.global_system_interrupt_base
+                    .checked_add(u32::from(route.redirection_index))
+                    == Some(route.global_system_interrupt)
+                && controller.virtual_base != 0
+        })
+        .ok_or(IoApicError::InvalidSummary)?;
+
+    let low_register = IOAPIC_REG_REDIR_BASE + route.redirection_index * 2;
+    let high_register = low_register + 1;
+    let low = read_register(controller.virtual_base, low_register);
+    let high = read_register(controller.virtual_base, high_register);
+    let expected_vector = 32_u32;
+    let expected_polarity = if route.signal.polarity == InterruptPolarity::ActiveLow {
+        1 << 13
+    } else {
+        0
+    };
+    let expected_trigger = if route.signal.trigger == InterruptTrigger::Level {
+        1 << 15
+    } else {
+        0
+    };
+
+    if low & IOAPIC_REDIR_MASKED == 0
+        || low & 0xff != expected_vector
+        || high >> 24 != u32::from(destination_apic_id)
+        || low & (1 << 13) != expected_polarity
+        || low & (1 << 15) != expected_trigger
+    {
+        return Err(IoApicError::InvalidSummary);
+    }
+
+    write_register(controller.virtual_base, low_register, low & !IOAPIC_REDIR_MASKED);
+    let verified = read_register(controller.virtual_base, low_register);
+    if verified & IOAPIC_REDIR_MASKED != 0
+        || verified & 0xff != expected_vector
+        || verified & (1 << 13) != expected_polarity
+        || verified & (1 << 15) != expected_trigger
+    {
+        return Err(IoApicError::RegisterReadbackFailed);
+    }
+
+    Ok(())
+}
+
 fn ensure_interrupts_disabled() -> Result<(), IoApicError> {
     let rflags: u64;
     // SAFETY: PUSHFQ reads RFLAGS without changing the current interrupt state.
