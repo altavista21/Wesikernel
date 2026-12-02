@@ -63,6 +63,25 @@ pub struct InterruptOverride {
     pub global_system_interrupt: u32,
     pub flags: u16,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InterruptPolarity {
+    ActiveHigh,
+    ActiveLow,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InterruptTrigger {
+    Edge,
+    Level,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InterruptSignal {
+    pub polarity: InterruptPolarity,
+    pub trigger: InterruptTrigger,
+}
+
 impl InterruptOverride {
     const EMPTY: Self = Self {
         bus: 0,
@@ -70,6 +89,28 @@ impl InterruptOverride {
         global_system_interrupt: 0,
         flags: 0,
     };
+
+    /// Resolves MADT flags for the ISA-compatible bus (bus 0).
+    /// Conforming ISA defaults are active-high and edge-triggered.
+    pub fn signal(&self) -> Result<InterruptSignal, AcpiError> {
+        if self.bus != 0 || self.source_irq >= 16 || self.flags & !0x000f != 0 {
+            return Err(AcpiError::InvalidInterruptOverride);
+        }
+
+        let polarity = match self.flags & 0b11 {
+            0 | 1 => InterruptPolarity::ActiveHigh,
+            3 => InterruptPolarity::ActiveLow,
+            _ => return Err(AcpiError::InvalidInterruptOverride),
+        };
+
+        let trigger = match (self.flags >> 2) & 0b11 {
+            0 | 1 => InterruptTrigger::Edge,
+            3 => InterruptTrigger::Level,
+            _ => return Err(AcpiError::InvalidInterruptOverride),
+        };
+
+        Ok(InterruptSignal { polarity, trigger })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -116,6 +157,7 @@ pub enum AcpiError {
     TooManyRootEntries,
     TooManyIoApics,
     TooManyInterruptOverrides,
+    InvalidInterruptOverride,
     TooManyX2ApicCpus,
     InvalidChildTableAddress,
     InvalidChildTableLength,
@@ -351,6 +393,15 @@ fn parse_madt(
                         flags: read_u16(table, offset + 8)?,
                     }
                 };
+                info.signal()?;
+                if summary.interrupt_overrides[..summary.interrupt_override_count]
+                    .iter()
+                    .any(|existing| {
+                        existing.bus == info.bus && existing.source_irq == info.source_irq
+                    })
+                {
+                    return Err(AcpiError::InvalidInterruptOverride);
+                }
                 summary.interrupt_overrides[summary.interrupt_override_count] = info;
                 summary.interrupt_override_count += 1;
             }
