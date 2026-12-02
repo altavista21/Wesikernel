@@ -241,6 +241,26 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    let smp_summary = match smp::initialize(&acpi_summary, bsp_apic_id) {
+        Ok(summary) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] SMP topology: {} eligible CPUs, {} APs pending, {} unaddressable skipped; BSP logical CPU {}",
+                summary.eligible_cpus,
+                summary.application_processors,
+                summary.skipped_unaddressable_cpus,
+                summary.bsp_logical_id
+            );
+            summary
+        }
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: SMP topology initialization: {:?}", error);
+            halt_forever();
+        }
+    };
+
+    let _ = smp_summary;
+
     if let Err(error) = apic::initialize(&apic_info, &apic_registers) {
         let _ = writeln!(
             serial::SerialWriter,

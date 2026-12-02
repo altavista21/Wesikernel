@@ -1,0 +1,229 @@
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+
+use crate::acpi::{AcpiSummary, LocalApicCpuInfo, MAX_LOCAL_APIC_CPUS};
+
+const INVALID_APIC_ID: u32 = u32::MAX;
+const MAX_XAPIC_DESTINATION_ID: u32 = 0xfe;
+
+static INITIALIZED: AtomicBool = AtomicBool::new(false);
+static CPU_COUNT: AtomicU32 = AtomicU32::new(0);
+static CPUS: [CpuSlot; MAX_LOCAL_APIC_CPUS] =
+    [const { CpuSlot::new() }; MAX_LOCAL_APIC_CPUS];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum CpuState {
+    Discovered = 0,
+    Starting = 1,
+    Online = 2,
+    Failed = 3,
+}
+
+impl CpuState {
+    fn from_raw(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Discovered),
+            1 => Some(Self::Starting),
+            2 => Some(Self::Online),
+            3 => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CpuDescriptor {
+    pub logical_id: u32,
+    pub apic_id: u32,
+    pub processor_uid: u32,
+    pub is_bsp: bool,
+    pub state: CpuState,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SmpSummary {
+    pub discovered_cpus: usize,
+    pub eligible_cpus: usize,
+    pub application_processors: usize,
+    pub skipped_unaddressable_cpus: usize,
+    pub bsp_logical_id: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SmpError {
+    AlreadyInitialized,
+    InvalidTopology,
+    BootstrapProcessorMissing,
+    BootstrapProcessorDisabled,
+    BootstrapProcessorUnaddressable,
+    TooManyCpus,
+    NotInitialized,
+    InvalidLogicalId,
+    InvalidStateTransition,
+}
+
+struct CpuSlot {
+    apic_id: AtomicU32,
+    processor_uid: AtomicU32,
+    state: AtomicU8,
+    is_bsp: AtomicBool,
+}
+
+impl CpuSlot {
+    const fn new() -> Self {
+        Self {
+            apic_id: AtomicU32::new(INVALID_APIC_ID),
+            processor_uid: AtomicU32::new(0),
+            state: AtomicU8::new(CpuState::Failed as u8),
+            is_bsp: AtomicBool::new(false),
+        }
+    }
+}
+
+/// Builds the logical CPU table from validated MADT records.
+///
+/// The bootstrap processor is always logical CPU 0. Only CPUs addressable by
+/// the current xAPIC mode are admitted. This prepares metadata only: it does
+/// not allocate stacks, send INIT/SIPI, or start application processors.
+pub fn initialize(
+    topology: &AcpiSummary,
+    bsp_apic_id: u32,
+) -> Result<SmpSummary, SmpError> {
+    if INITIALIZED.load(Ordering::Acquire) {
+        return Err(SmpError::AlreadyInitialized);
+    }
+    if topology.local_apic_cpu_count == 0
+        || topology.local_apic_cpu_count > MAX_LOCAL_APIC_CPUS
+    {
+        return Err(SmpError::InvalidTopology);
+    }
+
+    let bsp = topology
+        .cpu_by_apic_id(bsp_apic_id)
+        .ok_or(SmpError::BootstrapProcessorMissing)?;
+    if !bsp.is_enabled() {
+        return Err(SmpError::BootstrapProcessorDisabled);
+    }
+    if bsp.apic_id > MAX_XAPIC_DESTINATION_ID {
+        return Err(SmpError::BootstrapProcessorUnaddressable);
+    }
+
+    let mut ordered = [LocalApicCpuInfo {
+        apic_id: INVALID_APIC_ID,
+        processor_uid: 0,
+        flags: 0,
+        kind: crate::acpi::LocalApicCpuKind::XApic,
+    }; MAX_LOCAL_APIC_CPUS];
+    let mut count = 0usize;
+    let mut skipped_unaddressable = 0usize;
+
+    ordered[count] = *bsp;
+    count += 1;
+
+    for cpu in topology.local_apic_cpus[..topology.local_apic_cpu_count].iter() {
+        if cpu.apic_id == bsp_apic_id || !(cpu.is_enabled() || cpu.is_online_capable()) {
+            continue;
+        }
+        if cpu.apic_id > MAX_XAPIC_DESTINATION_ID {
+            skipped_unaddressable += 1;
+            continue;
+        }
+        if count == MAX_LOCAL_APIC_CPUS {
+            return Err(SmpError::TooManyCpus);
+        }
+        ordered[count] = *cpu;
+        count += 1;
+    }
+
+    for (logical_id, cpu) in ordered[..count].iter().enumerate() {
+        let slot = &CPUS[logical_id];
+        slot.apic_id.store(cpu.apic_id, Ordering::Relaxed);
+        slot.processor_uid
+            .store(cpu.processor_uid, Ordering::Relaxed);
+        slot.is_bsp.store(logical_id == 0, Ordering::Relaxed);
+        slot.state.store(
+            if logical_id == 0 {
+                CpuState::Online as u8
+            } else {
+                CpuState::Discovered as u8
+            },
+            Ordering::Relaxed,
+        );
+    }
+
+    CPU_COUNT.store(count as u32, Ordering::Relaxed);
+    INITIALIZED.store(true, Ordering::Release);
+
+    Ok(SmpSummary {
+        discovered_cpus: topology.local_apic_cpu_count,
+        eligible_cpus: count,
+        application_processors: count.saturating_sub(1),
+        skipped_unaddressable_cpus: skipped_unaddressable,
+        bsp_logical_id: 0,
+    })
+}
+
+/// Returns the number of logical CPUs admitted by SMP initialization.
+pub fn cpu_count() -> Result<usize, SmpError> {
+    if !INITIALIZED.load(Ordering::Acquire) {
+        return Err(SmpError::NotInitialized);
+    }
+    Ok(CPU_COUNT.load(Ordering::Relaxed) as usize)
+}
+
+/// Returns a stable snapshot of one logical CPU slot.
+pub fn cpu_info(logical_id: usize) -> Result<CpuDescriptor, SmpError> {
+    let count = cpu_count()?;
+    if logical_id >= count {
+        return Err(SmpError::InvalidLogicalId);
+    }
+
+    let slot = &CPUS[logical_id];
+    let state = CpuState::from_raw(slot.state.load(Ordering::Acquire))
+        .ok_or(SmpError::InvalidStateTransition)?;
+
+    Ok(CpuDescriptor {
+        logical_id: logical_id as u32,
+        apic_id: slot.apic_id.load(Ordering::Relaxed),
+        processor_uid: slot.processor_uid.load(Ordering::Relaxed),
+        is_bsp: slot.is_bsp.load(Ordering::Relaxed),
+        state,
+    })
+}
+
+/// Atomically claims a discovered AP slot for the future startup sequence.
+pub fn mark_starting(logical_id: usize) -> Result<(), SmpError> {
+    transition_ap(logical_id, CpuState::Discovered, CpuState::Starting)
+}
+
+/// Marks an AP online after its startup trampoline and per-CPU setup complete.
+pub fn mark_online(logical_id: usize) -> Result<(), SmpError> {
+    transition_ap(logical_id, CpuState::Starting, CpuState::Online)
+}
+
+/// Marks an AP startup attempt as failed without changing other CPU slots.
+pub fn mark_failed(logical_id: usize) -> Result<(), SmpError> {
+    transition_ap(logical_id, CpuState::Starting, CpuState::Failed)
+}
+
+fn transition_ap(
+    logical_id: usize,
+    expected: CpuState,
+    next: CpuState,
+) -> Result<(), SmpError> {
+    let count = cpu_count()?;
+    if logical_id == 0 || logical_id >= count {
+        return Err(SmpError::InvalidLogicalId);
+    }
+
+    CPUS[logical_id]
+        .state
+        .compare_exchange(
+            expected as u8,
+            next as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .map(|_| ())
+        .map_err(|_| SmpError::InvalidStateTransition)
+}
