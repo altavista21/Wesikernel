@@ -1,7 +1,8 @@
 #![no_std]
 #![no_main]
 
-mod gdt;\nmod idt;
+mod gdt;
+mod idt;
 
 use core::arch::asm;
 use core::panic::PanicInfo;
@@ -44,6 +45,7 @@ pub extern "C" fn _start() -> ! {
     }
 
     gdt::initialize();
+    idt::initialize();
     halt_forever()
 }
 
