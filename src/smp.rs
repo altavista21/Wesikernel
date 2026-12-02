@@ -88,8 +88,7 @@ pub fn initialize(topology: &AcpiSummary, bsp_apic_id: u32) -> Result<SmpSummary
     if INITIALIZED.load(Ordering::Acquire) {
         return Err(SmpError::AlreadyInitialized);
     }
-    if topology.local_apic_cpu_count == 0 || topology.local_apic_cpu_count > MAX_LOCAL_APIC_CPUS
-    {
+    if topology.local_apic_cpu_count == 0 || topology.local_apic_cpu_count > MAX_LOCAL_APIC_CPUS {
         return Err(SmpError::InvalidTopology);
     }
 
