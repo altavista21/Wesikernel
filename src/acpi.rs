@@ -43,7 +43,11 @@ pub const MAX_INTERRUPT_OVERRIDES: usize = 32;
 pub const MAX_X2APIC_CPUS: usize = 256;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct IoApicInfo { pub id: u8, pub physical_address: u64, pub global_system_interrupt_base: u32 }
+pub struct IoApicInfo {
+    pub id: u8,
+    pub physical_address: u64,
+    pub global_system_interrupt_base: u32,
+}
 impl IoApicInfo {
     const EMPTY: Self = Self {
         id: 0,
@@ -53,7 +57,12 @@ impl IoApicInfo {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct InterruptOverride { pub bus: u8, pub source_irq: u8, pub global_system_interrupt: u32, pub flags: u16 }
+pub struct InterruptOverride {
+    pub bus: u8,
+    pub source_irq: u8,
+    pub global_system_interrupt: u32,
+    pub flags: u16,
+}
 impl InterruptOverride {
     const EMPTY: Self = Self {
         bus: 0,
@@ -315,9 +324,9 @@ fn parse_madt(
                 // SAFETY: The entry length check guarantees all IO APIC fields are present.
                 let info = unsafe {
                     IoApicInfo {
-                    id: table.add(offset as usize + 2).read_volatile(),
-                    physical_address: read_u32(table, offset + 4)? as u64,
-                    global_system_interrupt_base: read_u32(table, offset + 8)?,
+                        id: table.add(offset as usize + 2).read_volatile(),
+                        physical_address: read_u32(table, offset + 4)? as u64,
+                        global_system_interrupt_base: read_u32(table, offset + 8)?,
                     }
                 };
                 if info.physical_address == 0 || info.physical_address & 0xfff != 0 {
@@ -336,10 +345,10 @@ fn parse_madt(
                 // SAFETY: The entry length check guarantees all override fields are present.
                 let info = unsafe {
                     InterruptOverride {
-                    bus: table.add(offset as usize + 2).read_volatile(),
-                    source_irq: table.add(offset as usize + 3).read_volatile(),
-                    global_system_interrupt: read_u32(table, offset + 4)?,
-                    flags: read_u16(table, offset + 8)?,
+                        bus: table.add(offset as usize + 2).read_volatile(),
+                        source_irq: table.add(offset as usize + 3).read_volatile(),
+                        global_system_interrupt: read_u32(table, offset + 4)?,
+                        flags: read_u16(table, offset + 8)?,
                     }
                 };
                 summary.interrupt_overrides[summary.interrupt_override_count] = info;
@@ -363,9 +372,9 @@ fn parse_madt(
                 // SAFETY: The entry length check guarantees all x2APIC fields are present.
                 let info = unsafe {
                     X2ApicInfo {
-                    apic_id: read_u32(table, offset + 4)?,
-                    flags: read_u32(table, offset + 8)?,
-                    processor_uid: read_u32(table, offset + 12)?,
+                        apic_id: read_u32(table, offset + 4)?,
+                        flags: read_u32(table, offset + 8)?,
+                        processor_uid: read_u32(table, offset + 12)?,
                     }
                 };
                 summary.x2apic_cpus[summary.local_x2apic_count] = info;
