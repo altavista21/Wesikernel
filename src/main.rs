@@ -368,6 +368,25 @@ pub extern "C" fn _start() -> ! {
         delivered
     );
 
+    match timer::calibrate_with_pit() {
+        Ok(calibration) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] LAPIC timer calibration: {} ticks/10ms, estimated {} Hz (divider 16)",
+                calibration.elapsed_lapic_ticks,
+                calibration.ticks_per_second
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: LAPIC timer calibration: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    }
+
     halt_forever()
 }
 

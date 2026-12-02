@@ -1,8 +1,61 @@
+use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
+
+use crate::apic::{self, ApicError, TimerDivider};
 
 pub const LAPIC_TIMER_VECTOR: u8 = 0x40;
 
+const PIT_CHANNEL_2: u16 = 0x42;
+const PIT_COMMAND: u16 = 0x43;
+const PIT_SPEAKER_PORT: u16 = 0x61;
+const PIT_CHANNEL_2_MODE_0: u8 = 0xb0;
+const PIT_RELOAD_10MS: u16 = 11_932;
+const PIT_INPUT_HZ: u64 = 1_193_182;
+const LAPIC_CALIBRATION_INITIAL_COUNT: u32 = u32::MAX;
+const CALIBRATION_SPIN_LIMIT: u32 = 100_000_000;
+
 static TICKS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TimerError {
+    CpuInterruptsEnabled,
+    PitTimeout,
+    CounterDidNotAdvance,
+    CounterOutOfRange,
+    Apic(ApicError),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TimerCalibration {
+    pub elapsed_lapic_ticks: u32,
+    pub ticks_per_second: u64,
+    pub pit_reload: u16,
+}
+
+fn interrupts_disabled() -> bool {
+    let flags: u64;
+    // SAFETY: PUSHFQ reads the current RFLAGS without changing CPU state.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) flags, options(nomem, preserves_flags));
+    }
+    flags & (1 << 9) == 0
+}
+
+unsafe fn inb(port: u16) -> u8 {
+    let value: u8;
+    // SAFETY: Caller supplies the fixed PIT status port.
+    unsafe {
+        asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack, preserves_flags));
+    }
+    value
+}
+
+unsafe fn outb(port: u16, value: u8) {
+    // SAFETY: Caller supplies the fixed PIT channel and speaker ports.
+    unsafe {
+        asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
+    }
+}
 
 /// Minimal Local APIC timer callback. It performs no allocation or blocking.
 pub extern "C" fn interrupt_handler(vector: u8) {
@@ -14,4 +67,78 @@ pub extern "C" fn interrupt_handler(vector: u8) {
 /// Returns the number of Local APIC timer interrupts handled on this CPU.
 pub fn ticks() -> u64 {
     TICKS.load(Ordering::Acquire)
+}
+
+/// Measures the masked LAPIC down-counter against PIT channel 2 for 10 ms.
+///
+/// CPU interrupts and the LAPIC timer remain masked throughout calibration.
+/// The PIT speaker gate is restored on both success and timeout paths.
+pub fn calibrate_with_pit() -> Result<TimerCalibration, TimerError> {
+    if !interrupts_disabled() {
+        return Err(TimerError::CpuInterruptsEnabled);
+    }
+
+    apic::prepare_timer_masked(
+        LAPIC_TIMER_VECTOR,
+        TimerDivider::By16,
+        LAPIC_CALIBRATION_INITIAL_COUNT,
+    )
+    .map_err(TimerError::Apic)?;
+
+    let original_speaker = unsafe { inb(PIT_SPEAKER_PORT) };
+    let quiet_gate = original_speaker & !0x03;
+
+    // Gate low prevents channel 2 from starting before its count is loaded.
+    unsafe {
+        outb(PIT_SPEAKER_PORT, quiet_gate);
+        outb(PIT_COMMAND, PIT_CHANNEL_2_MODE_0);
+        outb(PIT_CHANNEL_2, PIT_RELOAD_10MS as u8);
+        outb(PIT_CHANNEL_2, (PIT_RELOAD_10MS >> 8) as u8);
+    }
+
+    let start = apic::timer_current_count_masked().map_err(TimerError::Apic)?;
+    // A low-to-high gate transition starts the one-shot PIT channel.
+    unsafe {
+        outb(PIT_SPEAKER_PORT, quiet_gate | 0x01);
+    }
+
+    let mut completed = false;
+    for _ in 0..CALIBRATION_SPIN_LIMIT {
+        // PIT channel 2 OUT is exposed on port 0x61 bit 5.
+        if unsafe { inb(PIT_SPEAKER_PORT) } & 0x20 != 0 {
+            completed = true;
+            break;
+        }
+        core::hint::spin_loop();
+    }
+
+    // Restore the speaker/gate state before returning from every normal path.
+    unsafe {
+        outb(PIT_SPEAKER_PORT, original_speaker);
+    }
+
+    let result = if !completed {
+        Err(TimerError::PitTimeout)
+    } else {
+        let end = apic::timer_current_count_masked().map_err(TimerError::Apic)?;
+        let elapsed = start.checked_sub(end).ok_or(TimerError::CounterOutOfRange)?;
+        if elapsed == 0 {
+            Err(TimerError::CounterDidNotAdvance)
+        } else {
+            let ticks_per_second =
+                u64::from(elapsed) * PIT_INPUT_HZ / u64::from(PIT_RELOAD_10MS);
+            if ticks_per_second == 0 {
+                Err(TimerError::CounterOutOfRange)
+            } else {
+                Ok(TimerCalibration {
+                    elapsed_lapic_ticks: elapsed,
+                    ticks_per_second,
+                    pit_reload: PIT_RELOAD_10MS,
+                })
+            }
+        }
+    };
+
+    apic::stop_timer_masked().map_err(TimerError::Apic)?;
+    result
 }

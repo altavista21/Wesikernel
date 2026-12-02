@@ -21,6 +21,7 @@ const APIC_REGISTER_EOI: u64 = 0xb0;
 const APIC_REGISTER_LVT_TIMER: u64 = 0x320;
 const APIC_REGISTER_TIMER_INITIAL_COUNT: u64 = 0x380;
 const APIC_REGISTER_TIMER_DIVIDE: u64 = 0x3e0;
+const APIC_REGISTER_TIMER_CURRENT_COUNT: u64 = 0x390;
 const APIC_TIMER_MASKED: u32 = 1 << 16;
 const APIC_LVT_MASKED: u32 = 1 << 16;
 const APIC_TPR_BLOCK_ALL: u32 = 0xf0;
@@ -349,6 +350,42 @@ pub fn prepare_timer_masked(
         return Err(ApicError::InvalidTimerCount);
     }
 
+    Ok(())
+}
+
+/// Reads the down-counter while the local APIC timer is masked and CPU IRQs are disabled.
+pub fn timer_current_count_masked() -> Result<u32, ApicError> {
+    let rflags: u64;
+    // SAFETY: PUSHFQ reads RFLAGS without changing interrupt state.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    if rflags & (1 << 9) != 0 {
+        return Err(ApicError::CpuInterruptsEnabled);
+    }
+    if read_register(APIC_REGISTER_LVT_TIMER) & APIC_TIMER_MASKED == 0 {
+        return Err(ApicError::RegisterWriteFailed);
+    }
+    Ok(read_register(APIC_REGISTER_TIMER_CURRENT_COUNT))
+}
+
+/// Stops the masked local APIC timer by writing a zero initial count.
+pub fn stop_timer_masked() -> Result<(), ApicError> {
+    let rflags: u64;
+    // SAFETY: PUSHFQ reads RFLAGS without changing interrupt state.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    if rflags & (1 << 9) != 0 {
+        return Err(ApicError::CpuInterruptsEnabled);
+    }
+    if read_register(APIC_REGISTER_LVT_TIMER) & APIC_TIMER_MASKED == 0 {
+        return Err(ApicError::RegisterWriteFailed);
+    }
+    write_register(APIC_REGISTER_TIMER_INITIAL_COUNT, 0);
+    if read_register(APIC_REGISTER_TIMER_INITIAL_COUNT) != 0 {
+        return Err(ApicError::RegisterWriteFailed);
+    }
     Ok(())
 }
 
