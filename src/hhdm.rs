@@ -1,6 +1,8 @@
 use core::ptr::addr_of;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use crate::memory::{self, MemoryMapError};
+
 const LIMINE_HHDM_REQUEST_ID: [u64; 4] = [
     0xc7b1_dd30_df4c_8b88,
     0x0a82_e883_a194_f07b,
@@ -40,6 +42,13 @@ pub enum HhdmError {
     AddressOverflow,
     NonCanonicalAddress,
     AlreadyInitialized,
+    MemoryMap(MemoryMapError),
+}
+
+impl From<MemoryMapError> for HhdmError {
+    fn from(error: MemoryMapError) -> Self {
+        Self::MemoryMap(error)
+    }
 }
 
 /// Reads and validates the HHDM offset returned by Limine.
@@ -76,21 +85,39 @@ pub fn offset() -> Option<u64> {
     (value != 0).then_some(value)
 }
 
-/// Converts a physical address to its HHDM virtual address.
-///
-/// This checks arithmetic and x86-64 canonicality only. The caller must also
-/// ensure that the physical address belongs to a memory region mapped by Limine.
+/// Converts one described physical byte to its HHDM virtual address.
 pub fn physical_to_virtual(physical_address: u64) -> Result<u64, HhdmError> {
-    let base = offset().ok_or(HhdmError::MissingResponse)?;
-    let virtual_address = base
-        .checked_add(physical_address)
+    physical_range_to_virtual(physical_address, 1)
+}
+
+/// Converts a physical range fully contained in one memory-map entry to HHDM.
+///
+/// This verifies memory-map provenance, arithmetic overflow, and canonicality.
+/// It does not prove that the region is safe to allocate from or modify.
+pub fn physical_range_to_virtual(
+    physical_base: u64,
+    length: u64,
+) -> Result<u64, HhdmError> {
+    memory::validate_physical_range(physical_base, length)?;
+
+    let last_offset = length.checked_sub(1).ok_or(MemoryMapError::EmptyRange)?;
+    let last_physical = physical_base
+        .checked_add(last_offset)
         .ok_or(HhdmError::AddressOverflow)?;
 
-    if !is_canonical_x86_64(virtual_address) {
+    let base = offset().ok_or(HhdmError::MissingResponse)?;
+    let virtual_base = base
+        .checked_add(physical_base)
+        .ok_or(HhdmError::AddressOverflow)?;
+    let virtual_last = base
+        .checked_add(last_physical)
+        .ok_or(HhdmError::AddressOverflow)?;
+
+    if !is_canonical_x86_64(virtual_base) || !is_canonical_x86_64(virtual_last) {
         return Err(HhdmError::NonCanonicalAddress);
     }
 
-    Ok(virtual_address)
+    Ok(virtual_base)
 }
 
 fn is_canonical_x86_64(address: u64) -> bool {
