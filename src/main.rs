@@ -14,6 +14,7 @@ mod pic;
 mod pit;
 mod pmm;
 mod serial;
+mod smp;
 mod timer;
 mod vmm;
 
