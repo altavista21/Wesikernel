@@ -23,7 +23,7 @@ static BITMAP_PAGE_COUNT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PmmStats {
-    pub total_frames: u64,
+    pub tracked_frames: u64,
     pub free_frames: u64,
     pub bitmap_physical_base: u64,
     pub bitmap_pages: u64,
@@ -231,7 +231,7 @@ pub fn initialize() -> Result<PmmStats, PmmError> {
     FRAME_STATES.store(bitmap_ptr, Ordering::Release);
 
     Ok(PmmStats {
-        total_frames: frame_count,
+        tracked_frames: frame_count,
         free_frames,
         bitmap_physical_base,
         bitmap_pages,
@@ -390,7 +390,7 @@ pub fn stats() -> Result<PmmStats, PmmError> {
     }
 
     Ok(PmmStats {
-        total_frames: FRAME_COUNT.load(Ordering::Relaxed),
+        tracked_frames: FRAME_COUNT.load(Ordering::Relaxed),
         free_frames: FREE_FRAME_COUNT.load(Ordering::Relaxed),
         bitmap_physical_base: BITMAP_PHYSICAL_BASE.load(Ordering::Relaxed),
         bitmap_pages: BITMAP_PAGE_COUNT.load(Ordering::Relaxed),
