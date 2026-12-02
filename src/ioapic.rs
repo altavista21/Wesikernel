@@ -287,11 +287,7 @@ pub fn resolve_isa_irq(
         ),
     };
 
-    for controller in ioapic
-        .controllers
-        .iter()
-        .take(ioapic.controller_count)
-    {
+    for controller in ioapic.controllers.iter().take(ioapic.controller_count) {
         if controller.redirection_entry_count == 0 {
             return Err(IoApicError::InvalidSummary);
         }
