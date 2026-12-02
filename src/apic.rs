@@ -479,11 +479,11 @@ pub fn stop_timer_masked() -> Result<(), ApicError> {
 }
 
 /// Sends a fixed, physical-destination IPI through the local xAPIC.
- ///
- /// The target CPU must already have a valid IDT gate and registered handler
- /// for the vector. This routine only confirms that the local APIC accepted
- /// the command; it does not wait for target-side execution or acknowledgement.
- /// CPU maskable interrupts must be disabled and x2APIC mode must be off.
+///
+/// The target CPU must already have a valid IDT gate and registered handler
+/// for the vector. This routine only confirms that the local APIC accepted
+/// the command; it does not wait for target-side execution or acknowledgement.
+/// CPU maskable interrupts must be disabled and x2APIC mode must be off.
 pub fn send_fixed_ipi(destination_apic_id: u8, vector: u8) -> Result<(), ApicError> {
     if destination_apic_id == u8::MAX {
         return Err(ApicError::InvalidIpiDestination);
