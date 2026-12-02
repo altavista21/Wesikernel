@@ -6,6 +6,7 @@ mod gdt;
 mod hhdm;
 mod idt;
 mod memory;
+mod pic;
 mod pmm;
 mod serial;
 mod vmm;
@@ -59,6 +60,15 @@ pub extern "C" fn _start() -> ! {
 
     idt::initialize();
     let _ = serial::write_line("[OK] IDT");
+
+    pic::initialize();
+    let (master_mask, slave_mask) = pic::irq_masks();
+    let _ = writeln!(
+        serial::SerialWriter,
+        "[OK] PIC 8259 remapped: vectors 0x20-0x2f, masks {:#04x}/{:#04x}",
+        master_mask,
+        slave_mask
+    );
 
     match memory::initialize() {
         Ok(summary) => {
