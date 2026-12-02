@@ -1,6 +1,9 @@
 use core::arch::asm;
 use core::mem::size_of;
 use core::ptr::{addr_of, addr_of_mut};
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use crate::acpi::MAX_LOCAL_APIC_CPUS;
 
 const KERNEL_CODE_SELECTOR: u16 = 0x08;
 const KERNEL_DATA_SELECTOR: u16 = 0x10;
@@ -41,22 +44,66 @@ struct DescriptorTablePointer {
 #[repr(align(16))]
 struct KernelStack([u8; KERNEL_STACK_SIZE]);
 
-static mut GDT: [u64; 5] = [0, 0x00af_9a00_0000_ffff, 0x00cf_9200_0000_ffff, 0, 0];
+struct CpuDescriptorTables {
+    gdt: [u64; 5],
+    tss: TaskStateSegment,
+    stack: KernelStack,
+}
 
-static mut TSS: TaskStateSegment = TaskStateSegment::new();
-static mut RING0_STACK: KernelStack = KernelStack([0; KERNEL_STACK_SIZE]);
+impl CpuDescriptorTables {
+    const fn new() -> Self {
+        Self {
+            gdt: [0, 0x00af_9a00_0000_ffff, 0x00cf_9200_0000_ffff, 0, 0],
+            tss: TaskStateSegment::new(),
+            stack: KernelStack([0; KERNEL_STACK_SIZE]),
+        }
+    }
+}
 
-/// Installs the kernel GDT and TSS on the current CPU.
-///
-/// Interrupts must remain disabled until a valid IDT has been installed.
+static mut CPU_TABLES: [CpuDescriptorTables; MAX_LOCAL_APIC_CPUS] =
+    [const { CpuDescriptorTables::new() }; MAX_LOCAL_APIC_CPUS];
+static CPU_INITIALIZED: [AtomicBool; MAX_LOCAL_APIC_CPUS] =
+    [const { AtomicBool::new(false) }; MAX_LOCAL_APIC_CPUS];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GdtError {
+    InvalidLogicalCpu,
+    AlreadyInitialized,
+}
+
+/// Installs the bootstrap processor's GDT and TSS.
 pub fn initialize() {
-    let tss_ptr = addr_of_mut!(TSS);
-    let stack_ptr = addr_of_mut!(RING0_STACK).cast::<u8>();
+    // Logical CPU 0 is reserved for the bootstrap processor.
+    let _ = initialize_cpu(0);
+}
 
-    // SAFETY: RING0_STACK is a static, exclusively initialized kernel stack.
+/// Installs a private GDT, TSS, and kernel stack for one logical CPU.
+///
+/// Each CPU must call this on itself with interrupts disabled. The IDT can be
+/// shared, but the TSS descriptor and RSP0 stack must be CPU-local.
+pub fn initialize_cpu(logical_id: usize) -> Result<(), GdtError> {
+    if logical_id >= MAX_LOCAL_APIC_CPUS {
+        return Err(GdtError::InvalidLogicalCpu);
+    }
+
+    CPU_INITIALIZED[logical_id]
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map_err(|_| GdtError::AlreadyInitialized)?;
+
+    // SAFETY: Each logical CPU owns exactly one descriptor-table slot. The
+    // atomic initialization flag prevents a second initializer for that slot.
+    let tables_ptr = unsafe {
+        addr_of_mut!(CPU_TABLES)
+            .cast::<CpuDescriptorTables>()
+            .add(logical_id)
+    };
+    let tss_ptr = unsafe { addr_of_mut!((*tables_ptr).tss) };
+    let stack_ptr = unsafe { addr_of_mut!((*tables_ptr).stack).cast::<u8>() };
+
+    // SAFETY: The selected CPU slot contains a dedicated, statically allocated stack.
     let stack_top = unsafe { stack_ptr.add(KERNEL_STACK_SIZE) as u64 };
 
-    // SAFETY: TSS is static writable storage and its packed RSP0 field is written unaligned.
+    // SAFETY: TSS is private to this CPU and its packed RSP0 field is written unaligned.
     unsafe {
         addr_of_mut!((*tss_ptr).rsp)
             .cast::<u8>()
@@ -73,19 +120,21 @@ pub fn initialize() {
         | (((tss_base >> 24) & 0xff) << 56);
     let tss_high = tss_base >> 32;
 
-    // SAFETY: GDT is static writable storage; entries 3 and 4 form the 16-byte TSS descriptor.
+    // SAFETY: The selected GDT is private to this CPU; entries 3 and 4 form
+    // the 16-byte available 64-bit TSS descriptor.
     unsafe {
-        let gdt_ptr = addr_of_mut!(GDT).cast::<u64>();
+        let gdt_ptr = addr_of_mut!((*tables_ptr).gdt).cast::<u64>();
         gdt_ptr.add(3).write(tss_low);
         gdt_ptr.add(4).write(tss_high);
     }
 
     let gdtr = DescriptorTablePointer {
         limit: (size_of::<[u64; 5]>() - 1) as u16,
-        base: addr_of!(GDT) as u64,
+        // SAFETY: The GDT resides in the selected static CPU descriptor slot.
+        base: unsafe { addr_of!((*tables_ptr).gdt) as u64 },
     };
 
-    // SAFETY: GDTR points to the initialized static GDT; selectors match its descriptor layout.
+    // SAFETY: GDTR points to this CPU's initialized GDT; selectors match its layout.
     unsafe {
         asm!(
             "lgdt [{gdtr}]",
@@ -107,4 +156,26 @@ pub fn initialize() {
             out("rax") _,
         );
     }
+
+    Ok(())
+}
+
+/// Returns the top of a CPU's dedicated bootstrap kernel stack.
+pub fn boot_stack_top(logical_id: usize) -> Result<u64, GdtError> {
+    if logical_id >= MAX_LOCAL_APIC_CPUS {
+        return Err(GdtError::InvalidLogicalCpu);
+    }
+    if !CPU_INITIALIZED[logical_id].load(Ordering::Acquire) {
+        return Err(GdtError::AlreadyInitialized);
+    }
+
+    // SAFETY: The stack is static storage in the selected CPU descriptor slot.
+    let tables_ptr = unsafe {
+        addr_of!(CPU_TABLES)
+            .cast::<CpuDescriptorTables>()
+            .add(logical_id)
+    };
+    // SAFETY: The selected slot is initialized and its stack has static storage.
+    let stack_ptr = unsafe { addr_of!((*tables_ptr).stack) as *const KernelStack as *const u8 };
+    Ok(unsafe { stack_ptr.add(KERNEL_STACK_SIZE) as u64 })
 }
