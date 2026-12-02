@@ -1,6 +1,6 @@
 use core::arch::asm;
-use core::ptr;
 use core::arch::x86_64::__cpuid;
+use core::ptr;
 
 use crate::acpi::AcpiSummary;
 use crate::hhdm;
@@ -160,7 +160,6 @@ pub fn map_mmio(info: &LocalApicInfo, pat: &PatInfo) -> Result<u64, ApicError> {
 
     Ok(APIC_MMIO_VIRTUAL_BASE)
 }
-
 
 /// Reads the Local APIC ID and Version registers without modifying controller state.
 ///
