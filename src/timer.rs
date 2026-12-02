@@ -140,8 +140,7 @@ pub fn calibrate_with_pit() -> Result<TimerCalibration, TimerError> {
                 return Err(TimerError::CounterDidNotAdvance);
             }
 
-            let ticks_per_second =
-                u64::from(elapsed) * PIT_INPUT_HZ / u64::from(PIT_RELOAD_10MS);
+            let ticks_per_second = u64::from(elapsed) * PIT_INPUT_HZ / u64::from(PIT_RELOAD_10MS);
             if ticks_per_second == 0 {
                 return Err(TimerError::CounterOutOfRange);
             }
