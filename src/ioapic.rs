@@ -291,7 +291,12 @@ pub fn resolve_isa_irq(
         ),
     };
 
-    for controller in ioapic.controllers.iter().take(ioapic.controller_count) {
+    for (controller_index, controller) in ioapic
+        .controllers
+        .iter()
+        .take(ioapic.controller_count)
+        .enumerate()
+    {
         if controller.redirection_entry_count == 0 {
             return Err(IoApicError::InvalidSummary);
         }
@@ -304,7 +309,7 @@ pub fn resolve_isa_irq(
                 irq,
                 global_system_interrupt: gsi,
                 controller_id: controller.id,
-                controller_index: ioapic.controllers.iter().position(|item| item.id == controller.id && item.global_system_interrupt_base == controller.global_system_interrupt_base).ok_or(IoApicError::InvalidSummary)?,
+                controller_index,
                 redirection_index: (gsi - controller.global_system_interrupt_base) as u8,
                 signal,
             });
@@ -332,7 +337,8 @@ pub fn configure_route_masked(
             route.controller_index < ioapic.controller_count
                 && controller.id == route.controller_id
                 && controller.redirection_entry_count > route.redirection_index
-                && controller.global_system_interrupt_base
+                && controller
+                    .global_system_interrupt_base
                     .checked_add(u32::from(route.redirection_index))
                     == Some(route.global_system_interrupt)
                 && controller.virtual_base != 0
