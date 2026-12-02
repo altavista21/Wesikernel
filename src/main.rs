@@ -194,7 +194,7 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
-    match apic::read_registers(&apic_info) {
+    let apic_registers = match apic::read_registers(&apic_info) {
         Ok(registers) => {
             let _ = writeln!(
                 serial::SerialWriter,
@@ -203,6 +203,7 @@ pub extern "C" fn _start() -> ! {
                 registers.version,
                 registers.max_lvt_entry
             );
+            registers
         }
         Err(error) => {
             let _ = writeln!(
@@ -212,7 +213,19 @@ pub extern "C" fn _start() -> ! {
             );
             halt_forever();
         }
+    };
+
+    if let Err(error) = apic::initialize(&apic_info, &apic_registers) {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Local APIC initialization: {:?}",
+            error
+        );
+        halt_forever();
     }
+    let _ = serial::write_line(
+        "[OK] Local APIC initialized: TPR blocked, supported LVT entries masked, SVR enabled"
+    );
 
     let _ = serial::write_line("Wesikernel: core memory initialization complete");
     halt_forever()
