@@ -21,7 +21,6 @@ pub extern "C" fn wesikernel_exception_handler(vector: u64, error_code: u64) -> 
     }
 }
 
-
 /// Handles an unexpected hardware interrupt before the IRQ routing/EOI path exists.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_interrupt_handler(vector: u64, error_code: u64) -> ! {
