@@ -228,7 +228,7 @@ pub extern "C" fn _start() -> ! {
         "[OK] Local APIC initialized: TPR blocked, supported LVT entries masked, SVR enabled",
     );
 
-    match ioapic::initialize(&acpi_summary, &pat_info) {
+    let ioapic_summary = match ioapic::initialize(&acpi_summary, &pat_info) {
         Ok(summary) => {
             let _ = writeln!(
                 serial::SerialWriter,
@@ -236,6 +236,7 @@ pub extern "C" fn _start() -> ! {
                 summary.controller_count,
                 summary.masked_redirection_entries
             );
+            summary
         }
         Err(error) => {
             let _ = writeln!(
@@ -245,7 +246,45 @@ pub extern "C" fn _start() -> ! {
             );
             halt_forever();
         }
+    };
+
+    // Program legacy ISA routes to the bootstrap processor while keeping every
+    // redirection entry masked. No IRQ can be delivered at this stage.
+    let mut configured_routes = 0_u8;
+    for irq in 0..16_u8 {
+        let route = match ioapic::resolve_isa_irq(&acpi_summary, &ioapic_summary, irq) {
+            Ok(route) => route,
+            Err(ioapic::IoApicError::GsiNotCovered) => continue,
+            Err(error) => {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: ISA IRQ {} route resolution: {:?}",
+                    irq,
+                    error
+                );
+                halt_forever();
+            }
+        };
+
+        if let Err(error) =
+            ioapic::configure_route_masked(&ioapic_summary, &route, apic_registers.apic_id)
+        {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: ISA IRQ {} masked route configuration: {:?}",
+                irq,
+                error
+            );
+            halt_forever();
+        }
+        configured_routes += 1;
     }
+
+    let _ = writeln!(
+        serial::SerialWriter,
+        "[OK] IOAPIC: {} legacy ISA routes configured and verified, all remain masked",
+        configured_routes
+    );
 
     let _ = serial::write_line("Wesikernel: core interrupt-controller initialization complete");
     halt_forever()
