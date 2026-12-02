@@ -174,10 +174,7 @@ pub fn map_mmio(info: &LocalApicInfo, pat: &PatInfo) -> Result<u64, ApicError> {
 /// information must come from read_registers(). CPU interrupts must remain
 /// disabled. The task-priority threshold is set to the highest class before
 /// the software-enable bit is set in SVR.
-pub fn initialize(
-    info: &LocalApicInfo,
-    registers: &LocalApicRegisters,
-) -> Result<(), ApicError> {
+pub fn initialize(info: &LocalApicInfo, registers: &LocalApicRegisters) -> Result<(), ApicError> {
     if !info.global_enabled {
         return Err(ApicError::ApicDisabled);
     }
