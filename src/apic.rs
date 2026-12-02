@@ -17,6 +17,7 @@ const APIC_MMIO_VIRTUAL_BASE: u64 = 0xffff_fe00_0000_0000;
 const APIC_SPURIOUS_VECTOR: u32 = 0xff;
 const APIC_REGISTER_TPR: u64 = 0x80;
 const APIC_REGISTER_SVR: u64 = 0xf0;
+const APIC_REGISTER_EOI: u64 = 0xb0;
 const APIC_LVT_MASKED: u32 = 1 << 16;
 const APIC_TPR_BLOCK_ALL: u32 = 0xf0;
 const PAGE_SIZE: u64 = 4096;
@@ -260,6 +261,18 @@ fn write_register(offset: u64, value: u32) {
     unsafe {
         ptr::write_volatile(address, value);
     }
+}
+
+/// Sends an End-Of-Interrupt command to the local xAPIC.
+///
+/// The caller must run after map_mmio() and only for a vector that was
+/// delivered through the local APIC. The spurious vector (0xFF) must not
+/// call this function.
+#[inline]
+pub fn end_of_interrupt() {
+    // SAFETY: The Local APIC MMIO page is mapped uncached before IRQ dispatch
+    // can be entered. EOI is a write-only register and architecturally takes zero.
+    write_register(APIC_REGISTER_EOI, 0);
 }
 
 /// Reads the Local APIC ID and Version registers without modifying controller state.
