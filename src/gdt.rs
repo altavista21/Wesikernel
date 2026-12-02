@@ -41,13 +41,7 @@ struct DescriptorTablePointer {
 #[repr(align(16))]
 struct KernelStack([u8; KERNEL_STACK_SIZE]);
 
-static mut GDT: [u64; 5] = [
-    0,
-    0x00af_9a00_0000_ffff,
-    0x00cf_9200_0000_ffff,
-    0,
-    0,
-];
+static mut GDT: [u64; 5] = [0, 0x00af_9a00_0000_ffff, 0x00cf_9200_0000_ffff, 0, 0];
 
 static mut TSS: TaskStateSegment = TaskStateSegment::new();
 static mut RING0_STACK: KernelStack = KernelStack([0; KERNEL_STACK_SIZE]);
