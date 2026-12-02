@@ -202,7 +202,8 @@ pub fn initialize() -> Result<AcpiSummary, AcpiError> {
         }
 
         let child_header = hhdm::physical_range_to_virtual(child_physical, SDT_HEADER_SIZE)
-            .map_err(|_| AcpiError::InvalidChildTableAddress)? as *const u8;
+            .map_err(|_| AcpiError::InvalidChildTableAddress)?
+            as *const u8;
         // SAFETY: SDT length is located in the validated 36-byte common header.
         let child_length = unsafe { read_u32(child_header, 4)? as u64 };
         if !(SDT_HEADER_SIZE..=MAX_ACPI_TABLE_SIZE).contains(&child_length) {
@@ -282,8 +283,7 @@ fn parse_madt(
                 if entry_length < 16 {
                     return Err(AcpiError::InvalidMadtEntry);
                 }
-                summary.local_x2apic_count =
-                    summary.local_x2apic_count.saturating_add(1);
+                summary.local_x2apic_count = summary.local_x2apic_count.saturating_add(1);
             }
             _ => {}
         }
