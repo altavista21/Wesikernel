@@ -79,8 +79,9 @@ pub extern "C" fn wesikernel_exception_handler(vector: u64, error_code: u64) -> 
 /// Dispatches a legacy APIC IRQ and returns through the saved interrupt frame.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_interrupt_handler(vector: u64, error_code: u64) {
-    if error_code != 0 || !(LEGACY_IRQ_VECTOR_BASE..LEGACY_IRQ_VECTOR_BASE + LEGACY_IRQ_COUNT as u64)
-        .contains(&vector)
+    if error_code != 0
+        || !(LEGACY_IRQ_VECTOR_BASE..LEGACY_IRQ_VECTOR_BASE + LEGACY_IRQ_COUNT as u64)
+            .contains(&vector)
     {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
