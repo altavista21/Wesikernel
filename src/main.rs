@@ -101,13 +101,15 @@ pub extern "C" fn _start() -> ! {
         Ok(summary) => {
             let _ = writeln!(
                 serial::SerialWriter,
-                "[OK] ACPI: RSDP rev {}, {} root tables, MADT LAPIC {:#x}, IOAPIC {}, overrides {}, x2APIC CPUs {}",
+                "[OK] ACPI: RSDP rev {}, {} root tables, MADT LAPIC {:#x}, IOAPIC {}, overrides {}, CPUs {} (enabled {}, online-capable {})",
                 summary.rsdp_revision,
                 summary.root_table_count,
                 summary.local_apic_address,
                 summary.io_apic_count,
                 summary.interrupt_override_count,
-                summary.local_x2apic_count
+                summary.local_apic_cpu_count,
+                summary.enabled_cpu_count(),
+                summary.online_capable_cpu_count()
             );
             summary
         }
@@ -217,6 +219,27 @@ pub extern "C" fn _start() -> ! {
             halt_forever();
         }
     };
+
+    let bsp_apic_id = u32::from(apic_registers.apic_id);
+    match acpi_summary.cpu_by_apic_id(bsp_apic_id) {
+        Some(cpu) if cpu.is_enabled() => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] BSP topology: APIC ID {}, processor UID {}, {:?}",
+                cpu.apic_id,
+                cpu.processor_uid,
+                cpu.kind
+            );
+        }
+        Some(_) => {
+            let _ = serial::write_line("ERROR: BSP is marked disabled in ACPI MADT");
+            halt_forever();
+        }
+        None => {
+            let _ = serial::write_line("ERROR: BSP APIC ID is missing from ACPI MADT");
+            halt_forever();
+        }
+    }
 
     if let Err(error) = apic::initialize(&apic_info, &apic_registers) {
         let _ = writeln!(

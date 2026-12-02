@@ -40,7 +40,7 @@ static mut RSDP_REQUEST: RsdpRequest = RsdpRequest {
 
 pub const MAX_IO_APICS: usize = 8;
 pub const MAX_INTERRUPT_OVERRIDES: usize = 32;
-pub const MAX_X2APIC_CPUS: usize = 256;
+pub const MAX_LOCAL_APIC_CPUS: usize = 256;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IoApicInfo {
@@ -114,17 +114,34 @@ impl InterruptOverride {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct X2ApicInfo {
+pub enum LocalApicCpuKind {
+    XApic,
+    X2Apic,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LocalApicCpuInfo {
     pub apic_id: u32,
     pub processor_uid: u32,
     pub flags: u32,
+    pub kind: LocalApicCpuKind,
 }
-impl X2ApicInfo {
+
+impl LocalApicCpuInfo {
     const EMPTY: Self = Self {
         apic_id: 0,
         processor_uid: 0,
         flags: 0,
+        kind: LocalApicCpuKind::XApic,
     };
+
+    pub const fn is_enabled(&self) -> bool {
+        self.flags & 1 != 0
+    }
+
+    pub const fn is_online_capable(&self) -> bool {
+        self.flags & 2 != 0
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -138,8 +155,8 @@ pub struct AcpiSummary {
     pub io_apic_count: usize,
     pub interrupt_overrides: [InterruptOverride; MAX_INTERRUPT_OVERRIDES],
     pub interrupt_override_count: usize,
-    pub x2apic_cpus: [X2ApicInfo; MAX_X2APIC_CPUS],
-    pub local_x2apic_count: usize,
+    pub local_apic_cpus: [LocalApicCpuInfo; MAX_LOCAL_APIC_CPUS],
+    pub local_apic_cpu_count: usize,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AcpiError {
@@ -158,7 +175,9 @@ pub enum AcpiError {
     TooManyIoApics,
     TooManyInterruptOverrides,
     InvalidInterruptOverride,
-    TooManyX2ApicCpus,
+    TooManyLocalApicCpus,
+    InvalidLocalApicCpu,
+    DuplicateLocalApicCpu,
     InvalidChildTableAddress,
     InvalidChildTableLength,
     ChildTableChecksum,
@@ -281,8 +300,8 @@ pub fn initialize() -> Result<AcpiSummary, AcpiError> {
         io_apic_count: 0,
         interrupt_overrides: [InterruptOverride::EMPTY; MAX_INTERRUPT_OVERRIDES],
         interrupt_override_count: 0,
-        x2apic_cpus: [X2ApicInfo::EMPTY; MAX_X2APIC_CPUS],
-        local_x2apic_count: 0,
+        local_apic_cpus: [LocalApicCpuInfo::EMPTY; MAX_LOCAL_APIC_CPUS],
+        local_apic_cpu_count: 0,
     };
 
     for index in 0..root_count {
@@ -413,23 +432,39 @@ fn parse_madt(
                 let override_address = unsafe { read_u64(table, offset + 4)? };
                 summary.local_apic_address = override_address;
             }
+            0 => {
+                if entry_length < 8 {
+                    return Err(AcpiError::InvalidMadtEntry);
+                }
+                // SAFETY: The entry length check guarantees all Local APIC fields are present.
+                let info = unsafe {
+                    LocalApicCpuInfo {
+                        processor_uid: u32::from(table.add(offset as usize + 2).read_volatile()),
+                        apic_id: u32::from(table.add(offset as usize + 3).read_volatile()),
+                        flags: read_u32(table, offset + 4)?,
+                        kind: LocalApicCpuKind::XApic,
+                    }
+                };
+                push_local_apic_cpu(summary, info)?;
+            }
             9 => {
                 if entry_length < 16 {
                     return Err(AcpiError::InvalidMadtEntry);
                 }
-                if summary.local_x2apic_count == MAX_X2APIC_CPUS {
-                    return Err(AcpiError::TooManyX2ApicCpus);
+                // The two reserved bytes in the x2APIC structure must be zero.
+                if unsafe { read_u16(table, offset + 2)? } != 0 {
+                    return Err(AcpiError::InvalidMadtEntry);
                 }
                 // SAFETY: The entry length check guarantees all x2APIC fields are present.
                 let info = unsafe {
-                    X2ApicInfo {
+                    LocalApicCpuInfo {
                         apic_id: read_u32(table, offset + 4)?,
                         flags: read_u32(table, offset + 8)?,
                         processor_uid: read_u32(table, offset + 12)?,
+                        kind: LocalApicCpuKind::X2Apic,
                     }
                 };
-                summary.x2apic_cpus[summary.local_x2apic_count] = info;
-                summary.local_x2apic_count += 1;
+                push_local_apic_cpu(summary, info)?;
             }
             _ => {}
         }
@@ -438,6 +473,52 @@ fn parse_madt(
     }
 
     Ok(())
+}
+
+fn push_local_apic_cpu(
+    summary: &mut AcpiSummary,
+    info: LocalApicCpuInfo,
+) -> Result<(), AcpiError> {
+    // MADT processor flags define only Enabled (bit 0) and Online Capable (bit 1).
+    if info.flags & !0b11 != 0 {
+        return Err(AcpiError::InvalidLocalApicCpu);
+    }
+    if summary.local_apic_cpu_count == MAX_LOCAL_APIC_CPUS {
+        return Err(AcpiError::TooManyLocalApicCpus);
+    }
+
+    let existing = &summary.local_apic_cpus[..summary.local_apic_cpu_count];
+    if existing.iter().any(|cpu| {
+        cpu.apic_id == info.apic_id || cpu.processor_uid == info.processor_uid
+    }) {
+        return Err(AcpiError::DuplicateLocalApicCpu);
+    }
+
+    summary.local_apic_cpus[summary.local_apic_cpu_count] = info;
+    summary.local_apic_cpu_count += 1;
+    Ok(())
+}
+
+impl AcpiSummary {
+    pub fn enabled_cpu_count(&self) -> usize {
+        self.local_apic_cpus[..self.local_apic_cpu_count]
+            .iter()
+            .filter(|cpu| cpu.is_enabled())
+            .count()
+    }
+
+    pub fn online_capable_cpu_count(&self) -> usize {
+        self.local_apic_cpus[..self.local_apic_cpu_count]
+            .iter()
+            .filter(|cpu| cpu.is_online_capable())
+            .count()
+    }
+
+    pub fn cpu_by_apic_id(&self, apic_id: u32) -> Option<&LocalApicCpuInfo> {
+        self.local_apic_cpus[..self.local_apic_cpu_count]
+            .iter()
+            .find(|cpu| cpu.apic_id == apic_id)
+    }
 }
 
 fn bytes_equal(base: *const u8, offset: u64, expected: &[u8]) -> bool {
