@@ -1,4 +1,5 @@
 use core::arch::asm;
+use core::ptr;
 use core::arch::x86_64::__cpuid;
 
 use crate::acpi::AcpiSummary;
@@ -25,12 +26,23 @@ pub struct LocalApicInfo {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LocalApicRegisters {
+    pub apic_id: u8,
+    pub version: u8,
+    pub max_lvt_entry: u8,
+    pub eoi_broadcast_suppression: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApicError {
     CpuApicUnsupported,
     CpuMsrUnsupported,
     InvalidMadtAddress,
     InvalidApicBase,
     FirmwareAddressMismatch,
+    ApicDisabled,
+    X2ApicMode,
+    InvalidRegisterValue,
     NoUncachedPatEntry,
     InvalidPatMemoryType,
     CacheAliasConflict,
@@ -99,6 +111,13 @@ unsafe fn read_msr(msr: u32) -> u64 {
 ///
 /// The routine rejects a conflicting HHDM alias and does not access APIC registers.
 pub fn map_mmio(info: &LocalApicInfo, pat: &PatInfo) -> Result<u64, ApicError> {
+    if !info.global_enabled {
+        return Err(ApicError::ApicDisabled);
+    }
+    if info.x2apic_enabled {
+        return Err(ApicError::X2ApicMode);
+    }
+
     let pat_index = pat.uncached_index.ok_or(ApicError::NoUncachedPatEntry)?;
     let memory_type = *pat
         .entries
@@ -140,4 +159,41 @@ pub fn map_mmio(info: &LocalApicInfo, pat: &PatInfo) -> Result<u64, ApicError> {
     vmm::map_page(APIC_MMIO_VIRTUAL_BASE, info.physical_base, flags).map_err(ApicError::Vmm)?;
 
     Ok(APIC_MMIO_VIRTUAL_BASE)
+}
+
+
+/// Reads the Local APIC ID and Version registers without modifying controller state.
+///
+/// The caller must have successfully mapped the APIC page with map_mmio().
+pub fn read_registers(info: &LocalApicInfo) -> Result<LocalApicRegisters, ApicError> {
+    if !info.global_enabled {
+        return Err(ApicError::ApicDisabled);
+    }
+    if info.x2apic_enabled {
+        return Err(ApicError::X2ApicMode);
+    }
+
+    let id_address = (APIC_MMIO_VIRTUAL_BASE + 0x20) as *const u32;
+    let version_address = (APIC_MMIO_VIRTUAL_BASE + 0x30) as *const u32;
+
+    // SAFETY: map_mmio() installed this page as uncached device memory before access.
+    let id_value = unsafe { ptr::read_volatile(id_address) };
+    // SAFETY: The APIC version register is within the mapped 4 KiB MMIO page.
+    let version_value = unsafe { ptr::read_volatile(version_address) };
+
+    if id_value & 0x00ff_ffff != 0 || version_value & 0xfe00_ff00 != 0 {
+        return Err(ApicError::InvalidRegisterValue);
+    }
+
+    let version = (version_value & 0xff) as u8;
+    if version == 0 {
+        return Err(ApicError::InvalidRegisterValue);
+    }
+
+    Ok(LocalApicRegisters {
+        apic_id: (id_value >> 24) as u8,
+        version,
+        max_lvt_entry: (version_value >> 16) as u8,
+        eoi_broadcast_suppression: version_value & (1 << 24) != 0,
+    })
 }
