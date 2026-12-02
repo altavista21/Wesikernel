@@ -475,10 +475,7 @@ fn parse_madt(
     Ok(())
 }
 
-fn push_local_apic_cpu(
-    summary: &mut AcpiSummary,
-    info: LocalApicCpuInfo,
-) -> Result<(), AcpiError> {
+fn push_local_apic_cpu(summary: &mut AcpiSummary, info: LocalApicCpuInfo) -> Result<(), AcpiError> {
     // MADT processor flags define only Enabled (bit 0) and Online Capable (bit 1).
     if info.flags & !0b11 != 0 {
         return Err(AcpiError::InvalidLocalApicCpu);
