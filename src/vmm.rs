@@ -32,6 +32,7 @@ pub struct PageFlags {
     pub user_accessible: bool,
     pub write_through: bool,
     pub cache_disable: bool,
+    pub pat: bool,
     pub global: bool,
     pub no_execute: bool,
 }
@@ -42,6 +43,7 @@ impl PageFlags {
         user_accessible: false,
         write_through: false,
         cache_disable: false,
+        pat: false,
         global: false,
         no_execute: true,
     };
@@ -289,6 +291,9 @@ pub fn map_page(
     if flags.cache_disable {
         entry |= CACHE_DISABLE;
     }
+    if flags.pat {
+        entry |= HUGE_PAGE;
+    }
     if flags.global {
         entry |= GLOBAL;
     }
@@ -347,6 +352,44 @@ pub fn unmap_page(virtual_address: u64) -> Result<u64, VmmError> {
     }
     invalidate_page(virtual_address);
     Ok(entry & ADDRESS_MASK)
+}
+
+/// Returns the PAT index selected by the leaf mapping, if the address is mapped.
+pub fn cache_index(virtual_address: u64) -> Result<Option<u8>, VmmError> {
+    let _guard = acquire_lock();
+    let levels = initialized_levels()?;
+    validate_canonical(virtual_address, levels)?;
+
+    let mut table_physical = current_root_physical()?;
+
+    for level in (1..=levels).rev() {
+        let index = page_table_index(virtual_address, level);
+        let table = table_pointer(table_physical)?;
+        // SAFETY: The table pointer refers to a mapped page-table page.
+        let entry = unsafe { ptr::read_volatile(table.add(index)) };
+
+        if entry & PRESENT == 0 {
+            return Ok(None);
+        }
+
+        if level > 1 && entry & HUGE_PAGE != 0 {
+            let pat = (entry >> 12) & 1;
+            let pcd = (entry >> 4) & 1;
+            let pwt = (entry >> 3) & 1;
+            return Ok(Some(((pat << 2) | (pcd << 1) | pwt) as u8));
+        }
+
+        if level == 1 {
+            let pat = (entry >> 7) & 1;
+            let pcd = (entry >> 4) & 1;
+            let pwt = (entry >> 3) & 1;
+            return Ok(Some(((pat << 2) | (pcd << 1) | pwt) as u8));
+        }
+
+        table_physical = entry & ADDRESS_MASK;
+    }
+
+    Ok(None)
 }
 
 /// Translates a virtual address using the active page tables.
