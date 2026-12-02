@@ -2,6 +2,7 @@
 #![no_main]
 
 mod gdt;
+mod hhdm;
 mod idt;
 mod memory;
 
@@ -49,6 +50,10 @@ pub extern "C" fn _start() -> ! {
     idt::initialize();
 
     if memory::initialize().is_err() {
+        halt_forever();
+    }
+
+    if hhdm::initialize().is_err() {
         halt_forever();
     }
 
