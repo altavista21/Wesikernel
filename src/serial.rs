@@ -126,7 +126,6 @@ impl fmt::Write for EmergencyWriter {
     }
 }
 
-
 impl fmt::Write for SerialWriter {
     fn write_str(&mut self, message: &str) -> fmt::Result {
         if write_str(message) {
