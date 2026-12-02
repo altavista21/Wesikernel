@@ -61,6 +61,10 @@ global_asm!(
     "2:",
     "    hlt",
     "    jmp 2b",
+    ".global wesikernel_spurious_apic_stub",
+    ".type wesikernel_spurious_apic_stub, @function",
+    "wesikernel_spurious_apic_stub:",
+    "    iretq",
     ".macro ISR_NOERR num",
     "    .global wesikernel_isr_\\num",
     "    .type wesikernel_isr_\\num, @function",
@@ -191,6 +195,7 @@ global_asm!(
 
 unsafe extern "C" {
     fn wesikernel_interrupt_halt_stub();
+    fn wesikernel_spurious_apic_stub();
     fn wesikernel_isr_0();
     fn wesikernel_isr_1();
     fn wesikernel_isr_2();
@@ -321,6 +326,11 @@ pub fn initialize() {
                 .add(32 + irq)
                 .write(IdtEntry::interrupt_gate(*handler));
         }
+
+        // APIC spurious vector 0xFF must return without sending an EOI.
+        idt_ptr.add(0xff).write(IdtEntry::interrupt_gate(
+            wesikernel_spurious_apic_stub as *const () as u64,
+        ));
     }
 
     let idtr = IdtPointer {
