@@ -327,7 +327,10 @@ pub fn prepare_timer_masked(
     }
 
     // Keep the timer masked and in one-shot mode while programming its source.
-    write_register(APIC_REGISTER_LVT_TIMER, u32::from(vector) | APIC_TIMER_MASKED);
+    write_register(
+        APIC_REGISTER_LVT_TIMER,
+        u32::from(vector) | APIC_TIMER_MASKED,
+    );
     let lvt = read_register(APIC_REGISTER_LVT_TIMER);
     if lvt & 0xff != u32::from(vector)
         || lvt & APIC_TIMER_MASKED == 0
