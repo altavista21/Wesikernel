@@ -114,7 +114,7 @@ pub extern "C" fn _start() -> ! {
         }
     };
 
-    match apic::probe(&acpi_summary) {
+    let apic_info = match apic::probe(&acpi_summary) {
         Ok(info) => {
             let _ = writeln!(
                 serial::SerialWriter,
@@ -124,12 +124,13 @@ pub extern "C" fn _start() -> ! {
                 info.x2apic_enabled,
                 info.is_bsp
             );
+            info
         }
         Err(error) => {
             let _ = writeln!(serial::SerialWriter, "ERROR: Local APIC probe: {:?}", error);
             halt_forever();
         }
-    }
+    };
 
     let pat_info = match pat::initialize() {
         Ok(info) => {
@@ -175,13 +176,7 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
-    match apic::map_mmio(
-        &apic::probe(&acpi_summary).unwrap_or_else(|error| {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Local APIC reprobe: {:?}", error);
-            halt_forever();
-        }),
-        &pat_info,
-    ) {
+    match apic::map_mmio(&apic_info, &pat_info) {
         Ok(virtual_address) => {
             let _ = writeln!(
                 serial::SerialWriter,
