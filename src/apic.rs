@@ -1,8 +1,8 @@
 use core::arch::asm;
 use core::arch::x86_64::__cpuid;
 use core::hint::spin_loop;
-use core::sync::atomic::{AtomicBool, Ordering};
 use core::ptr;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::acpi::AcpiSummary;
 use crate::hhdm;
