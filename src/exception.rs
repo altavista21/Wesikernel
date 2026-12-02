@@ -21,9 +21,13 @@ pub extern "C" fn wesikernel_exception_handler(vector: u64, error_code: u64) -> 
     }
 }
 
-/// Handles an unexpected hardware interrupt before the IRQ routing/EOI path exists.
+/// Handles an unexpected hardware interrupt and acknowledges its APIC delivery.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_interrupt_handler(vector: u64, error_code: u64) -> ! {
+    // Acknowledge the in-service APIC interrupt before entering the fail-stop path.
+    // The spurious APIC vector has its own IDT stub and never reaches this handler.
+    crate::apic::end_of_interrupt();
+
     let mut writer = serial::EmergencyWriter;
     let _ = writeln!(
         writer,
@@ -32,7 +36,7 @@ pub extern "C" fn wesikernel_interrupt_handler(vector: u64, error_code: u64) -> 
     );
 
     loop {
-        // SAFETY: IRQ dispatch is intentionally fail-stop until controller routing and EOI exist.
+        // SAFETY: Unexpected IRQs remain fail-stop until a registered dispatcher and safe routing exist.
         unsafe {
             asm!("cli", "hlt", options(nomem, nostack));
         }
