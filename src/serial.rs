@@ -95,7 +95,37 @@ pub fn write_line(message: &str) -> bool {
     write_str(message) && write_str("\n")
 }
 
-pub struct SerialWriter;
+/// Writes diagnostic text without taking the normal UART lock.
+///
+/// Only use from fatal exception paths where the interrupted context may own the lock.
+pub fn write_emergency(message: &str) -> bool {
+    if !INITIALIZED.load(Ordering::Acquire) {
+        return false;
+    }
+
+    for byte in message.bytes() {
+        if byte == b'\\n' && !write_byte(b'\\r') {
+            return false;
+        }
+        if !write_byte(byte) {
+            return false;
+        }
+    }
+    true
+}
+
+pub struct EmergencyWriter;
+
+impl fmt::Write for EmergencyWriter {
+    fn write_str(&mut self, message: &str) -> fmt::Result {
+        if write_emergency(message) {
+            Ok(())
+        } else {
+            Err(fmt::Error)
+        }
+    }
+}
+
 
 impl fmt::Write for SerialWriter {
     fn write_str(&mut self, message: &str) -> fmt::Result {
