@@ -9,6 +9,7 @@ mod hhdm;
 mod idt;
 mod memory;
 mod pic;
+mod pat;
 mod pmm;
 mod serial;
 mod vmm;
@@ -126,6 +127,20 @@ pub extern "C" fn _start() -> ! {
         }
         Err(error) => {
             let _ = writeln!(serial::SerialWriter, "ERROR: Local APIC probe: {:?}", error);
+            halt_forever();
+        }
+    }
+
+    match pat::initialize() {
+        Ok(info) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] PAT: uncached memory type index {}",
+                info.uncached_index.unwrap_or(0)
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: PAT inspection: {:?}", error);
             halt_forever();
         }
     }
