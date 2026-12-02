@@ -5,7 +5,7 @@ mod gdt;
 mod hhdm;
 mod idt;
 mod memory;
-mod pmm;
+mod pmm;\nmod vmm;
 
 use core::arch::asm;
 use core::panic::PanicInfo;
