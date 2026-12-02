@@ -1,3 +1,4 @@
+use core::arch::asm;
 use core::ptr::addr_of;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -11,6 +12,7 @@ const LIMINE_HHDM_REQUEST_ID: [u64; 4] = [
 ];
 
 const PAGE_SIZE: u64 = 4096;
+const CR4_LA57: u64 = 1 << 12;
 static HHDM_OFFSET: AtomicU64 = AtomicU64::new(0);
 
 #[repr(C)]
@@ -121,7 +123,19 @@ pub fn physical_range_to_virtual(
 }
 
 fn is_canonical_x86_64(address: u64) -> bool {
-    is_canonical_with_width(address, 48) || is_canonical_with_width(address, 57)
+    // SAFETY: Reading CR4 is permitted while executing the kernel at ring 0.
+    let cr4 = unsafe {
+        let value: u64;
+        asm!(
+            "mov {}, cr4",
+            out(reg) value,
+            options(nomem, nostack, preserves_flags)
+        );
+        value
+    };
+
+    let width = if cr4 & CR4_LA57 != 0 { 57 } else { 48 };
+    is_canonical_with_width(address, width)
 }
 
 fn is_canonical_with_width(address: u64, width: u32) -> bool {
