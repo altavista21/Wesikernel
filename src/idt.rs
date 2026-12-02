@@ -136,6 +136,7 @@ global_asm!(
     "ISR_IRQ 45",
     "ISR_IRQ 46",
     "ISR_IRQ 47",
+    "ISR_IRQ 64",
     ".global wesikernel_exception_common",
     ".type wesikernel_exception_common, @function",
     "wesikernel_exception_common:",
@@ -260,6 +261,7 @@ unsafe extern "C" {
     fn wesikernel_isr_45();
     fn wesikernel_isr_46();
     fn wesikernel_isr_47();
+    fn wesikernel_isr_64();
 }
 
 /// Installs a complete IDT whose entries safely halt on unexpected events.
@@ -342,6 +344,11 @@ pub fn initialize() {
                 .add(32 + irq)
                 .write(IdtEntry::interrupt_gate(*handler));
         }
+
+        // Local APIC timer vector 0x40 has its own interrupt stub.
+        idt_ptr.add(0x40).write(IdtEntry::interrupt_gate(
+            wesikernel_isr_64 as *const () as u64,
+        ));
 
         // APIC spurious vector 0xFF must return without sending an EOI.
         idt_ptr.add(0xff).write(IdtEntry::interrupt_gate(

@@ -6,25 +6,20 @@ use crate::serial;
 
 const LEGACY_IRQ_COUNT: usize = 16;
 const LEGACY_IRQ_VECTOR_BASE: u64 = 32;
+const APIC_VECTOR_LIMIT: u64 = 0xff;
 
-static IRQ_HANDLERS: [AtomicUsize; LEGACY_IRQ_COUNT] =
-    [const { AtomicUsize::new(0) }; LEGACY_IRQ_COUNT];
+static VECTOR_HANDLERS: [AtomicUsize; 256] =
+    [const { AtomicUsize::new(0) }; 256];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IrqRegistrationError {
     InterruptsEnabled,
     InvalidIrq,
+    InvalidVector,
     AlreadyRegistered,
 }
 
-/// Registers a legacy IRQ callback while CPU maskable interrupts are disabled.
-///
-/// The callback must be short, non-blocking, and must not enable interrupts.
-/// Registration is intended for early single-core initialization.
-pub fn register_irq_handler(
-    irq: u8,
-    handler: extern "C" fn(u8),
-) -> Result<(), IrqRegistrationError> {
+fn ensure_interrupts_disabled() -> Result<(), IrqRegistrationError> {
     let flags: u64;
     // SAFETY: PUSHFQ reads RFLAGS without changing CPU state.
     unsafe {
@@ -33,11 +28,36 @@ pub fn register_irq_handler(
     if flags & (1 << 9) != 0 {
         return Err(IrqRegistrationError::InterruptsEnabled);
     }
+    Ok(())
+}
 
-    let slot = IRQ_HANDLERS
-        .get(irq as usize)
-        .ok_or(IrqRegistrationError::InvalidIrq)?;
-    slot.compare_exchange(0, handler as usize, Ordering::Release, Ordering::Relaxed)
+/// Registers a legacy IRQ callback. It receives the IRQ number (0..15).
+pub fn register_irq_handler(
+    irq: u8,
+    handler: extern "C" fn(u8),
+) -> Result<(), IrqRegistrationError> {
+    if usize::from(irq) >= LEGACY_IRQ_COUNT {
+        return Err(IrqRegistrationError::InvalidIrq);
+    }
+    register_vector_handler((LEGACY_IRQ_VECTOR_BASE as u8) + irq, handler)
+}
+
+/// Registers an APIC vector callback while maskable interrupts are disabled.
+///
+/// The callback receives the interrupt vector. It must be short, non-blocking,
+/// and must not enable interrupts. Vector 0xFF is reserved for APIC spurious
+/// delivery and cannot be registered here.
+pub fn register_vector_handler(
+    vector: u8,
+    handler: extern "C" fn(u8),
+) -> Result<(), IrqRegistrationError> {
+    ensure_interrupts_disabled()?;
+    if u64::from(vector) < LEGACY_IRQ_VECTOR_BASE || u64::from(vector) >= APIC_VECTOR_LIMIT {
+        return Err(IrqRegistrationError::InvalidVector);
+    }
+
+    VECTOR_HANDLERS[usize::from(vector)]
+        .compare_exchange(0, handler as usize, Ordering::Release, Ordering::Relaxed)
         .map(|_| ())
         .map_err(|_| IrqRegistrationError::AlreadyRegistered)
 }
@@ -76,27 +96,30 @@ pub extern "C" fn wesikernel_exception_handler(vector: u64, error_code: u64) -> 
     }
 }
 
-/// Dispatches a legacy APIC IRQ and returns through the saved interrupt frame.
+/// Dispatches registered APIC vectors and returns through the saved interrupt frame.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_interrupt_handler(vector: u64, error_code: u64) {
     if error_code != 0
-        || !(LEGACY_IRQ_VECTOR_BASE..LEGACY_IRQ_VECTOR_BASE + LEGACY_IRQ_COUNT as u64)
-            .contains(&vector)
+        || !(LEGACY_IRQ_VECTOR_BASE..APIC_VECTOR_LIMIT).contains(&vector)
     {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
     }
 
-    let irq = (vector - LEGACY_IRQ_VECTOR_BASE) as usize;
-    let handler = IRQ_HANDLERS[irq].load(Ordering::Acquire);
+    let handler = VECTOR_HANDLERS[vector as usize].load(Ordering::Acquire);
     if handler == 0 {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
     }
 
-    // SAFETY: Registration stores only non-null extern "C" function pointers in this slot.
+    // SAFETY: Registration stores only non-null extern "C" function pointers.
     let callback: extern "C" fn(u8) = unsafe { core::mem::transmute(handler) };
-    callback(irq as u8);
+    let callback_argument = if vector < LEGACY_IRQ_VECTOR_BASE + LEGACY_IRQ_COUNT as u64 {
+        (vector - LEGACY_IRQ_VECTOR_BASE) as u8
+    } else {
+        vector as u8
+    };
+    callback(callback_argument);
 
     // The spurious APIC vector has a separate stub and never reaches this dispatcher.
     crate::apic::end_of_interrupt();

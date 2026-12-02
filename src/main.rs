@@ -15,6 +15,7 @@ mod pit;
 mod pmm;
 mod serial;
 mod vmm;
+mod timer;
 
 use core::arch::asm;
 use core::fmt::Write;
@@ -307,6 +308,20 @@ pub extern "C" fn _start() -> ! {
         );
         halt_forever();
     }
+    if let Err(error) =
+        exception::register_vector_handler(timer::LAPIC_TIMER_VECTOR, timer::interrupt_handler)
+    {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: LAPIC timer vector registration: {:?}",
+            error
+        );
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] LAPIC timer vector 0x40 registered; timer source remains masked",
+    );
+
     if let Err(error) = pit::initialize_one_shot(11_932) {
         let _ = writeln!(
             serial::SerialWriter,
