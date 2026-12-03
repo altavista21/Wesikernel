@@ -29,7 +29,6 @@ ap_trampoline_start:
     mov dword ptr [di + (gdt_descriptor - gdt_start) + 2], eax
 
     // Build the physical 32-bit protected-mode entry pointer.
-    movzx ebx, word ptr [si]
     // The entry offset is a link-time constant relative to the GDT start.
     mov ebx, (protected_mode_entry - gdt_start)
     add ebx, eax
