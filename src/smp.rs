@@ -209,7 +209,8 @@ pub fn prepare_startup(logical_id: usize) -> Result<ApStartupInfo, SmpError> {
 
     let slot = &CPUS[logical_id];
     let stack_top = gdt::startup_stack_top(logical_id).map_err(SmpError::Gdt)?;
-    let kernel_cr3 = crate::vmm::active_root_physical().map_err(|_| SmpError::InvalidStateTransition)?;
+    let kernel_cr3 =
+        crate::vmm::active_root_physical().map_err(|_| SmpError::InvalidStateTransition)?;
     if stack_top % 16 != 0 || kernel_cr3 == 0 || kernel_cr3 % 4096 != 0 {
         return Err(SmpError::InvalidStateTransition);
     }
