@@ -306,10 +306,8 @@ pub mod trampoline_abi {
     pub const SIZE: usize = core::mem::offset_of!(ApTrampolineParameters, size);
     pub const LOGICAL_ID: usize = core::mem::offset_of!(ApTrampolineParameters, logical_id);
     pub const APIC_ID: usize = core::mem::offset_of!(ApTrampolineParameters, apic_id);
-    pub const PROCESSOR_UID: usize =
-        core::mem::offset_of!(ApTrampolineParameters, processor_uid);
-    pub const PAGING_LEVELS: usize =
-        core::mem::offset_of!(ApTrampolineParameters, paging_levels);
+    pub const PROCESSOR_UID: usize = core::mem::offset_of!(ApTrampolineParameters, processor_uid);
+    pub const PAGING_LEVELS: usize = core::mem::offset_of!(ApTrampolineParameters, paging_levels);
     pub const KERNEL_CR3: usize = core::mem::offset_of!(ApTrampolineParameters, kernel_cr3);
     pub const STACK_TOP: usize = core::mem::offset_of!(ApTrampolineParameters, stack_top);
     pub const KERNEL_ENTRY: usize = core::mem::offset_of!(ApTrampolineParameters, kernel_entry);
