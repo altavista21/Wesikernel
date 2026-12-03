@@ -294,10 +294,7 @@ extern "C" fn task_bootstrap() -> ! {
 
     // SAFETY: The task context is no longer needed after Finished is published.
     unsafe {
-        wesikernel_context_switch(
-            TASKS[task_id].context.get(),
-            scheduler_context.cast_const(),
-        );
+        wesikernel_context_switch(TASKS[task_id].context.get(), scheduler_context.cast_const());
     }
 
     halt_current()
