@@ -356,12 +356,20 @@ pub fn initialize() {
         ));
     }
 
+    load_current();
+}
+
+/// Loads the shared kernel IDT on the current CPU.
+///
+/// Application processors must call this after entering long mode and before
+/// enabling interrupts. The IDT storage is shared by all CPUs.
+pub fn load_current() {
     let idtr = IdtPointer {
         limit: (size_of::<[IdtEntry; IDT_ENTRIES]>() - 1) as u16,
         base: addr_of!(IDT) as u64,
     };
 
-    // SAFETY: IDTR references the fully initialized, static 256-entry IDT.
+    // SAFETY: IDTR references the initialized, static 256-entry IDT.
     unsafe {
         asm!(
             "lidt [{idtr}]",

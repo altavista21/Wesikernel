@@ -69,12 +69,13 @@ static CPU_INITIALIZED: [AtomicBool; MAX_LOCAL_APIC_CPUS] =
 pub enum GdtError {
     InvalidLogicalCpu,
     AlreadyInitialized,
+    NotInitialized,
 }
 
 /// Installs the bootstrap processor's GDT and TSS.
-pub fn initialize() {
+pub fn initialize() -> Result<(), GdtError> {
     // Logical CPU 0 is reserved for the bootstrap processor.
-    let _ = initialize_cpu(0);
+    initialize_cpu(0)
 }
 
 /// Installs a private GDT, TSS, and kernel stack for one logical CPU.
@@ -166,7 +167,7 @@ pub fn boot_stack_top(logical_id: usize) -> Result<u64, GdtError> {
         return Err(GdtError::InvalidLogicalCpu);
     }
     if !CPU_INITIALIZED[logical_id].load(Ordering::Acquire) {
-        return Err(GdtError::AlreadyInitialized);
+        return Err(GdtError::NotInitialized);
     }
 
     // SAFETY: The stack is static storage in the selected CPU descriptor slot.
