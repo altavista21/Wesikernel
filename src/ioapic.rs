@@ -155,7 +155,9 @@ pub fn initialize(acpi: &AcpiSummary, pat: &PatInfo) -> Result<IoApicSummary, Io
                     }
                 }
             }
-            Err(MemoryMapError::RangeNotMapped) => {}
+            // Firmware MMIO apertures may be omitted from the RAM memory map.
+            // If absent, Limine has not supplied an HHDM alias to compare.
+            Err(MemoryMapError::RangeNotMapped | MemoryMapError::RangeNotDescribed) => {}
             Err(error) => return Err(IoApicError::MemoryMap(error)),
         }
 
