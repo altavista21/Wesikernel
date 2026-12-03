@@ -26,6 +26,20 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 static SCHEDULER_TASK_A_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_TASK_B_STEPS: AtomicU64 = AtomicU64::new(0);
+static SCHEDULER_AP_STEPS: [AtomicU64; 3] =
+    [const { AtomicU64::new(0) }; 3];
+
+fn scheduler_test_task_ap1() {
+    SCHEDULER_AP_STEPS[0].fetch_add(1, Ordering::Release);
+}
+
+fn scheduler_test_task_ap2() {
+    SCHEDULER_AP_STEPS[1].fetch_add(1, Ordering::Release);
+}
+
+fn scheduler_test_task_ap3() {
+    SCHEDULER_AP_STEPS[2].fetch_add(1, Ordering::Release);
+}
 
 fn scheduler_test_task_a() {
     for _ in 0..3 {
@@ -636,13 +650,52 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
 
+    let ap_tasks: [fn(); 3] = [
+        scheduler_test_task_ap1,
+        scheduler_test_task_ap2,
+        scheduler_test_task_ap3,
+    ];
+    for (logical_id, task) in ap_tasks.iter().enumerate() {
+        if logical_id + 1 >= online_cpus
+            || scheduler::spawn_on(logical_id + 1, *task).is_err()
+        {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: scheduler task assignment failed for CPU {}",
+                logical_id + 1
+            );
+            halt_forever();
+        }
+    }
+
     match scheduler::run() {
         Ok(2)
             if SCHEDULER_TASK_A_STEPS.load(Ordering::Acquire) == 3
                 && SCHEDULER_TASK_B_STEPS.load(Ordering::Acquire) == 3 =>
         {
+            let mut ap_tasks_completed = true;
+            for counter in SCHEDULER_AP_STEPS.iter() {
+                for _ in 0..10_000_000 {
+                    if counter.load(Ordering::Acquire) == 1 {
+                        break;
+                    }
+                    core::hint::spin_loop();
+                }
+                if counter.load(Ordering::Acquire) != 1 {
+                    ap_tasks_completed = false;
+                }
+            }
+
+            if !ap_tasks_completed {
+                let _ = serial::write_line("ERROR: AP scheduler task distribution incomplete");
+                halt_forever();
+            }
+
             let _ = serial::write_line(
-                "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed",
+                "[OK] scheduler cooperative context-switch: 2 BSP tasks, 6 yields, 2 completed",
+            );
+            let _ = serial::write_line(
+                "[OK] per-CPU scheduler dispatch: AP CPUs 1, 2, 3 each completed 1 task",
             );
         }
         Ok(completed) => {

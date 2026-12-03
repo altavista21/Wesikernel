@@ -108,6 +108,7 @@ impl CpuSchedulerState {
 
 static CPU_SCHEDULERS: [CpuSchedulerState; MAX_LOCAL_APIC_CPUS] =
     [const { CpuSchedulerState::new() }; MAX_LOCAL_APIC_CPUS];
+static SCHEDULER_SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
 struct RunQueueInner {
     entries: [usize; MAX_TASKS],
@@ -254,19 +255,30 @@ fn interrupts_disabled() -> bool {
     flags & (1 << 9) == 0
 }
 
-/// Creates a kernel thread with a private, statically allocated stack.
-///
-/// Tasks are initially queued on the bootstrap processor. Per-CPU run queues
-/// are established independently; AP task dispatch is enabled in a later stage.
+/// Creates a kernel thread on the bootstrap processor.
 pub fn spawn(entry: fn()) -> Result<TaskId, SchedulerError> {
+    spawn_on(0, entry)
+}
+
+/// Creates a kernel thread and places it on the selected logical CPU's queue.
+///
+/// The target CPU must already be online. Task slots are claimed atomically so
+/// the BSP may publish work while application processors are polling queues.
+pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
     if !interrupts_disabled() {
         return Err(SchedulerError::InterruptsEnabled);
     }
-    spawn_on_bootstrap(entry)
-}
-
-fn spawn_on_bootstrap(entry: fn()) -> Result<TaskId, SchedulerError> {
-    if CPU_SCHEDULERS[0].running.load(Ordering::Acquire) {
+    let cpu = CPU_SCHEDULERS
+        .get(cpu_id)
+        .ok_or(SchedulerError::InvalidTaskState)?;
+    if crate::smp::cpu_info(cpu_id)
+        .map_err(|_| SchedulerError::InvalidTaskState)?
+        .state
+        != crate::smp::CpuState::Online
+    {
+        return Err(SchedulerError::InvalidTaskState);
+    }
+    if cpu_id == 0 && cpu.running.load(Ordering::Acquire) {
         return Err(SchedulerError::AlreadyRunning);
     }
 
@@ -323,7 +335,7 @@ fn spawn_on_bootstrap(entry: fn()) -> Result<TaskId, SchedulerError> {
         TASKS[index]
             .state
             .store(TaskState::Ready as u8, Ordering::Release);
-        if let Err(error) = RUN_QUEUES[0].push(index) {
+        if let Err(error) = RUN_QUEUES[cpu_id].push(index) {
             TASKS[index]
                 .state
                 .store(TaskState::Empty as u8, Ordering::Release);
@@ -384,7 +396,67 @@ pub fn run() -> Result<usize, SchedulerError> {
     cpu.scheduler_context
         .store(core::ptr::null_mut(), Ordering::Release);
     cpu.running.store(false, Ordering::Release);
+
+    if cpu_id == 0 {
+        SCHEDULER_SHUTDOWN.store(true, Ordering::Release);
+    }
     Ok(completed)
+}
+
+/// Runs the application-processor scheduler until the BSP signals shutdown.
+///
+/// APs poll their private queues with interrupts disabled. They check the queue
+/// before the shutdown flag so already-published tasks cannot be abandoned.
+pub fn run_application_processor() -> Result<(), SchedulerError> {
+    if !interrupts_disabled() {
+        return Err(SchedulerError::InterruptsEnabled);
+    }
+
+    let cpu_id = crate::smp::current_logical_id()
+        .map_err(|_| SchedulerError::InvalidTaskState)?;
+    if cpu_id == 0 {
+        return Err(SchedulerError::InvalidTaskState);
+    }
+
+    let cpu = CPU_SCHEDULERS
+        .get(cpu_id)
+        .ok_or(SchedulerError::InvalidTaskState)?;
+    if cpu
+        .running
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err(SchedulerError::AlreadyRunning);
+    }
+
+    let mut scheduler_context = TaskContext::empty();
+    cpu.scheduler_context
+        .store(&mut scheduler_context, Ordering::Release);
+
+    loop {
+        if let Some(next_task) = next_ready_task(cpu_id) {
+            cpu.current_task.store(next_task, Ordering::Release);
+            // SAFETY: The selected task owns this CPU until it switches back.
+            unsafe {
+                wesikernel_context_switch(
+                    &mut scheduler_context,
+                    TASKS[next_task].context.get().cast_const(),
+                );
+            }
+            continue;
+        }
+
+        if SCHEDULER_SHUTDOWN.load(Ordering::Acquire) {
+            break;
+        }
+        core::hint::spin_loop();
+    }
+
+    cpu.current_task.store(0, Ordering::Release);
+    cpu.scheduler_context
+        .store(core::ptr::null_mut(), Ordering::Release);
+    cpu.running.store(false, Ordering::Release);
+    Ok(())
 }
 
 fn next_ready_task(cpu_id: usize) -> Option<usize> {

@@ -798,7 +798,20 @@ pub extern "C" fn ap_kernel_entry(logical_id: u64) -> ! {
         halt_application_processor();
     }
 
-    // Per-CPU scheduler state is now isolated; AP dispatch is enabled next.
+    if crate::scheduler::run_application_processor().is_err() {
+        let _ = writeln!(
+            crate::serial::SerialWriter,
+            "[AP] logical CPU {} scheduler failed",
+            logical_id
+        );
+        halt_application_processor();
+    }
+
+    let _ = writeln!(
+        crate::serial::SerialWriter,
+        "[AP] logical CPU {} scheduler stopped",
+        logical_id
+    );
     halt_application_processor()
 }
 
