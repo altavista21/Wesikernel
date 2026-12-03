@@ -100,6 +100,12 @@ protected_mode_entry:
     test edx, (1 << 6)
     jz .Ltrampoline_halt
 
+    // Reject a SIPI delivered to a CPU other than the AP in the handoff record.
+    mov eax, ebx
+    shr eax, 24
+    cmp eax, dword ptr [ebp + AP_PARAMETERS_OFFSET + 20]
+    jne .Ltrampoline_halt
+
     mov eax, 0x80000000
     cpuid
     cmp eax, 0x80000001
