@@ -533,6 +533,48 @@ pub extern "C" fn _start() -> ! {
         timer_ticks
     );
 
+    // Start APs only after BSP interrupt routing, the PIT delay source, and
+    // the local APIC have passed their runtime self-checks. Startup is
+    // serialized because every AP temporarily shares one trampoline handoff.
+    let mut online_cpus = 1_usize;
+    for logical_id in 1..smp_summary.eligible_cpus {
+        match smp::start_application_processor(logical_id) {
+            Ok(()) => {
+                online_cpus += 1;
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "[OK] AP logical CPU {} online",
+                    logical_id
+                );
+            }
+            Err(error) => {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: AP logical CPU {} startup: {:?}",
+                    logical_id,
+                    error
+                );
+            }
+        }
+    }
+
+    if online_cpus != smp_summary.eligible_cpus {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: SMP startup incomplete: {}/{} CPUs online",
+            online_cpus,
+            smp_summary.eligible_cpus
+        );
+        halt_forever();
+    }
+
+    let _ = writeln!(
+        serial::SerialWriter,
+        "[OK] SMP AP startup self-check: {}/{} CPUs online",
+        online_cpus,
+        smp_summary.eligible_cpus
+    );
+
     halt_forever()
 }
 
