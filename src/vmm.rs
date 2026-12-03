@@ -450,6 +450,19 @@ fn initialized_levels() -> Result<u8, VmmError> {
     }
 }
 
+/// Returns the active kernel page-table root as a validated physical address.
+///
+/// The value is suitable for loading into CR3 on an AP only after the
+/// trampoline has established the required CPU paging mode and controls.
+pub fn active_root_physical() -> Result<u64, VmmError> {
+    initialized_levels()?;
+    let root = current_root_physical()?;
+    if root == 0 || root & PAGE_MASK != 0 || root & !ADDRESS_MASK != 0 {
+        return Err(VmmError::PhysicalAddressOutOfRange);
+    }
+    Ok(root)
+}
+
 fn current_root_physical() -> Result<u64, VmmError> {
     // SAFETY: Reading CR3 is permitted while executing the kernel at ring 0.
     let cr3 = unsafe {

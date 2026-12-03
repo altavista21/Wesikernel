@@ -194,6 +194,7 @@ pub struct ApStartupInfo {
     pub apic_id: u32,
     pub processor_uid: u32,
     pub stack_top: u64,
+    pub kernel_cr3: u64,
 }
 
 /// Claims a discovered AP and returns its reserved startup stack and identity.
@@ -208,7 +209,8 @@ pub fn prepare_startup(logical_id: usize) -> Result<ApStartupInfo, SmpError> {
 
     let slot = &CPUS[logical_id];
     let stack_top = gdt::startup_stack_top(logical_id).map_err(SmpError::Gdt)?;
-    if stack_top % 16 != 0 {
+    let kernel_cr3 = crate::vmm::active_root_physical().map_err(|_| SmpError::InvalidStateTransition)?;
+    if stack_top % 16 != 0 || kernel_cr3 == 0 || kernel_cr3 % 4096 != 0 {
         return Err(SmpError::InvalidStateTransition);
     }
 
@@ -226,6 +228,7 @@ pub fn prepare_startup(logical_id: usize) -> Result<ApStartupInfo, SmpError> {
         apic_id: slot.apic_id.load(Ordering::Relaxed),
         processor_uid: slot.processor_uid.load(Ordering::Relaxed),
         stack_top,
+        kernel_cr3,
     })
 }
 
