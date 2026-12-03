@@ -5,32 +5,39 @@
 .global ap_trampoline_end
 .type ap_trampoline_start,@object
 
+.set AP_PARAMETERS_OFFSET, 0x0f00
+.set AP_PARAMETERS_MAGIC_LOW, 0x41503031
+.set AP_PARAMETERS_MAGIC_HIGH, 0x57455349
+.set AP_PARAMETERS_VERSION, 1
+.set AP_PARAMETERS_SIZE, 56
 
 .code16
 ap_trampoline_start:
     cli
     cld
 
-    // SIPI starts at CS:0000. DS remains based on the trampoline segment.
+    // SIPI starts at CS:0000. Keep all real-mode data accesses segment-relative.
     mov ax, cs
     mov ds, ax
 
-    // Obtain the current 16-bit IP without creating an absolute relocation.
+    // Obtain the runtime instruction pointer without an absolute relocation.
     call .Ltrampoline_return
 .Ltrampoline_return:
     pop si
     lea di, [si + AP_GDT_FROM_RETURN]
 
-    // Build the physical GDT base: (CS << 4) + the GDT's segment offset.
+    // Preserve the physical trampoline page base for later parameter access.
     mov ax, cs
+    movzx ebp, ax
+    shl ebp, 4
+
+    // Patch the physical GDT base and protected-mode far pointer.
     movzx eax, ax
     shl eax, 4
     movzx ebx, di
     add eax, ebx
     mov dword ptr [di + AP_GDT_DESCRIPTOR_OFFSET + 2], eax
 
-    // Build the physical 32-bit protected-mode entry pointer.
-    // The entry offset is a link-time constant relative to the GDT start.
     mov ebx, AP_PROTECTED_ENTRY_OFFSET
     add ebx, eax
     mov dword ptr [di + AP_FAR_POINTER_OFFSET], ebx
@@ -58,6 +65,10 @@ protected_mode_far_pointer:
     .long 0
     .word 0x08
 
+long_mode_far_pointer:
+    .long 0
+    .word 0x18
+
 .code32
 protected_mode_entry:
     cli
@@ -68,9 +79,116 @@ protected_mode_entry:
     mov gs, ax
     mov ss, ax
 
+    // Validate the fixed handoff record before touching paging controls.
+    cmp dword ptr [ebp + AP_PARAMETERS_OFFSET], AP_PARAMETERS_MAGIC_LOW
+    jne .Ltrampoline_halt
+    cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 4], AP_PARAMETERS_MAGIC_HIGH
+    jne .Ltrampoline_halt
+    cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 8], AP_PARAMETERS_VERSION
+    jne .Ltrampoline_halt
+    cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 12], AP_PARAMETERS_SIZE
+    jne .Ltrampoline_halt
+
+    // Require CPUID, PAE, and long-mode support before changing control registers.
+    mov eax, 1
+    cpuid
+    test edx, (1 << 6)
+    jz .Ltrampoline_halt
+
+    mov eax, 0x80000000
+    cpuid
+    cmp eax, 0x80000001
+    jb .Ltrampoline_halt
+
+    mov eax, 0x80000001
+    cpuid
+    test edx, (1 << 29)
+    jz .Ltrampoline_halt
+    test edx, (1 << 20)
+    jz .Ltrampoline_halt
+
+    // The Rust side rejects CR3 roots above 4 GiB; verify rather than truncate.
+    cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 36], 0
+    jne .Ltrampoline_halt
+    mov eax, dword ptr [ebp + AP_PARAMETERS_OFFSET + 32]
+    test eax, 0x0fff
+    jnz .Ltrampoline_halt
+
+    // Match the BSP's active four- or five-level paging mode.
+    mov ecx, dword ptr [ebp + AP_PARAMETERS_OFFSET + 28]
+    cmp ecx, 4
+    je .Lpaging_four_levels
+    cmp ecx, 5
+    jne .Ltrampoline_halt
+
+    mov eax, 7
+    xor ecx, ecx
+    cpuid
+    test ecx, (1 << 16)
+    jz .Ltrampoline_halt
+
+    mov eax, cr4
+    or eax, (1 << 5) | (1 << 12)
+    jmp .Lset_cr4
+
+.Lpaging_four_levels:
+    mov eax, cr4
+    or eax, (1 << 5)
+    and eax, ~(1 << 12)
+
+.Lset_cr4:
+    mov cr4, eax
+
+    mov eax, dword ptr [ebp + AP_PARAMETERS_OFFSET + 32]
+    mov cr3, eax
+
+    // Enable EFER.LME and EFER.NXE before setting CR0.PG.
+    mov ecx, 0xc0000080
+    rdmsr
+    or eax, (1 << 8) | (1 << 11)
+    wrmsr
+
+    mov eax, cr0
+    or eax, (1 << 31) | 1
+    mov cr0, eax
+
+    // The target is still in the low identity-mapped trampoline page.
+    lea eax, [ebp + AP_LONG_MODE_ENTRY_OFFSET]
+    mov dword ptr [ebp + AP_LONG_MODE_POINTER_OFFSET], eax
+    mov word ptr [ebp + AP_LONG_MODE_POINTER_OFFSET + 4], 0x18
+    jmp fword ptr [ebp + AP_LONG_MODE_POINTER_OFFSET]
+
+.Ltrampoline_halt:
+    cli
 1:
     hlt
     jmp 1b
+
+.code64
+long_mode_entry:
+    cli
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    mov ss, ax
+
+    // Install the validated stack and transfer logical CPU ID in the SysV ABI.
+    mov rsp, qword ptr [rbp + AP_PARAMETERS_OFFSET + 40]
+    and rsp, -16
+    sub rsp, 8
+    mov edi, dword ptr [rbp + AP_PARAMETERS_OFFSET + 16]
+    mov rax, qword ptr [rbp + AP_PARAMETERS_OFFSET + 48]
+    test rax, rax
+    jz .Llong_mode_halt
+    jmp rax
+
+.Llong_mode_halt:
+    cli
+2:
+    hlt
+    jmp 2b
 
 ap_trampoline_end:
 
@@ -78,5 +196,7 @@ ap_trampoline_end:
 .set AP_GDT_DESCRIPTOR_OFFSET, gdt_descriptor - gdt_start
 .set AP_PROTECTED_ENTRY_OFFSET, protected_mode_entry - gdt_start
 .set AP_FAR_POINTER_OFFSET, protected_mode_far_pointer - gdt_start
+.set AP_LONG_MODE_ENTRY_OFFSET, long_mode_entry - ap_trampoline_start
+.set AP_LONG_MODE_POINTER_OFFSET, long_mode_far_pointer - ap_trampoline_start
 
 .size ap_trampoline_start, ap_trampoline_end - ap_trampoline_start
