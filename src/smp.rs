@@ -297,6 +297,40 @@ pub struct ApTrampolineParameters {
     pub kernel_entry: u64,
 }
 
+/// Byte offsets consumed by the position-independent AP trampoline.
+pub mod trampoline_abi {
+    use super::ApTrampolineParameters;
+
+    pub const MAGIC: usize = core::mem::offset_of!(ApTrampolineParameters, magic);
+    pub const VERSION: usize = core::mem::offset_of!(ApTrampolineParameters, version);
+    pub const SIZE: usize = core::mem::offset_of!(ApTrampolineParameters, size);
+    pub const LOGICAL_ID: usize = core::mem::offset_of!(ApTrampolineParameters, logical_id);
+    pub const APIC_ID: usize = core::mem::offset_of!(ApTrampolineParameters, apic_id);
+    pub const PROCESSOR_UID: usize =
+        core::mem::offset_of!(ApTrampolineParameters, processor_uid);
+    pub const PAGING_LEVELS: usize =
+        core::mem::offset_of!(ApTrampolineParameters, paging_levels);
+    pub const KERNEL_CR3: usize = core::mem::offset_of!(ApTrampolineParameters, kernel_cr3);
+    pub const STACK_TOP: usize = core::mem::offset_of!(ApTrampolineParameters, stack_top);
+    pub const KERNEL_ENTRY: usize = core::mem::offset_of!(ApTrampolineParameters, kernel_entry);
+    pub const STRUCT_SIZE: usize = core::mem::size_of::<ApTrampolineParameters>();
+}
+
+// Keep the Rust structure and the future assembly ABI in lockstep at compile time.
+const _: () = {
+    assert!(trampoline_abi::MAGIC == 0);
+    assert!(trampoline_abi::VERSION == 8);
+    assert!(trampoline_abi::SIZE == 12);
+    assert!(trampoline_abi::LOGICAL_ID == 16);
+    assert!(trampoline_abi::APIC_ID == 20);
+    assert!(trampoline_abi::PROCESSOR_UID == 24);
+    assert!(trampoline_abi::PAGING_LEVELS == 28);
+    assert!(trampoline_abi::KERNEL_CR3 == 32);
+    assert!(trampoline_abi::STACK_TOP == 40);
+    assert!(trampoline_abi::KERNEL_ENTRY == 48);
+    assert!(trampoline_abi::STRUCT_SIZE == 56);
+};
+
 /// Writes a validated AP handoff record into the reserved trampoline page.
 ///
 /// This prepares metadata only. It does not execute the trampoline or send
