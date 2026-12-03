@@ -51,6 +51,41 @@ struct IdtPointer {
     base: u64,
 }
 
+#[repr(C)]
+pub struct InterruptFrame {
+    pub r15: u64,
+    pub r14: u64,
+    pub r13: u64,
+    pub r12: u64,
+    pub r11: u64,
+    pub r10: u64,
+    pub r9: u64,
+    pub r8: u64,
+    pub rbp: u64,
+    pub rdi: u64,
+    pub rsi: u64,
+    pub rdx: u64,
+    pub rcx: u64,
+    pub rbx: u64,
+    pub rax: u64,
+    pub vector: u64,
+    pub error_code: u64,
+    pub instruction_pointer: u64,
+    pub code_segment: u64,
+    pub rflags: u64,
+}
+
+// The common IRQ stub pushes 15 general-purpose registers, then vector/error
+// code, followed by the CPU-pushed RIP/CS/RFLAGS frame for a ring-0 interrupt.
+const _: () = {
+    assert!(core::mem::offset_of!(InterruptFrame, vector) == 120);
+    assert!(core::mem::offset_of!(InterruptFrame, error_code) == 128);
+    assert!(core::mem::offset_of!(InterruptFrame, instruction_pointer) == 136);
+    assert!(core::mem::offset_of!(InterruptFrame, rflags) == 152);
+    assert!(size_of::<InterruptFrame>() == 160);
+};
+
+
 static mut IDT: [IdtEntry; IDT_ENTRIES] = [IdtEntry::missing(); IDT_ENTRIES];
 
 global_asm!(
@@ -187,6 +222,7 @@ global_asm!(
     "    mov rdi, qword ptr [rsp + 120]",
     "    mov rsi, qword ptr [rsp + 128]",
     "    mov r12, rsp",
+    "    lea rdx, [r12]",
     "    and rsp, -16",
     "    cld",
     "    call wesikernel_interrupt_handler",

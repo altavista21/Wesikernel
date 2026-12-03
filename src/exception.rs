@@ -97,7 +97,11 @@ pub extern "C" fn wesikernel_exception_handler(vector: u64, error_code: u64) -> 
 
 /// Dispatches registered APIC vectors and returns through the saved interrupt frame.
 #[unsafe(no_mangle)]
-pub extern "C" fn wesikernel_interrupt_handler(vector: u64, error_code: u64) {
+pub extern "C" fn wesikernel_interrupt_handler(
+    vector: u64,
+    error_code: u64,
+    _frame: *mut crate::idt::InterruptFrame,
+) {
     if error_code != 0 || !(LEGACY_IRQ_VECTOR_BASE..APIC_VECTOR_LIMIT).contains(&vector) {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
