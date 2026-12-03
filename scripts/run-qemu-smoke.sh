@@ -31,8 +31,16 @@ find_limine_file() {
     printf '%s\n' "$result"
 }
 
-limine_tool="$(find_limine_file limine)"
 bios_sys="$(find_limine_file limine-bios.sys)"
+limine_dir="$(dirname "$bios_sys")"
+if [[ ! -x "$limine_dir/limine" ]]; then
+    make -C "$limine_dir"
+fi
+limine_tool="$limine_dir/limine"
+[[ -x "$limine_tool" ]] || {
+    printf 'ERROR: Limine host utility was not built in %s\\n' "$limine_dir" >&2
+    exit 1
+}
 bios_cd="$(find_limine_file limine-bios-cd.bin)"
 uefi_cd="$(find_limine_file limine-uefi-cd.bin)"
 uefi_loader="$(find_limine_file BOOTX64.EFI)"
