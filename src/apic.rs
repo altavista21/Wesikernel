@@ -649,9 +649,7 @@ pub fn initialize_current_cpu() -> Result<(), ApicError> {
     }
 
     let physical_base = apic_base_msr & APIC_BASE_ADDRESS_MASK;
-    if physical_base == 0
-        || physical_base != APIC_PHYSICAL_BASE.load(Ordering::Acquire)
-    {
+    if physical_base == 0 || physical_base != APIC_PHYSICAL_BASE.load(Ordering::Acquire) {
         return Err(ApicError::InvalidApicBase);
     }
 
