@@ -259,8 +259,8 @@ pub fn install_trampoline_template(page: ApTrampolinePage) -> Result<usize, SmpE
     }
 
     let size = validate_trampoline_template_bounds()?;
-    let destination = crate::hhdm::physical_range_to_virtual(reserved, 4096)
-        .map_err(SmpError::Hhdm)? as *mut u8;
+    let destination =
+        crate::hhdm::physical_range_to_virtual(reserved, 4096).map_err(SmpError::Hhdm)? as *mut u8;
     let source = unsafe { core::ptr::addr_of!(ap_trampoline_start) };
 
     // SAFETY: The source symbols delimit the retained template. The destination
