@@ -63,7 +63,11 @@ pub extern "C" fn _start() -> ! {
     }
 
     if let Err(error) = gdt::initialize() {
-        let _ = writeln!(serial::SerialWriter, "ERROR: BSP GDT/TSS initialization: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: BSP GDT/TSS initialization: {:?}",
+            error
+        );
         halt_forever();
     }
     let _ = serial::write_line("[OK] BSP GDT and TSS");
