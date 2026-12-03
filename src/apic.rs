@@ -2,7 +2,7 @@ use core::arch::asm;
 use core::arch::x86_64::__cpuid;
 use core::hint::spin_loop;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::acpi::AcpiSummary;
 use crate::hhdm;
@@ -26,6 +26,7 @@ const APIC_ICR_DELIVERY_PENDING: u32 = 1 << 12;
 const MAX_IPI_POLL_ITERATIONS: usize = 1_000_000;
 
 static IPI_LOCK: AtomicBool = AtomicBool::new(false);
+static APIC_PHYSICAL_BASE: AtomicU64 = AtomicU64::new(0);
 const APIC_REGISTER_LVT_TIMER: u64 = 0x320;
 const APIC_REGISTER_TIMER_INITIAL_COUNT: u64 = 0x380;
 const APIC_REGISTER_TIMER_DIVIDE: u64 = 0x3e0;
@@ -200,6 +201,7 @@ pub fn map_mmio(info: &LocalApicInfo, pat: &PatInfo) -> Result<u64, ApicError> {
     };
 
     vmm::map_page(APIC_MMIO_VIRTUAL_BASE, info.physical_base, flags).map_err(ApicError::Vmm)?;
+    APIC_PHYSICAL_BASE.store(info.physical_base, Ordering::Release);
 
     Ok(APIC_MMIO_VIRTUAL_BASE)
 }
@@ -621,6 +623,47 @@ pub fn end_of_interrupt() {
     // SAFETY: The Local APIC MMIO page is mapped uncached before IRQ dispatch
     // can be entered. EOI is a write-only register and architecturally takes zero.
     write_register(APIC_REGISTER_EOI, 0);
+}
+
+/// Initializes the local APIC belonging to the CPU currently executing.
+///
+/// The MMIO mapping must have been installed by the bootstrap processor.
+/// Each CPU has its own APIC register bank even though the physical MMIO
+/// address and virtual mapping are shared across the system.
+pub fn initialize_current_cpu() -> Result<(), ApicError> {
+    let features = __cpuid(1);
+    if features.edx & (1 << 9) == 0 {
+        return Err(ApicError::CpuApicUnsupported);
+    }
+    if features.edx & (1 << 5) == 0 {
+        return Err(ApicError::CpuMsrUnsupported);
+    }
+
+    // SAFETY: CPUID confirmed MSR support and IA32_APIC_BASE is architectural.
+    let apic_base_msr = unsafe { read_msr(IA32_APIC_BASE_MSR) };
+    if apic_base_msr & APIC_BASE_GLOBAL_ENABLE == 0 {
+        return Err(ApicError::ApicDisabled);
+    }
+    if apic_base_msr & APIC_BASE_X2APIC_ENABLE != 0 {
+        return Err(ApicError::X2ApicMode);
+    }
+
+    let physical_base = apic_base_msr & APIC_BASE_ADDRESS_MASK;
+    if physical_base == 0
+        || physical_base != APIC_PHYSICAL_BASE.load(Ordering::Acquire)
+    {
+        return Err(ApicError::InvalidApicBase);
+    }
+
+    let info = LocalApicInfo {
+        physical_base,
+        global_enabled: true,
+        x2apic_enabled: false,
+        x2apic_supported: features.ecx & (1 << 21) != 0,
+        is_bsp: apic_base_msr & APIC_BASE_BSP != 0,
+    };
+    let registers = read_registers(&info)?;
+    initialize(&info, &registers)
 }
 
 /// Reads the Local APIC ID and Version registers without modifying controller state.

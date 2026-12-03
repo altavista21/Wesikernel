@@ -596,6 +596,11 @@ pub extern "C" fn ap_kernel_entry(logical_id: u64) -> ! {
 
     crate::idt::load_current();
 
+    if crate::apic::initialize_current_cpu().is_err() {
+        let _ = mark_failed(logical_id);
+        halt_application_processor();
+    }
+
     if mark_online(logical_id).is_err() {
         let _ = mark_failed(logical_id);
         halt_application_processor();
