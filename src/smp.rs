@@ -1,4 +1,4 @@
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use crate::acpi::{AcpiSummary, LocalApicCpuInfo, MAX_LOCAL_APIC_CPUS};
 use crate::gdt::{self, GdtError};
@@ -8,6 +8,7 @@ const MAX_XAPIC_DESTINATION_ID: u32 = 0xfe;
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CPU_COUNT: AtomicU32 = AtomicU32::new(0);
+static TRAMPOLINE_PAGE: AtomicU64 = AtomicU64::new(0);
 static CPUS: [CpuSlot; MAX_LOCAL_APIC_CPUS] = [const { CpuSlot::new() }; MAX_LOCAL_APIC_CPUS];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,6 +62,8 @@ pub enum SmpError {
     InvalidLogicalId,
     InvalidStateTransition,
     Gdt(GdtError),
+    Pmm(crate::pmm::PmmError),
+    TrampolineAddressInvalid,
 }
 
 struct CpuSlot {
@@ -184,6 +187,66 @@ pub fn cpu_info(logical_id: usize) -> Result<CpuDescriptor, SmpError> {
         processor_uid: slot.processor_uid.load(Ordering::Relaxed),
         is_bsp: slot.is_bsp.load(Ordering::Relaxed),
         state,
+    })
+}
+
+/// Physical page reserved for the real-mode AP startup trampoline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ApTrampolinePage {
+    pub physical_address: u64,
+    pub sipi_vector: u8,
+}
+
+/// Allocates one zeroed, SIPI-addressable page for a future AP trampoline.
+///
+/// The allocator only returns usable memory below 1 MiB. No INIT or SIPI is
+/// sent here; the page remains reserved for the later trampoline installation.
+pub fn prepare_trampoline_page() -> Result<Option<ApTrampolinePage>, SmpError> {
+    if cpu_count()? <= 1 {
+        return Ok(None);
+    }
+
+    let existing = TRAMPOLINE_PAGE.load(Ordering::Acquire);
+    if existing != 0 {
+        return Ok(Some(trampoline_page_info(existing)?));
+    }
+
+    let physical_address = crate::pmm::allocate_zeroed_frame_below(0x10_0000)?
+        .ok_or(SmpError::TrampolineAddressInvalid)?;
+
+    if physical_address < 0x1000
+        || physical_address >= 0x10_0000
+        || physical_address % 4096 != 0
+    {
+        crate::pmm::free_frame(physical_address).map_err(SmpError::Pmm)?;
+        return Err(SmpError::TrampolineAddressInvalid);
+    }
+
+    match TRAMPOLINE_PAGE.compare_exchange(
+        0,
+        physical_address,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ) {
+        Ok(_) => Ok(Some(trampoline_page_info(physical_address)?)),
+        Err(existing) => {
+            crate::pmm::free_frame(physical_address).map_err(SmpError::Pmm)?;
+            Ok(Some(trampoline_page_info(existing)?))
+        }
+    }
+}
+
+fn trampoline_page_info(physical_address: u64) -> Result<ApTrampolinePage, SmpError> {
+    if !(0x1000..0x10_0000).contains(&physical_address) || physical_address % 4096 != 0 {
+        return Err(SmpError::TrampolineAddressInvalid);
+    }
+
+    let vector = u8::try_from(physical_address / 4096)
+        .map_err(|_| SmpError::TrampolineAddressInvalid)?;
+
+    Ok(ApTrampolinePage {
+        physical_address,
+        sipi_vector: vector,
     })
 }
 
