@@ -428,7 +428,11 @@ const _: () = {
 /// The protected-mode trampoline loads CR3 through a 32-bit general-purpose
 /// register, so roots above 4 GiB are rejected rather than truncated. The AP
 /// must also inherit mappings for its kernel stack and Rust entry point.
-fn validate_trampoline_address_space(stack_top: u64, kernel_cr3: u64) -> Result<u8, SmpError> {
+fn validate_trampoline_address_space(
+    logical_id: usize,
+    stack_top: u64,
+    kernel_cr3: u64,
+) -> Result<u8, SmpError> {
     if stack_top == 0 || kernel_cr3 == 0 || kernel_cr3 > u64::from(u32::MAX) {
         return Err(SmpError::TrampolineAddressSpaceInvalid);
     }
@@ -439,9 +443,35 @@ fn validate_trampoline_address_space(stack_top: u64, kernel_cr3: u64) -> Result<
         return Err(SmpError::TrampolineAddressSpaceInvalid);
     }
 
-    let stack_probe = stack_top - 1;
+    let (stack_base, expected_stack_top) =
+        gdt::startup_stack_bounds(logical_id).map_err(SmpError::Gdt)?;
+    if stack_top != expected_stack_top || stack_base >= stack_top {
+        return Err(SmpError::TrampolineAddressSpaceInvalid);
+    }
+
+    // Verify every page touched by the complete downward-growing stack, not
+    // merely its final byte. A gap would otherwise cause a fault after SIPI.
+    let mut probe = stack_base;
+    loop {
+        if crate::vmm::translate(probe)
+            .map_err(|_| SmpError::TrampolineAddressSpaceInvalid)?
+            .is_none()
+        {
+            return Err(SmpError::TrampolineAddressSpaceInvalid);
+        }
+
+        let next_page = (probe & !0x0fff)
+            .checked_add(0x1000)
+            .ok_or(SmpError::TrampolineAddressSpaceInvalid)?;
+        if next_page >= stack_top {
+            break;
+        }
+        probe = next_page;
+    }
+
+    let stack_last_byte = stack_top - 1;
     let entry = ap_kernel_entry as *const () as u64;
-    if crate::vmm::translate(stack_probe)
+    if crate::vmm::translate(stack_last_byte)
         .map_err(|_| SmpError::TrampolineAddressSpaceInvalid)?
         .is_none()
         || crate::vmm::translate(entry)
@@ -483,7 +513,11 @@ pub fn write_trampoline_parameters(info: &ApStartupInfo) -> Result<(), SmpError>
     if active_cr3 != info.kernel_cr3 {
         return Err(SmpError::TrampolineParametersInvalid);
     }
-    let paging_levels = validate_trampoline_address_space(info.stack_top, info.kernel_cr3)?;
+    let paging_levels = validate_trampoline_address_space(
+        info.logical_id as usize,
+        info.stack_top,
+        info.kernel_cr3,
+    )?;
 
     let page_address = TRAMPOLINE_PAGE.load(Ordering::Acquire);
     if page_address == 0 {
@@ -539,7 +573,7 @@ pub fn prepare_startup(logical_id: usize) -> Result<ApStartupInfo, SmpError> {
     if stack_top % 16 != 0 || kernel_cr3 % 4096 != 0 {
         return Err(SmpError::InvalidStateTransition);
     }
-    validate_trampoline_address_space(stack_top, kernel_cr3)?;
+    validate_trampoline_address_space(logical_id, stack_top, kernel_cr3)?;
 
     slot.state
         .compare_exchange(

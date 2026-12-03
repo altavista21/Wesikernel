@@ -161,12 +161,12 @@ pub fn initialize_cpu(logical_id: usize) -> Result<(), GdtError> {
     Ok(())
 }
 
-/// Returns the top of a CPU's dedicated startup stack before its GDT is loaded.
+/// Returns the bounds of a CPU's dedicated startup stack before its GDT is loaded.
 ///
-/// The address is valid kernel virtual memory and can be used only after the
-/// AP has switched to the kernel page-table root. The stack is reserved in
+/// Both addresses are valid kernel virtual memory and can be used only after
+/// the AP has switched to the kernel page-table root. The stack is reserved in
 /// static storage and is unique to each logical CPU.
-pub fn startup_stack_top(logical_id: usize) -> Result<u64, GdtError> {
+pub fn startup_stack_bounds(logical_id: usize) -> Result<(u64, u64), GdtError> {
     if logical_id >= MAX_LOCAL_APIC_CPUS {
         return Err(GdtError::InvalidLogicalCpu);
     }
@@ -179,13 +179,20 @@ pub fn startup_stack_top(logical_id: usize) -> Result<u64, GdtError> {
     };
     // SAFETY: The selected stack is a statically allocated, 16-byte-aligned object.
     let stack_ptr = unsafe { addr_of!((*tables_ptr).stack) as *const KernelStack as *const u8 };
+    let stack_base = stack_ptr as u64;
+    // SAFETY: The stack pointer refers to a static object with KERNEL_STACK_SIZE bytes.
     let stack_top = unsafe { stack_ptr.add(KERNEL_STACK_SIZE) as u64 };
 
-    if stack_top % 16 != 0 {
+    if stack_base % 16 != 0 || stack_top % 16 != 0 {
         return Err(GdtError::InvalidLogicalCpu);
     }
 
-    Ok(stack_top)
+    Ok((stack_base, stack_top))
+}
+
+/// Returns the top of a CPU's dedicated startup stack before its GDT is loaded.
+pub fn startup_stack_top(logical_id: usize) -> Result<u64, GdtError> {
+    startup_stack_bounds(logical_id).map(|(_, stack_top)| stack_top)
 }
 
 /// Returns the top of a CPU's dedicated bootstrap kernel stack.
