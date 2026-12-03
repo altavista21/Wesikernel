@@ -21,6 +21,7 @@ SECTIONS
 
     .rodata : ALIGN(4K)
     {
+        KEEP(*(.rodata.ap_trampoline))
         *(.rodata .rodata.*)
     } :rodata
 

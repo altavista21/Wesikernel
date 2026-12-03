@@ -79,4 +79,20 @@ if ! awk '
     exit 1
 fi
 
+
+trampoline_section="$(readelf -SW "$elf" | awk '$3 == ".rodata.ap_trampoline" { print; found = 1 } END { if (!found) exit 1 }')" || {
+    printf '%s\\n' "ERROR: AP trampoline template section is missing." >&2
+    exit 1
+}
+trampoline_size_hex="$(awk '{ print $7 }' <<<"$trampoline_section")"
+if [[ ! "$trampoline_size_hex" =~ ^[0-9a-fA-F]+$ ]]; then
+    printf '%s\\n' "ERROR: unable to parse AP trampoline template size." >&2
+    exit 1
+fi
+trampoline_size=$((16#$trampoline_size_hex))
+if (( trampoline_size == 0 || trampoline_size > 0x0f00 )); then
+    printf '%s\\n' "ERROR: AP trampoline template must fit before offset 0x0f00." >&2
+    exit 1
+fi
+
 printf '%s\n' "ELF security checks passed: ELF64 x86-64, static executable, no W+X LOAD segments, writable allocatable non-executable Limine requests."

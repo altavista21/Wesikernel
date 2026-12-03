@@ -1,3 +1,5 @@
+core::arch::global_asm!(include_str!("ap_trampoline.S"));
+
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
@@ -9,6 +11,11 @@ const MAX_XAPIC_DESTINATION_ID: u32 = 0xfe;
 const TRAMPOLINE_PARAMETERS_OFFSET: u64 = 0x0f00;
 const TRAMPOLINE_PARAMETERS_MAGIC: u64 = 0x5745_5349_4150_3031;
 const TRAMPOLINE_PARAMETERS_VERSION: u32 = 1;
+
+unsafe extern "C" {
+    static ap_trampoline_start: u8;
+    static ap_trampoline_end: u8;
+}
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CPU_COUNT: AtomicU32 = AtomicU32::new(0);
@@ -71,6 +78,7 @@ pub enum SmpError {
     TrampolineAddressInvalid,
     TrampolineParametersInvalid,
     TrampolineAddressSpaceInvalid,
+    TrampolineTemplateInvalid,
     Hhdm(crate::hhdm::HhdmError),
 }
 
@@ -210,6 +218,27 @@ pub fn cpu_info(logical_id: usize) -> Result<CpuDescriptor, SmpError> {
     })
 }
 
+/// Validates that the linked real-mode template fits before the handoff record.
+///
+/// The current blob is a fail-closed halt stub. It is deliberately not copied
+/// or launched until the protected-mode and long-mode transition is complete.
+fn validate_trampoline_template_bounds() -> Result<usize, SmpError> {
+    // SAFETY: These symbols delimit a linker-retained assembly object.
+    let (start, end) = unsafe {
+        (
+            core::ptr::addr_of!(ap_trampoline_start) as usize,
+            core::ptr::addr_of!(ap_trampoline_end) as usize,
+        )
+    };
+    let size = end
+        .checked_sub(start)
+        .ok_or(SmpError::TrampolineTemplateInvalid)?;
+    if size == 0 || size as u64 > TRAMPOLINE_PARAMETERS_OFFSET {
+        return Err(SmpError::TrampolineTemplateInvalid);
+    }
+    Ok(size)
+}
+
 /// Physical page reserved for the real-mode AP startup trampoline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApTrampolinePage {
@@ -225,6 +254,7 @@ pub fn prepare_trampoline_page() -> Result<Option<ApTrampolinePage>, SmpError> {
     if cpu_count()? <= 1 {
         return Ok(None);
     }
+    validate_trampoline_template_bounds()?;
 
     let existing = TRAMPOLINE_PAGE.load(Ordering::Acquire);
     if existing != 0 {
