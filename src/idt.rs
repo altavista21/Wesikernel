@@ -81,6 +81,18 @@ impl InterruptFrame {
         self.code_segment & 0x3 == 0
     }
 
+    /// Checks that the saved frame agrees with the dispatcher arguments.
+    pub const fn matches_interrupt(&self, vector: u64, error_code: u64) -> bool {
+        self.vector == vector && self.error_code == error_code
+    }
+
+    /// Identifies a Local APIC timer interrupt received in kernel mode.
+    pub const fn is_kernel_timer_interrupt(&self) -> bool {
+        self.vector == crate::timer::LAPIC_TIMER_VECTOR as u64
+            && self.error_code == 0
+            && self.originated_in_kernel()
+    }
+
     /// Returns the interrupted RSP for a ring-0 interrupt frame.
     ///
     /// In ring 0, the CPU pushes only RIP, CS, and RFLAGS. The stub then
