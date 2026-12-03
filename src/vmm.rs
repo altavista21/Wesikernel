@@ -440,9 +440,7 @@ pub fn ensure_identity_executable_page(physical_address: u64) -> Result<(), VmmE
     }
 
     match translate(physical_address)? {
-        Some(mapped) if mapped == physical_address => {
-            set_page_executable(physical_address)
-        }
+        Some(mapped) if mapped == physical_address => set_page_executable(physical_address),
         Some(_) => Err(VmmError::IdentityMappingConflict),
         None => map_page(physical_address, physical_address, PageFlags::KERNEL_CODE),
     }
