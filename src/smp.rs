@@ -335,16 +335,13 @@ const _: () = {
 /// The protected-mode trampoline loads CR3 through a 32-bit general-purpose
 /// register, so roots above 4 GiB are rejected rather than truncated. The AP
 /// must also inherit mappings for its kernel stack and Rust entry point.
-fn validate_trampoline_address_space(
-    stack_top: u64,
-    kernel_cr3: u64,
-) -> Result<u8, SmpError> {
+fn validate_trampoline_address_space(stack_top: u64, kernel_cr3: u64) -> Result<u8, SmpError> {
     if stack_top == 0 || kernel_cr3 == 0 || kernel_cr3 > u64::from(u32::MAX) {
         return Err(SmpError::TrampolineAddressSpaceInvalid);
     }
 
-    let levels = crate::vmm::active_paging_levels()
-        .map_err(|_| SmpError::TrampolineAddressSpaceInvalid)?;
+    let levels =
+        crate::vmm::active_paging_levels().map_err(|_| SmpError::TrampolineAddressSpaceInvalid)?;
     if levels != 4 && levels != 5 {
         return Err(SmpError::TrampolineAddressSpaceInvalid);
     }
