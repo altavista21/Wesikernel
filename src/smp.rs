@@ -1,5 +1,6 @@
 core::arch::global_asm!(include_str!("ap_trampoline.S"));
 
+use core::fmt::Write;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering, fence};
 
