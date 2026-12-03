@@ -536,6 +536,20 @@ pub extern "C" fn _start() -> ! {
     // Start APs only after BSP interrupt routing, the PIT delay source, and
     // the local APIC have passed their runtime self-checks. Startup is
     // serialized because every AP temporarily shares one trampoline handoff.
+    let _ = serial::write_line("[INFO] beginning AP startup sequence");
+    match pit::delay_microseconds(10_000) {
+        Ok(()) => {
+            let _ = serial::write_line("[OK] PIT channel 2 delay self-check");
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: PIT channel 2 delay self-check: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    }
     let mut online_cpus = 1_usize;
     for logical_id in 1..smp_summary.eligible_cpus {
         match smp::start_application_processor(logical_id) {

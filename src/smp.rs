@@ -629,14 +629,22 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
 
         let destination =
             u8::try_from(startup.apic_id).map_err(|_| SmpError::TrampolineParametersInvalid)?;
+        crate::serial::write_line("[SMP] AP handoff published");
         crate::apic::send_init_ipi(destination, true)?;
+        crate::serial::write_line("[SMP] INIT asserted");
         crate::pit::delay_microseconds(INIT_ASSERT_DELAY_US)?;
+        crate::serial::write_line("[SMP] INIT assertion delay complete");
         crate::apic::send_init_ipi(destination, false)?;
+        crate::serial::write_line("[SMP] INIT deasserted");
         crate::pit::delay_microseconds(STARTUP_IPI_DELAY_US)?;
+        crate::serial::write_line("[SMP] post-INIT delay complete");
 
         crate::apic::send_startup_ipi(destination, page.sipi_vector)?;
+        crate::serial::write_line("[SMP] first SIPI sent");
         crate::pit::delay_microseconds(STARTUP_IPI_DELAY_US)?;
+        crate::serial::write_line("[SMP] inter-SIPI delay complete");
         crate::apic::send_startup_ipi(destination, page.sipi_vector)?;
+        crate::serial::write_line("[SMP] second SIPI sent");
 
         for _ in 0..ONLINE_TIMEOUT_MS {
             match cpu_info(logical_id)?.state {
