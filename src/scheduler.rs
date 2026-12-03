@@ -267,10 +267,7 @@ pub fn yield_now() -> Result<(), SchedulerError> {
     // SAFETY: The task context and scheduler context remain valid for the entire
     // run() call. This function resumes here when the scheduler selects this task.
     unsafe {
-        wesikernel_context_switch(
-            TASKS[task_id].context.get(),
-            scheduler_context.cast_const(),
-        );
+        wesikernel_context_switch(TASKS[task_id].context.get(), scheduler_context.cast_const());
     }
 
     Ok(())
