@@ -26,11 +26,17 @@ ap_trampoline_start:
     // in the unused tail of this page before CALL pushes its return address.
     mov ss, ax
     mov sp, 0x0e00
+    mov dx, 0xe9
+    mov al, 0x53
+    out dx, al
 
     // Obtain the runtime instruction pointer without an absolute relocation.
     call .Ltrampoline_return
 .Ltrampoline_return:
     pop si
+    mov dx, 0xe9
+    mov al, 0x52
+    out dx, al
     lea di, [si + AP_GDT_FROM_RETURN]
 
     // Preserve the physical trampoline page base for later parameter access.
@@ -53,12 +59,21 @@ ap_trampoline_start:
     mov ebx, AP_LONG_MODE_ENTRY_OFFSET
     add ebx, ebp
     mov dword ptr [di + AP_LONG_MODE_POINTER_FROM_GDT], ebx
+    mov dx, 0xe9
+    mov al, 0x47
+    out dx, al
 
     lgdt [di + AP_GDT_DESCRIPTOR_OFFSET]
+    mov dx, 0xe9
+    mov al, 0x4c
+    out dx, al
 
     mov eax, cr0
     or eax, 1
     mov cr0, eax
+    mov dx, 0xe9
+    mov al, 0x4a
+    out dx, al
     jmp fword ptr [di + AP_FAR_POINTER_OFFSET]
 
 .balign 8
