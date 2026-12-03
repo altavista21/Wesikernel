@@ -250,9 +250,7 @@ pub fn allocate_frame() -> Result<Option<u64>, PmmError> {
 /// such as a future AP startup trampoline. Only frames already marked free by
 /// the memory-map-backed allocator can be returned. The limit is rounded down
 /// to a whole-frame boundary; reserved legacy memory is never claimed.
-pub fn allocate_frame_below(
-    max_physical_address_exclusive: u64,
-) -> Result<Option<u64>, PmmError> {
+pub fn allocate_frame_below(max_physical_address_exclusive: u64) -> Result<Option<u64>, PmmError> {
     let _guard = acquire_lock();
     let bitmap = FRAME_STATES.load(Ordering::Acquire);
 
