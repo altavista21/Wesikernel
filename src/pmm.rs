@@ -244,6 +244,36 @@ pub fn allocate_frame() -> Result<Option<u64>, PmmError> {
     allocate_frame_below(u64::MAX)
 }
 
+/// Allocates and clears one 4 KiB frame below an exclusive physical limit.
+///
+/// The returned frame is zeroed through the validated HHDM mapping. If the
+/// frame cannot be accessed through HHDM, it is returned to the allocator.
+pub fn allocate_zeroed_frame_below(
+    max_physical_address_exclusive: u64,
+) -> Result<Option<u64>, PmmError> {
+    let Some(physical_address) =
+        allocate_frame_below(max_physical_address_exclusive)?
+    else {
+        return Ok(None);
+    };
+
+    let virtual_address = match hhdm::physical_range_to_virtual(physical_address, PAGE_SIZE) {
+        Ok(address) => address,
+        Err(error) => {
+            free_frame(physical_address)?;
+            return Err(PmmError::Hhdm(error));
+        }
+    };
+
+    // SAFETY: PMM exclusively owns this usable frame and HHDM validated the
+    // complete page range before it is cleared.
+    unsafe {
+        ptr::write_bytes(virtual_address as *mut u8, 0, PAGE_SIZE as usize);
+    }
+
+    Ok(Some(physical_address))
+}
+
 /// Allocates one 4 KiB physical frame whose end is below the exclusive limit.
 ///
 /// This is intended for hardware structures with physical-address constraints,
