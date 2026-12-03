@@ -66,6 +66,12 @@ pub enum SmpError {
     TrampolineAddressInvalid,
 }
 
+impl From<crate::pmm::PmmError> for SmpError {
+    fn from(error: crate::pmm::PmmError) -> Self {
+        Self::Pmm(error)
+    }
+}
+
 struct CpuSlot {
     apic_id: AtomicU32,
     processor_uid: AtomicU32,
