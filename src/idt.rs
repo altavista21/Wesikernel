@@ -75,12 +75,49 @@ pub struct InterruptFrame {
     pub rflags: u64,
 }
 
-// The common IRQ stub pushes 15 general-purpose registers, then vector/error
-// code, followed by the CPU-pushed RIP/CS/RFLAGS frame for a ring-0 interrupt.
+impl InterruptFrame {
+    /// Returns whether the interrupted code was running in ring 0.
+    pub const fn originated_in_kernel(&self) -> bool {
+        self.code_segment & 0x3 == 0
+    }
+
+    /// Returns the interrupted RSP for a ring-0 interrupt frame.
+    ///
+    /// In ring 0, the CPU pushes only RIP, CS, and RFLAGS. The stub then
+    /// pushes the vector, error code, and 15 general-purpose registers.
+    /// User-mode frames also contain the old RSP and SS and are not yet
+    /// supported by this kernel's interrupt-frame representation.
+    pub fn interrupted_stack_pointer(&self) -> Option<u64> {
+        if self.originated_in_kernel() {
+            Some((self as *const Self as u64) + size_of::<Self>() as u64)
+        } else {
+            None
+        }
+    }
+}
+
+// The common IRQ stub pushes registers in reverse declaration order, then
+// vector/error code, followed by the CPU-pushed RIP/CS/RFLAGS ring-0 frame.
 const _: () = {
+    assert!(core::mem::offset_of!(InterruptFrame, r15) == 0);
+    assert!(core::mem::offset_of!(InterruptFrame, r14) == 8);
+    assert!(core::mem::offset_of!(InterruptFrame, r13) == 16);
+    assert!(core::mem::offset_of!(InterruptFrame, r12) == 24);
+    assert!(core::mem::offset_of!(InterruptFrame, r11) == 32);
+    assert!(core::mem::offset_of!(InterruptFrame, r10) == 40);
+    assert!(core::mem::offset_of!(InterruptFrame, r9) == 48);
+    assert!(core::mem::offset_of!(InterruptFrame, r8) == 56);
+    assert!(core::mem::offset_of!(InterruptFrame, rbp) == 64);
+    assert!(core::mem::offset_of!(InterruptFrame, rdi) == 72);
+    assert!(core::mem::offset_of!(InterruptFrame, rsi) == 80);
+    assert!(core::mem::offset_of!(InterruptFrame, rdx) == 88);
+    assert!(core::mem::offset_of!(InterruptFrame, rcx) == 96);
+    assert!(core::mem::offset_of!(InterruptFrame, rbx) == 104);
+    assert!(core::mem::offset_of!(InterruptFrame, rax) == 112);
     assert!(core::mem::offset_of!(InterruptFrame, vector) == 120);
     assert!(core::mem::offset_of!(InterruptFrame, error_code) == 128);
     assert!(core::mem::offset_of!(InterruptFrame, instruction_pointer) == 136);
+    assert!(core::mem::offset_of!(InterruptFrame, code_segment) == 144);
     assert!(core::mem::offset_of!(InterruptFrame, rflags) == 152);
     assert!(size_of::<InterruptFrame>() == 160);
 };
