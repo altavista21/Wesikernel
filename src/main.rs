@@ -26,8 +26,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 static SCHEDULER_TASK_A_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_TASK_B_STEPS: AtomicU64 = AtomicU64::new(0);
-static SCHEDULER_AP_STEPS: [AtomicU64; 3] =
-    [const { AtomicU64::new(0) }; 3];
+static SCHEDULER_AP_STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 fn scheduler_test_task_ap1() {
     SCHEDULER_AP_STEPS[0].fetch_add(1, Ordering::Release);
@@ -656,9 +655,7 @@ pub extern "C" fn _start() -> ! {
         scheduler_test_task_ap3,
     ];
     for (logical_id, task) in ap_tasks.iter().enumerate() {
-        if logical_id + 1 >= online_cpus
-            || scheduler::spawn_on(logical_id + 1, *task).is_err()
-        {
+        if logical_id + 1 >= online_cpus || scheduler::spawn_on(logical_id + 1, *task).is_err() {
             let _ = writeln!(
                 serial::SerialWriter,
                 "ERROR: scheduler task assignment failed for CPU {}",

@@ -412,8 +412,7 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
         return Err(SchedulerError::InterruptsEnabled);
     }
 
-    let cpu_id = crate::smp::current_logical_id()
-        .map_err(|_| SchedulerError::InvalidTaskState)?;
+    let cpu_id = crate::smp::current_logical_id().map_err(|_| SchedulerError::InvalidTaskState)?;
     if cpu_id == 0 {
         return Err(SchedulerError::InvalidTaskState);
     }
