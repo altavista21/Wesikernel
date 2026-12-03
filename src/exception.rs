@@ -101,7 +101,7 @@ pub extern "C" fn wesikernel_interrupt_handler(
     vector: u64,
     error_code: u64,
     frame: *mut crate::idt::InterruptFrame,
-) {
+) -> *mut crate::idt::InterruptFrame {
     if error_code != 0 || !(LEGACY_IRQ_VECTOR_BASE..APIC_VECTOR_LIMIT).contains(&vector) {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
@@ -143,4 +143,7 @@ pub extern "C" fn wesikernel_interrupt_handler(
 
     // The spurious APIC vector has a separate stub and never reaches this dispatcher.
     crate::apic::end_of_interrupt();
+
+    // Keep the current frame until the scheduler can safely choose another one.
+    frame
 }
