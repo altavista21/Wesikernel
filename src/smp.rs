@@ -63,12 +63,19 @@ pub enum SmpError {
     InvalidStateTransition,
     Gdt(GdtError),
     Pmm(crate::pmm::PmmError),
+    Vmm(crate::vmm::VmmError),
     TrampolineAddressInvalid,
 }
 
 impl From<crate::pmm::PmmError> for SmpError {
     fn from(error: crate::pmm::PmmError) -> Self {
         Self::Pmm(error)
+    }
+}
+
+impl From<crate::vmm::VmmError> for SmpError {
+    fn from(error: crate::vmm::VmmError) -> Self {
+        Self::Vmm(error)
     }
 }
 
@@ -223,6 +230,11 @@ pub fn prepare_trampoline_page() -> Result<Option<ApTrampolinePage>, SmpError> {
     if physical_address < 0x1000 || physical_address >= 0x10_0000 || physical_address % 4096 != 0 {
         crate::pmm::free_frame(physical_address).map_err(SmpError::Pmm)?;
         return Err(SmpError::TrampolineAddressInvalid);
+    }
+
+    if let Err(error) = crate::vmm::ensure_identity_executable_page(physical_address) {
+        crate::pmm::free_frame(physical_address).map_err(SmpError::Pmm)?;
+        return Err(SmpError::Vmm(error));
     }
 
     match TRAMPOLINE_PAGE.compare_exchange(0, physical_address, Ordering::AcqRel, Ordering::Acquire)

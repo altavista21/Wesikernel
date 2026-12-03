@@ -70,6 +70,7 @@ pub enum VmmError {
     NxUnsupported,
     MissingPageTable,
     AlreadyMapped,
+    IdentityMappingConflict,
     NotMapped,
     HugePageConflict,
     OutOfMemory,
@@ -426,6 +427,64 @@ pub fn translate(virtual_address: u64) -> Result<Option<u64>, VmmError> {
     }
 
     Ok(None)
+}
+
+/// Ensures a physical page is identity-mapped and executable in the active root.
+///
+/// This is intended for the low-memory AP trampoline. Existing mappings are
+/// accepted only when they resolve to the same physical address. Huge-page
+/// mappings are rejected rather than changing permissions for a larger range.
+pub fn ensure_identity_executable_page(physical_address: u64) -> Result<(), VmmError> {
+    if physical_address & PAGE_MASK != 0 {
+        return Err(VmmError::InvalidPhysicalAlignment);
+    }
+
+    match translate(physical_address)? {
+        Some(mapped) if mapped == physical_address => {
+            set_page_executable(physical_address)
+        }
+        Some(_) => Err(VmmError::IdentityMappingConflict),
+        None => map_page(physical_address, physical_address, PageFlags::KERNEL_CODE),
+    }
+}
+
+fn set_page_executable(virtual_address: u64) -> Result<(), VmmError> {
+    let _guard = acquire_lock();
+    let levels = initialized_levels()?;
+    validate_canonical(virtual_address, levels)?;
+
+    let mut table_physical = current_root_physical()?;
+    for level in (2..=levels).rev() {
+        let index = page_table_index(virtual_address, level);
+        let table = table_pointer(table_physical)?;
+        // SAFETY: The table pointer refers to a mapped, page-aligned page table.
+        let entry = unsafe { ptr::read_volatile(table.add(index)) };
+
+        if entry & PRESENT == 0 {
+            return Err(VmmError::NotMapped);
+        }
+        if entry & HUGE_PAGE != 0 {
+            return Err(VmmError::HugePageConflict);
+        }
+
+        table_physical = entry & ADDRESS_MASK;
+    }
+
+    let leaf_index = page_table_index(virtual_address, 1);
+    let leaf_table = table_pointer(table_physical)?;
+    // SAFETY: The leaf table was reached through validated present entries.
+    let entry = unsafe { ptr::read_volatile(leaf_table.add(leaf_index)) };
+
+    if entry & PRESENT == 0 {
+        return Err(VmmError::NotMapped);
+    }
+
+    // SAFETY: The VMM lock serializes the leaf permission update.
+    unsafe {
+        ptr::write_volatile(leaf_table.add(leaf_index), entry & !NO_EXECUTE);
+    }
+    invalidate_page(virtual_address);
+    Ok(())
 }
 
 fn validate_page_addresses(virtual_address: u64, physical_address: u64) -> Result<(), VmmError> {
