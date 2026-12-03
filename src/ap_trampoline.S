@@ -67,6 +67,26 @@ ap_trampoline_start:
     mov dx, 0xe9
     mov al, 0x4c
     out dx, al
+    mov eax, dword ptr [di + AP_GDT_DESCRIPTOR_OFFSET + 2]
+    out dx, al
+    shr eax, 8
+    out dx, al
+    shr eax, 8
+    out dx, al
+    shr eax, 8
+    out dx, al
+    mov eax, dword ptr [di + AP_FAR_POINTER_OFFSET]
+    out dx, al
+    shr eax, 8
+    out dx, al
+    shr eax, 8
+    out dx, al
+    shr eax, 8
+    out dx, al
+    mov ax, word ptr [di + AP_FAR_POINTER_OFFSET + 4]
+    out dx, al
+    shr ax, 8
+    out dx, al
 
     mov eax, cr0
     or eax, 1
