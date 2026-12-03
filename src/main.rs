@@ -280,6 +280,22 @@ pub extern "C" fn _start() -> ! {
                     page.physical_address,
                     page.sipi_vector
                 );
+                match smp::install_trampoline_template(page) {
+                    Ok(size) => {
+                        let _ = writeln!(
+                            serial::SerialWriter,
+                            "[OK] AP trampoline template installed and verified: {} bytes",
+                            size
+                        );
+                    }
+                    Err(error) => {
+                        let _ = writeln!(
+                            serial::SerialWriter,
+                            "[WARN] AP startup remains unavailable: template install failed: {:?}",
+                            error
+                        );
+                    }
+                }
             }
             Ok(None) => {
                 let _ = serial::write_line(

@@ -20,6 +20,7 @@ unsafe extern "C" {
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CPU_COUNT: AtomicU32 = AtomicU32::new(0);
 static TRAMPOLINE_PAGE: AtomicU64 = AtomicU64::new(0);
+static TRAMPOLINE_INSTALLED: AtomicBool = AtomicBool::new(false);
 static CPUS: [CpuSlot; MAX_LOCAL_APIC_CPUS] = [const { CpuSlot::new() }; MAX_LOCAL_APIC_CPUS];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,6 +80,7 @@ pub enum SmpError {
     TrampolineParametersInvalid,
     TrampolineAddressSpaceInvalid,
     TrampolineTemplateInvalid,
+    TrampolineCopyFailed,
     Hhdm(crate::hhdm::HhdmError),
 }
 
@@ -236,6 +238,47 @@ fn validate_trampoline_template_bounds() -> Result<usize, SmpError> {
     if size == 0 || size as u64 > TRAMPOLINE_PARAMETERS_OFFSET {
         return Err(SmpError::TrampolineTemplateInvalid);
     }
+    Ok(size)
+}
+
+/// Copies the linked fail-closed template into its reserved SIPI page.
+///
+/// The current template only halts in real mode. This routine installs and
+/// verifies its bytes but does not launch an AP or send INIT/SIPI. Call it
+/// from the bootstrap processor after reserving the page.
+pub fn install_trampoline_template(page: ApTrampolinePage) -> Result<usize, SmpError> {
+    let reserved = TRAMPOLINE_PAGE.load(Ordering::Acquire);
+    if reserved == 0 || reserved != page.physical_address {
+        return Err(SmpError::TrampolineAddressInvalid);
+    }
+    if trampoline_page_info(reserved)? != page {
+        return Err(SmpError::TrampolineAddressInvalid);
+    }
+    if TRAMPOLINE_INSTALLED.load(Ordering::Acquire) {
+        return validate_trampoline_template_bounds();
+    }
+
+    let size = validate_trampoline_template_bounds()?;
+    let destination = crate::hhdm::physical_range_to_virtual(reserved, 4096)
+        .map_err(SmpError::Hhdm)? as *mut u8;
+    let source = unsafe { core::ptr::addr_of!(ap_trampoline_start) };
+
+    // SAFETY: The source symbols delimit the retained template. The destination
+    // is one exclusively reserved, page-aligned PMM frame mapped through HHDM.
+    unsafe {
+        ptr::copy_nonoverlapping(source, destination, size);
+    }
+
+    for offset in 0..size {
+        // SAFETY: Both addresses are within the validated source and destination ranges.
+        let expected = unsafe { ptr::read(source.add(offset)) };
+        let actual = unsafe { ptr::read_volatile(destination.add(offset)) };
+        if actual != expected {
+            return Err(SmpError::TrampolineCopyFailed);
+        }
+    }
+
+    TRAMPOLINE_INSTALLED.store(true, Ordering::Release);
     Ok(size)
 }
 
