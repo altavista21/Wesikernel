@@ -40,7 +40,7 @@ ap_trampoline_start:
     mov eax, cr0
     or eax, 1
     mov cr0, eax
-    jmp fword ptr [di + (protected_mode_far_pointer - gdt_start)]
+    jmp fword ptr [di + AP_FAR_POINTER_OFFSET]
 
 .balign 8
 gdt_start:
