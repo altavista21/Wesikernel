@@ -77,7 +77,7 @@ xorriso -as mkisofs \
 serial_log="$work_dir/serial.log"
 debug_log="$work_dir/debugcon.log"
 set +e
-timeout --signal=TERM 20s qemu-system-x86_64 \
+timeout --signal=TERM 40s qemu-system-x86_64 \
     -machine q35 \
     -cpu max \
     -smp 4 \

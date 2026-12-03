@@ -646,14 +646,21 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
         crate::apic::send_startup_ipi(destination, page.sipi_vector)?;
         crate::serial::write_line("[SMP] second SIPI sent");
 
-        for _ in 0..ONLINE_TIMEOUT_MS {
+        crate::serial::write_line("[SMP] polling AP online state");
+        for attempt in 0..ONLINE_TIMEOUT_MS {
             match cpu_info(logical_id)?.state {
                 CpuState::Online => return Ok(()),
                 CpuState::Failed => return Err(SmpError::StartupFailed),
                 CpuState::Discovered => return Err(SmpError::InvalidStateTransition),
                 CpuState::Starting => {}
             }
+            if attempt == 0 {
+                crate::serial::write_line("[SMP] first AP state poll complete");
+            }
             crate::pit::delay_microseconds(1_000)?;
+            if attempt == 0 {
+                crate::serial::write_line("[SMP] first AP poll delay complete");
+            }
         }
 
         Err(SmpError::StartupTimeout)
