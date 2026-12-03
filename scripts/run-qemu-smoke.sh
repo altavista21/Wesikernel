@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+kernel_elf="${1:?Usage: run-qemu-smoke.sh <kernel-elf> <limine-binary-directory>}"
+limine_root="${2:?Usage: run-qemu-smoke.sh <kernel-elf> <limine-binary-directory>}"
+
+for command in qemu-system-x86_64 xorriso timeout; do
+    command -v "$command" >/dev/null 2>&1 || {
+        printf 'ERROR: required command not found: %s\n' "$command" >&2
+        exit 1
+    }
+done
+
+[[ -f "$kernel_elf" ]] || {
+    printf 'ERROR: kernel ELF not found: %s\n' "$kernel_elf" >&2
+    exit 1
+}
+[[ -d "$limine_root" ]] || {
+    printf 'ERROR: Limine binary directory not found: %s\n' "$limine_root" >&2
+    exit 1
+}
+
+find_limine_file() {
+    local name="$1"
+    local result
+    result="$(find "$limine_root" -type f -name "$name" -print -quit)"
+    if [[ -z "$result" ]]; then
+        printf 'ERROR: Limine release is missing %s\n' "$name" >&2
+        exit 1
+    fi
+    printf '%s\n' "$result"
+}
+
+limine_tool="$(find_limine_file limine)"
+bios_sys="$(find_limine_file limine-bios.sys)"
+bios_cd="$(find_limine_file limine-bios-cd.bin)"
+uefi_cd="$(find_limine_file limine-uefi-cd.bin)"
+uefi_loader="$(find_limine_file BOOTX64.EFI)"
+
+work_dir="$(mktemp -d)"
+trap 'rm -rf "$work_dir"' EXIT
+iso_root="$work_dir/iso-root"
+mkdir -p "$iso_root/boot" "$iso_root/EFI/BOOT"
+
+install -m 0644 "$kernel_elf" "$iso_root/boot/wesikernel"
+install -m 0644 "$bios_sys" "$iso_root/limine-bios.sys"
+install -m 0644 "$bios_cd" "$iso_root/boot/limine-bios-cd.bin"
+install -m 0644 "$uefi_cd" "$iso_root/boot/limine-uefi-cd.bin"
+install -m 0644 "$uefi_loader" "$iso_root/EFI/BOOT/BOOTX64.EFI"
+install -m 0644 limine.conf "$iso_root/limine.conf"
+
+iso="$work_dir/wesikernel-qemu.iso"
+"$limine_tool" bios-install "$iso" 2>/dev/null && {
+    printf '%s\n' "ERROR: Limine BIOS install unexpectedly succeeded before ISO creation." >&2
+    exit 1
+} || true
+
+xorriso -as mkisofs \
+    -R -r -J \
+    -b boot/limine-bios-cd.bin \
+    -no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
+    -apm-block-size 2048 \
+    --efi-boot boot/limine-uefi-cd.bin \
+    -efi-boot-part --efi-boot-image --protective-msdos-label \
+    "$iso_root" -o "$iso"
+
+"$limine_tool" bios-install "$iso"
+
+serial_log="$work_dir/serial.log"
+set +e
+timeout --signal=TERM 20s qemu-system-x86_64 \
+    -machine q35 \
+    -cpu max \
+    -smp 4 \
+    -m 512M \
+    -cdrom "$iso" \
+    -boot d \
+    -display none \
+    -serial "file:$serial_log" \
+    -monitor none \
+    -no-reboot \
+    -no-shutdown
+qemu_status=$?
+set -e
+
+if [[ "$qemu_status" -ne 124 ]]; then
+    printf 'ERROR: QEMU exited unexpectedly with status %s\n' "$qemu_status" >&2
+    [[ -f "$serial_log" ]] && cat "$serial_log" >&2
+    exit 1
+fi
+
+if [[ ! -s "$serial_log" ]]; then
+    printf '%s\n' "ERROR: QEMU produced no serial output." >&2
+    exit 1
+fi
+
+required_markers=(
+    "Wesikernel: boot sequence started"
+    "[OK] BSP GDT and TSS"
+    "[OK] HHDM"
+    "[OK] SMP topology:"
+    "[OK] AP trampoline template installed and verified:"
+    "[OK] IRQ0 delivery self-check:"
+    "[OK] LAPIC periodic timer self-check:"
+)
+
+for marker in "${required_markers[@]}"; do
+    if ! grep -Fq "$marker" "$serial_log"; then
+        printf 'ERROR: missing QEMU boot marker: %s\n' "$marker" >&2
+        cat "$serial_log" >&2
+        exit 1
+    fi
+done
+
+if grep -Eq '(^|[[:space:]])(ERROR:|KERNEL PANIC:)' "$serial_log"; then
+    printf '%s\n' "ERROR: kernel reported a boot error or panic." >&2
+    cat "$serial_log" >&2
+    exit 1
+fi
+
+cat "$serial_log"
+printf '%s\n' "QEMU smoke test passed: BSP boot, SMP topology discovery, AP trampoline installation, IRQ0, and LAPIC timer verified."

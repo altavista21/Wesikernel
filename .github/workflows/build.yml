@@ -8,6 +8,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "linker.ld"
+      - "limine.conf"
       - ".cargo/**"
       - "scripts/**"
       - ".github/workflows/build.yml"
@@ -24,19 +25,19 @@ concurrency:
 
 jobs:
   build:
-    name: Build and inspect kernel ELF
+    name: Build, inspect, and boot kernel in QEMU
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - name: Checkout source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
-      - name: Install inspection tools
+      - name: Install inspection and runtime tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y binutils
+          sudo apt-get install --no-install-recommends -y binutils qemu-system-x86 xorriso
           sudo rm -rf /var/lib/apt/lists/*
 
       - name: Install freestanding Rust target
@@ -56,6 +57,18 @@ jobs:
           readelf -h target/x86_64-unknown-none/release/wesikernel
           readelf -lW target/x86_64-unknown-none/release/wesikernel
           readelf -SW target/x86_64-unknown-none/release/wesikernel
+
+      - name: Download pinned Limine binary release
+        run: |
+          curl --fail --location --retry 3 \
+            https://github.com/Limine-Bootloader/Limine/releases/download/v12.11.3/limine-binary.tar.gz \
+            --output "$RUNNER_TEMP/limine-binary.tar.gz"
+          echo "1bd3116e73f58024abd4b288e6045aa5b2b74a3be5326820c7b06a0a9a6d30e6  $RUNNER_TEMP/limine-binary.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/limine-binary"
+          tar -xzf "$RUNNER_TEMP/limine-binary.tar.gz" -C "$RUNNER_TEMP/limine-binary"
+
+      - name: Boot kernel and verify serial diagnostics in QEMU
+        run: bash scripts/run-qemu-smoke.sh target/x86_64-unknown-none/release/wesikernel "$RUNNER_TEMP/limine-binary"
 
       - name: Upload kernel ELF
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
