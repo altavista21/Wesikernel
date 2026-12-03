@@ -19,9 +19,13 @@ SECTIONS
         *(.text .text.*)
     } :text
 
-    .rodata : ALIGN(4K)
+    .rodata.ap_trampoline : ALIGN(16)
     {
         KEEP(*(.rodata.ap_trampoline))
+    } :rodata
+
+    .rodata : ALIGN(4K)
+    {
         *(.rodata .rodata.*)
     } :rodata
 
