@@ -14,6 +14,7 @@ mod pic;
 mod pit;
 mod pmm;
 mod serial;
+mod scheduler;
 mod smp;
 mod timer;
 mod vmm;
@@ -21,6 +22,28 @@ mod vmm;
 use core::arch::asm;
 use core::fmt::Write;
 use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+static SCHEDULER_TASK_A_STEPS: AtomicU64 = AtomicU64::new(0);
+static SCHEDULER_TASK_B_STEPS: AtomicU64 = AtomicU64::new(0);
+
+fn scheduler_test_task_a() {
+    for _ in 0..3 {
+        SCHEDULER_TASK_A_STEPS.fetch_add(1, Ordering::Relaxed);
+        if scheduler::yield_now().is_err() {
+            scheduler::halt_current();
+        }
+    }
+}
+
+fn scheduler_test_task_b() {
+    for _ in 0..3 {
+        SCHEDULER_TASK_B_STEPS.fetch_add(1, Ordering::Relaxed);
+        if scheduler::yield_now().is_err() {
+            scheduler::halt_current();
+        }
+    }
+}
 
 const LIMINE_REQUESTS_START: [u64; 4] = [
     0xf6b8_f4b3_9de7_d1ae,
@@ -587,6 +610,40 @@ pub extern "C" fn _start() -> ! {
         online_cpus,
         smp_summary.eligible_cpus
     );
+
+    if scheduler::spawn(scheduler_test_task_a).is_err()
+        || scheduler::spawn(scheduler_test_task_b).is_err()
+    {
+        let _ = serial::write_line("ERROR: scheduler task creation failed");
+        halt_forever();
+    }
+
+    match scheduler::run() {
+        Ok(2)
+            if SCHEDULER_TASK_A_STEPS.load(Ordering::Acquire) == 3
+                && SCHEDULER_TASK_B_STEPS.load(Ordering::Acquire) == 3 =>
+        {
+            let _ = serial::write_line(
+                "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed",
+            );
+        }
+        Ok(completed) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: scheduler self-check incomplete: {} tasks completed",
+                completed
+            );
+            halt_forever();
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: scheduler self-check: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    }
 
     halt_forever()
 }
