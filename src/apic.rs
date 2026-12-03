@@ -518,6 +518,66 @@ pub fn send_fixed_ipi(destination_apic_id: u8, vector: u8) -> Result<(), ApicErr
     Ok(())
 }
 
+/// Sends an INIT IPI to one physical xAPIC destination.
+///
+/// The caller controls the architectural INIT assert/deassert phase and must
+/// provide the required delay between phases. This function only submits the
+/// command and waits until the local APIC reports the ICR idle.
+pub fn send_init_ipi(destination_apic_id: u8, assert_level: bool) -> Result<(), ApicError> {
+    if destination_apic_id == u8::MAX {
+        return Err(ApicError::InvalidIpiDestination);
+    }
+    ensure_ipi_interrupts_disabled()?;
+
+    // Delivery mode 101 = INIT, level-triggered. Bit 14 selects assert/deassert.
+    let level = if assert_level { 1 << 14 } else { 0 };
+    send_ipi_command(destination_apic_id, (0b101 << 8) | (1 << 15) | level)
+}
+
+/// Sends a Startup IPI (SIPI) with the supplied 4-KiB page vector.
+///
+/// The vector must identify the installed low-memory trampoline page. This
+/// routine does not add the architectural delay after INIT or between SIPIs.
+pub fn send_startup_ipi(destination_apic_id: u8, sipi_vector: u8) -> Result<(), ApicError> {
+    if destination_apic_id == u8::MAX {
+        return Err(ApicError::InvalidIpiDestination);
+    }
+    if sipi_vector == 0 {
+        return Err(ApicError::InvalidIpiVector);
+    }
+    ensure_ipi_interrupts_disabled()?;
+
+    // Delivery mode 110 = Startup IPI; the low byte is the SIPI page vector.
+    send_ipi_command(destination_apic_id, (0b110 << 8) | u32::from(sipi_vector))
+}
+
+fn ensure_ipi_interrupts_disabled() -> Result<(), ApicError> {
+    let rflags: u64;
+    // SAFETY: PUSHFQ reads RFLAGS without changing the current interrupt state.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    if rflags & (1 << 9) != 0 {
+        return Err(ApicError::CpuInterruptsEnabledForIpi);
+    }
+    Ok(())
+}
+
+fn send_ipi_command(destination_apic_id: u8, command: u32) -> Result<(), ApicError> {
+    let _guard = IpiLockGuard::acquire()?;
+    if !wait_for_ipi_idle() {
+        return Err(ApicError::IpiDeliveryTimeout);
+    }
+
+    write_register(APIC_REGISTER_ICR_HIGH, u32::from(destination_apic_id) << 24);
+    write_register(APIC_REGISTER_ICR_LOW, command);
+
+    if !wait_for_ipi_idle() {
+        return Err(ApicError::IpiDeliveryTimeout);
+    }
+    Ok(())
+}
+
 struct IpiLockGuard;
 
 impl IpiLockGuard {
