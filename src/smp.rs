@@ -291,7 +291,7 @@ pub struct ApTrampolineParameters {
     pub logical_id: u32,
     pub apic_id: u32,
     pub processor_uid: u32,
-    pub reserved: u32,
+    pub paging_levels: u32,
     pub kernel_cr3: u64,
     pub stack_top: u64,
 }
@@ -339,7 +339,10 @@ pub fn write_trampoline_parameters(info: &ApStartupInfo) -> Result<(), SmpError>
         logical_id: info.logical_id,
         apic_id: info.apic_id,
         processor_uid: info.processor_uid,
-        reserved: 0,
+        paging_levels: u32::from(
+            crate::vmm::active_paging_levels()
+                .map_err(|_| SmpError::TrampolineParametersInvalid)?,
+        ),
         kernel_cr3: info.kernel_cr3,
         stack_top: info.stack_top,
     };
