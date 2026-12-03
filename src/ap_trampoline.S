@@ -80,6 +80,25 @@ long_mode_far_pointer:
 .code32
 protected_mode_entry:
     cli
+    mov dx, 0xe9
+    mov al, 0x50
+    out dx, al
+    mov eax, ebp
+    out dx, al
+    shr eax, 8
+    out dx, al
+    shr eax, 8
+    out dx, al
+    shr eax, 8
+    out dx, al
+    mov eax, dword ptr [ebp + AP_PARAMETERS_OFFSET]
+    out dx, al
+    shr eax, 8
+    out dx, al
+    shr eax, 8
+    out dx, al
+    shr eax, 8
+    out dx, al
     mov ax, 0x10
     mov ds, ax
     mov es, ax
@@ -90,14 +109,19 @@ protected_mode_entry:
     // Validate the fixed handoff record before touching paging controls.
     cmp dword ptr [ebp + AP_PARAMETERS_OFFSET], AP_PARAMETERS_MAGIC_LOW
     jne .Ltrampoline_halt
+    mov al, 0x31
+    out dx, al
     cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 4], AP_PARAMETERS_MAGIC_HIGH
     jne .Ltrampoline_halt
+    mov al, 0x32
+    out dx, al
     cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 8], AP_PARAMETERS_VERSION
     jne .Ltrampoline_halt
+    mov al, 0x33
+    out dx, al
     cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 12], AP_PARAMETERS_SIZE
     jne .Ltrampoline_halt
-    mov dx, 0xe9
-    mov al, 0x42
+    mov al, 0x34
     out dx, al
 
     // Require CPUID, PAE, and long-mode support before changing control registers.
