@@ -90,9 +90,24 @@ impl TaskSlot {
 unsafe impl Sync for TaskSlot {}
 
 static TASKS: [TaskSlot; MAX_TASKS] = [const { TaskSlot::new() }; MAX_TASKS];
-static CURRENT_TASK: AtomicUsize = AtomicUsize::new(0);
-static SCHEDULER_CONTEXT: AtomicPtr<TaskContext> = AtomicPtr::new(core::ptr::null_mut());
-static RUNNING: AtomicBool = AtomicBool::new(false);
+struct CpuSchedulerState {
+    current_task: AtomicUsize,
+    scheduler_context: AtomicPtr<TaskContext>,
+    running: AtomicBool,
+}
+
+impl CpuSchedulerState {
+    const fn new() -> Self {
+        Self {
+            current_task: AtomicUsize::new(0),
+            scheduler_context: AtomicPtr::new(core::ptr::null_mut()),
+            running: AtomicBool::new(false),
+        }
+    }
+}
+
+static CPU_SCHEDULERS: [CpuSchedulerState; MAX_LOCAL_APIC_CPUS] =
+    [const { CpuSchedulerState::new() }; MAX_LOCAL_APIC_CPUS];
 
 struct RunQueueInner {
     entries: [usize; MAX_TASKS],
@@ -251,7 +266,7 @@ pub fn spawn(entry: fn()) -> Result<TaskId, SchedulerError> {
 }
 
 fn spawn_on_bootstrap(entry: fn()) -> Result<TaskId, SchedulerError> {
-    if RUNNING.load(Ordering::Acquire) {
+    if CPU_SCHEDULERS[0].running.load(Ordering::Acquire) {
         return Err(SchedulerError::AlreadyRunning);
     }
 
@@ -328,7 +343,13 @@ pub fn run() -> Result<usize, SchedulerError> {
     if !interrupts_disabled() {
         return Err(SchedulerError::InterruptsEnabled);
     }
-    if RUNNING
+    let cpu_id = crate::smp::current_logical_id()
+        .map_err(|_| SchedulerError::InvalidTaskState)?;
+    let cpu = CPU_SCHEDULERS
+        .get(cpu_id)
+        .ok_or(SchedulerError::InvalidTaskState)?;
+    if cpu
+        .running
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
@@ -336,12 +357,13 @@ pub fn run() -> Result<usize, SchedulerError> {
     }
 
     let mut scheduler_context = TaskContext::empty();
-    SCHEDULER_CONTEXT.store(&mut scheduler_context, Ordering::Release);
+    cpu.scheduler_context
+        .store(&mut scheduler_context, Ordering::Release);
 
     let mut completed = 0_usize;
 
-    while let Some(next_task) = next_ready_task() {
-        CURRENT_TASK.store(next_task, Ordering::Release);
+    while let Some(next_task) = next_ready_task(cpu_id) {
+        cpu.current_task.store(next_task, Ordering::Release);
 
         // SAFETY: The selected task's context was fully initialized before its
         // Ready state was published. scheduler_context remains live until run returns.
@@ -359,14 +381,15 @@ pub fn run() -> Result<usize, SchedulerError> {
         }
     }
 
-    CURRENT_TASK.store(0, Ordering::Release);
-    SCHEDULER_CONTEXT.store(core::ptr::null_mut(), Ordering::Release);
-    RUNNING.store(false, Ordering::Release);
+    cpu.current_task.store(0, Ordering::Release);
+    cpu.scheduler_context
+        .store(core::ptr::null_mut(), Ordering::Release);
+    cpu.running.store(false, Ordering::Release);
     Ok(completed)
 }
 
-fn next_ready_task() -> Option<usize> {
-    while let Some(candidate) = RUN_QUEUES[0].pop() {
+fn next_ready_task(cpu_id: usize) -> Option<usize> {
+    while let Some(candidate) = RUN_QUEUES.get(cpu_id)?.pop() {
         if candidate == 0 || candidate >= MAX_TASKS {
             continue;
         }
@@ -390,11 +413,16 @@ fn next_ready_task() -> Option<usize> {
 
 /// Yields the current task to the scheduler and resumes when selected again.
 pub fn yield_now() -> Result<(), SchedulerError> {
-    if !RUNNING.load(Ordering::Acquire) {
+    let cpu_id = crate::smp::current_logical_id()
+        .map_err(|_| SchedulerError::InvalidTaskState)?;
+    let cpu = CPU_SCHEDULERS
+        .get(cpu_id)
+        .ok_or(SchedulerError::InvalidTaskState)?;
+    if !cpu.running.load(Ordering::Acquire) {
         return Err(SchedulerError::NotRunning);
     }
 
-    let task_id = CURRENT_TASK.load(Ordering::Acquire);
+    let task_id = cpu.current_task.load(Ordering::Acquire);
     if task_id == 0 || task_id >= MAX_TASKS {
         return Err(SchedulerError::InvalidTaskState);
     }
@@ -402,7 +430,7 @@ pub fn yield_now() -> Result<(), SchedulerError> {
         return Err(SchedulerError::InvalidTaskState);
     }
 
-    let scheduler_context = SCHEDULER_CONTEXT.load(Ordering::Acquire);
+    let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
     if scheduler_context.is_null() {
         return Err(SchedulerError::NotRunning);
     }
@@ -410,7 +438,7 @@ pub fn yield_now() -> Result<(), SchedulerError> {
     TASKS[task_id]
         .state
         .store(TaskState::Ready as u8, Ordering::Release);
-    RUN_QUEUES[0].push(task_id)?;
+    RUN_QUEUES[cpu_id].push(task_id)?;
 
     // SAFETY: The task context and scheduler context remain valid for the entire
     // run() call. This function resumes here when the scheduler selects this task.
@@ -422,7 +450,15 @@ pub fn yield_now() -> Result<(), SchedulerError> {
 }
 
 extern "C" fn task_bootstrap() -> ! {
-    let task_id = CURRENT_TASK.load(Ordering::Acquire);
+    let cpu_id = match crate::smp::current_logical_id() {
+        Ok(value) => value,
+        Err(_) => halt_current(),
+    };
+    let cpu = match CPU_SCHEDULERS.get(cpu_id) {
+        Some(value) => value,
+        None => halt_current(),
+    };
+    let task_id = cpu.current_task.load(Ordering::Acquire);
     if task_id == 0 || task_id >= MAX_TASKS {
         halt_current();
     }
@@ -435,7 +471,7 @@ extern "C" fn task_bootstrap() -> ! {
         .state
         .store(TaskState::Finished as u8, Ordering::Release);
 
-    let scheduler_context = SCHEDULER_CONTEXT.load(Ordering::Acquire);
+    let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
     if scheduler_context.is_null() {
         halt_current();
     }

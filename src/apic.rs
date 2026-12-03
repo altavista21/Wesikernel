@@ -18,6 +18,7 @@ const APIC_BASE_GLOBAL_ENABLE: u64 = 1 << 11;
 const APIC_MMIO_VIRTUAL_BASE: u64 = 0xffff_fe00_0000_0000;
 const APIC_SPURIOUS_VECTOR: u32 = 0xff;
 const APIC_REGISTER_TPR: u64 = 0x80;
+const APIC_REGISTER_ID: u64 = 0x20;
 const APIC_REGISTER_SVR: u64 = 0xf0;
 const APIC_REGISTER_EOI: u64 = 0xb0;
 const APIC_REGISTER_ICR_LOW: u64 = 0x300;
@@ -300,6 +301,15 @@ fn write_register(offset: u64, value: u32) {
     unsafe {
         ptr::write_volatile(address, value);
     }
+}
+
+/// Returns the current xAPIC ID for the executing CPU.
+pub fn current_apic_id() -> Result<u32, ApicError> {
+    if APIC_PHYSICAL_BASE.load(Ordering::Acquire) == 0 {
+        return Err(ApicError::InvalidApicBase);
+    }
+
+    Ok(read_register(APIC_REGISTER_ID) >> 24)
 }
 
 /// Sets the Local APIC task-priority threshold while CPU interrupts are disabled.

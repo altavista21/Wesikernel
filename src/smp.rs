@@ -221,6 +221,20 @@ pub fn cpu_count() -> Result<usize, SmpError> {
     Ok(CPU_COUNT.load(Ordering::Relaxed) as usize)
 }
 
+/// Resolves the executing CPU's logical ID from its local APIC ID register.
+pub fn current_logical_id() -> Result<usize, SmpError> {
+    let apic_id = crate::apic::current_apic_id()?;
+    let count = cpu_count()?;
+
+    for logical_id in 0..count {
+        if CPUS[logical_id].apic_id.load(Ordering::Acquire) == apic_id {
+            return Ok(logical_id);
+        }
+    }
+
+    Err(SmpError::InvalidLogicalId)
+}
+
 /// Returns a stable snapshot of one logical CPU slot.
 pub fn cpu_info(logical_id: usize) -> Result<CpuDescriptor, SmpError> {
     let count = cpu_count()?;
@@ -765,12 +779,26 @@ pub extern "C" fn ap_kernel_entry(logical_id: u64) -> ! {
         logical_id
     );
 
+    match current_logical_id() {
+        Ok(current_id) if current_id == logical_id => {
+            let _ = writeln!(
+                crate::serial::SerialWriter,
+                "[AP] logical CPU {} identity verified",
+                current_id
+            );
+        }
+        _ => {
+            let _ = mark_failed(logical_id);
+            halt_application_processor();
+        }
+    }
+
     if mark_online(logical_id).is_err() {
         let _ = mark_failed(logical_id);
         halt_application_processor();
     }
 
-    // Until the scheduler exists, an online AP remains safely quiescent.
+    // Per-CPU scheduler state is now isolated; AP dispatch is enabled next.
     halt_application_processor()
 }
 
