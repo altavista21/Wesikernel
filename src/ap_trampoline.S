@@ -42,6 +42,11 @@ ap_trampoline_start:
     add ebx, eax
     mov dword ptr [di + AP_FAR_POINTER_OFFSET], ebx
 
+    // Patch the long-mode far pointer while paging is still disabled.
+    mov ebx, AP_LONG_MODE_ENTRY_OFFSET
+    add ebx, ebp
+    mov dword ptr [di + AP_LONG_MODE_POINTER_FROM_GDT], ebx
+
     lgdt [di + AP_GDT_DESCRIPTOR_OFFSET]
 
     mov eax, cr0
@@ -153,9 +158,6 @@ protected_mode_entry:
     mov cr0, eax
 
     // The target is still in the low identity-mapped trampoline page.
-    lea eax, [ebp + AP_LONG_MODE_ENTRY_OFFSET]
-    mov dword ptr [ebp + AP_LONG_MODE_POINTER_OFFSET], eax
-    mov word ptr [ebp + AP_LONG_MODE_POINTER_OFFSET + 4], 0x18
     jmp fword ptr [ebp + AP_LONG_MODE_POINTER_OFFSET]
 
 .Ltrampoline_halt:
@@ -197,6 +199,7 @@ ap_trampoline_end:
 .set AP_PROTECTED_ENTRY_OFFSET, protected_mode_entry - gdt_start
 .set AP_FAR_POINTER_OFFSET, protected_mode_far_pointer - gdt_start
 .set AP_LONG_MODE_ENTRY_OFFSET, long_mode_entry - ap_trampoline_start
+.set AP_LONG_MODE_POINTER_FROM_GDT, long_mode_far_pointer - gdt_start
 .set AP_LONG_MODE_POINTER_OFFSET, long_mode_far_pointer - ap_trampoline_start
 
 .size ap_trampoline_start, ap_trampoline_end - ap_trampoline_start
