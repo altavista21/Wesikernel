@@ -274,7 +274,9 @@ global_asm!(
     "    and rsp, -16",
     "    cld",
     "    call wesikernel_interrupt_handler",
-    "    mov rsp, r12",
+    "    test rax, rax",
+    "    jz 3f",
+    "    mov rsp, rax",
     "    pop r15",
     "    pop r14",
     "    pop r13",
@@ -292,6 +294,11 @@ global_asm!(
     "    pop rax",
     "    add rsp, 16",
     "    iretq",
+    "3:",
+    "    cli",
+    "4:",
+    "    hlt",
+    "    jmp 4b",
 );
 
 unsafe extern "C" {
