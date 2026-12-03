@@ -5,39 +5,42 @@
 .global ap_trampoline_end
 .type ap_trampoline_start,@object
 
-.set AP_TRAMPOLINE_GDT_OFFSET, gdt_start - ap_trampoline_start
-.set AP_TRAMPOLINE_PM_ENTRY_OFFSET, protected_mode_entry - ap_trampoline_start
-
 .code16
 ap_trampoline_start:
     cli
     cld
 
-    // SIPI enters with CS:IP pointing at the physical trampoline page.
-    // Keep DS based on CS so all template data references are position-relative.
+    // SIPI starts at CS:0000. DS remains based on the trampoline segment.
     mov ax, cs
     mov ds, ax
 
-    // Patch the GDT descriptor with its physical base address.
-    movzx eax, ax
-    shl eax, 4
-    add eax, AP_TRAMPOLINE_GDT_OFFSET
-    mov dword ptr [gdt_descriptor + 2], eax
+    // Obtain the current 16-bit IP without creating an absolute relocation.
+    call 1f
+1:
+    pop si
+    lea di, [si + (gdt_start - 1b)]
 
-    // Patch a 16:32 far pointer to the protected-mode entry.
+    // Build the physical GDT base: (CS << 4) + the GDT's segment offset.
     mov ax, cs
     movzx eax, ax
     shl eax, 4
-    add eax, AP_TRAMPOLINE_PM_ENTRY_OFFSET
-    mov dword ptr [protected_mode_far_pointer], eax
+    movzx ebx, di
+    add eax, ebx
+    mov dword ptr [di + (gdt_descriptor - gdt_start) + 2], eax
 
-    lgdt [gdt_descriptor]
+    // Build the physical 32-bit protected-mode entry pointer.
+    movzx ebx, word ptr [si]
+    // The entry offset is a link-time constant relative to the GDT start.
+    mov ebx, (protected_mode_entry - gdt_start)
+    add ebx, eax
+    mov dword ptr [di + (protected_mode_far_pointer - gdt_start)], ebx
 
-    // Enter 32-bit protected mode. The far pointer uses a flat code segment.
+    lgdt [di + (gdt_descriptor - gdt_start)]
+
     mov eax, cr0
     or eax, 1
     mov cr0, eax
-    jmp fword ptr [protected_mode_far_pointer]
+    jmp fword ptr [di + (protected_mode_far_pointer - gdt_start)]
 
 .balign 8
 gdt_start:
