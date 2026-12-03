@@ -5,10 +5,6 @@
 .global ap_trampoline_end
 .type ap_trampoline_start,@object
 
-.set AP_GDT_FROM_RETURN, gdt_start - 1b
-.set AP_GDT_DESCRIPTOR_OFFSET, gdt_descriptor - gdt_start
-.set AP_PROTECTED_ENTRY_OFFSET, protected_mode_entry - gdt_start
-.set AP_FAR_POINTER_OFFSET, protected_mode_far_pointer - gdt_start
 
 .code16
 ap_trampoline_start:
@@ -20,8 +16,8 @@ ap_trampoline_start:
     mov ds, ax
 
     // Obtain the current 16-bit IP without creating an absolute relocation.
-    call 1f
-1:
+    call .Ltrampoline_return
+.Ltrampoline_return:
     pop si
     lea di, [si + AP_GDT_FROM_RETURN]
 
@@ -77,5 +73,10 @@ protected_mode_entry:
     jmp 1b
 
 ap_trampoline_end:
+
+.set AP_GDT_FROM_RETURN, gdt_start - .Ltrampoline_return
+.set AP_GDT_DESCRIPTOR_OFFSET, gdt_descriptor - gdt_start
+.set AP_PROTECTED_ENTRY_OFFSET, protected_mode_entry - gdt_start
+.set AP_FAR_POINTER_OFFSET, protected_mode_far_pointer - gdt_start
 
 .size ap_trampoline_start, ap_trampoline_end - ap_trampoline_start
