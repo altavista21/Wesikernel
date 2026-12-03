@@ -52,6 +52,15 @@ ap_trampoline_start:
     mov dword ptr [di + AP_GDT_DESCRIPTOR_OFFSET + 2], eax
 
     mov ebx, AP_PROTECTED_ENTRY_OFFSET
+    mov eax, ebx
+    out dx, al
+    shr eax, 8
+    out dx, al
+    shr eax, 8
+    out dx, al
+    shr eax, 8
+    out dx, al
+    mov eax, dword ptr [di + AP_GDT_DESCRIPTOR_OFFSET + 2]
     add ebx, eax
     mov dword ptr [di + AP_FAR_POINTER_OFFSET], ebx
 
