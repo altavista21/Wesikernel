@@ -186,7 +186,10 @@ pub fn map_mmio(info: &LocalApicInfo, pat: &PatInfo) -> Result<u64, ApicError> {
                 }
             }
         }
-        Err(MemoryMapError::RangeNotMapped) => {}
+        // A firmware MMIO aperture may be intentionally absent from the
+        // Limine memory map. In that case Limine did not provide an HHDM
+        // alias for this page, so there is no cache alias to compare.
+        Err(MemoryMapError::RangeNotMapped | MemoryMapError::RangeNotDescribed) => {}
         Err(error) => return Err(ApicError::MemoryMap(error)),
     }
 
