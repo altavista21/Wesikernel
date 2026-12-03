@@ -3,6 +3,9 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 const PIT_CHANNEL_0: u16 = 0x40;
 const PIT_COMMAND: u16 = 0x43;
+const PIT_CHANNEL_2: u16 = 0x42;
+const PIT_SPEAKER_PORT: u16 = 0x61;
+const PIT_CHANNEL_2_MODE_0: u8 = 0xb0;
 const PIT_MODE_0_LOHI_BINARY: u8 = 0x30;
 static INTERRUPT_COUNT: AtomicU64 = AtomicU64::new(0);
 
@@ -103,18 +106,6 @@ unsafe fn inb(port: u16) -> u8 {
         );
     }
     value
-}
-
-unsafe fn outb(port: u16, value: u8) {
-    // SAFETY: Caller supplies the fixed PIT channel and speaker ports.
-    unsafe {
-        asm!(
-            "out dx, al",
-            in("dx") port,
-            in("al") value,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
 }
 
 /// Minimal IRQ callback: no allocation, logging, locking, or blocking.
