@@ -1,7 +1,7 @@
 core::arch::global_asm!(include_str!("ap_trampoline.S"));
 
 use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering, fence};
 
 use crate::acpi::{AcpiSummary, LocalApicCpuInfo, MAX_LOCAL_APIC_CPUS};
 use crate::gdt::{self, GdtError};
@@ -21,6 +21,7 @@ static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CPU_COUNT: AtomicU32 = AtomicU32::new(0);
 static TRAMPOLINE_PAGE: AtomicU64 = AtomicU64::new(0);
 static TRAMPOLINE_INSTALLED: AtomicBool = AtomicBool::new(false);
+static STARTUP_LOCK: AtomicBool = AtomicBool::new(false);
 static CPUS: [CpuSlot; MAX_LOCAL_APIC_CPUS] = [const { CpuSlot::new() }; MAX_LOCAL_APIC_CPUS];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -82,6 +83,25 @@ pub enum SmpError {
     TrampolineTemplateInvalid,
     TrampolineCopyFailed,
     Hhdm(crate::hhdm::HhdmError),
+    Apic(crate::apic::ApicError),
+    Pit(crate::pit::PitError),
+    TrampolineNotInstalled,
+    StartupBusy,
+    StartupTimeout,
+    StartupFailed,
+    CpuInterruptsEnabled,
+}
+
+impl From<crate::apic::ApicError> for SmpError {
+    fn from(error: crate::apic::ApicError) -> Self {
+        Self::Apic(error)
+    }
+}
+
+impl From<crate::pit::PitError> for SmpError {
+    fn from(error: crate::pit::PitError) -> Self {
+        Self::Pit(error)
+    }
 }
 
 impl From<crate::pmm::PmmError> for SmpError {
@@ -537,6 +557,94 @@ pub fn prepare_startup(logical_id: usize) -> Result<ApStartupInfo, SmpError> {
         stack_top,
         kernel_cr3,
     })
+}
+
+/// Starts one application processor using the serialized xAPIC INIT/SIPI sequence.
+///
+/// The trampoline page must already be installed and the BSP must have
+/// initialized the local APIC and PIT. This routine waits for the AP's
+/// per-CPU descriptor and Local APIC initialization before returning.
+/// Only one AP may be started at a time because the handoff record is shared.
+pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
+    const INIT_ASSERT_DELAY_US: u32 = 10_000;
+    const STARTUP_IPI_DELAY_US: u32 = 200;
+    const ONLINE_TIMEOUT_MS: usize = 1_000;
+
+    let rflags: u64;
+    // SAFETY: PUSHFQ reads the current interrupt state without modifying it.
+    unsafe {
+        core::arch::asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags));
+    }
+    if rflags & (1 << 9) != 0 {
+        return Err(SmpError::CpuInterruptsEnabled);
+    }
+
+    let _guard = StartupLockGuard::acquire()?;
+    if !TRAMPOLINE_INSTALLED.load(Ordering::Acquire) {
+        return Err(SmpError::TrampolineNotInstalled);
+    }
+
+    let page_address = TRAMPOLINE_PAGE.load(Ordering::Acquire);
+    let page = trampoline_page_info(page_address)?;
+    let startup = prepare_startup(logical_id)?;
+
+    let result = (|| {
+        write_trampoline_parameters(&startup)?;
+        // Publish the complete handoff record before the target receives INIT.
+        fence(Ordering::Release);
+
+        let destination =
+            u8::try_from(startup.apic_id).map_err(|_| SmpError::TrampolineParametersInvalid)?;
+        crate::apic::send_init_ipi(destination, true)?;
+        crate::pit::delay_microseconds(INIT_ASSERT_DELAY_US)?;
+        crate::apic::send_init_ipi(destination, false)?;
+        crate::pit::delay_microseconds(STARTUP_IPI_DELAY_US)?;
+
+        crate::apic::send_startup_ipi(destination, page.sipi_vector)?;
+        crate::pit::delay_microseconds(STARTUP_IPI_DELAY_US)?;
+        crate::apic::send_startup_ipi(destination, page.sipi_vector)?;
+
+        for _ in 0..ONLINE_TIMEOUT_MS {
+            match cpu_info(logical_id)?.state {
+                CpuState::Online => return Ok(()),
+                CpuState::Failed => return Err(SmpError::StartupFailed),
+                CpuState::Discovered => return Err(SmpError::InvalidStateTransition),
+                CpuState::Starting => {}
+            }
+            crate::pit::delay_microseconds(1_000)?;
+        }
+
+        Err(SmpError::StartupTimeout)
+    })();
+
+    if result.is_err() {
+        let _ = mark_failed(logical_id);
+    }
+    result
+}
+
+struct StartupLockGuard;
+
+impl StartupLockGuard {
+    fn acquire() -> Result<Self, SmpError> {
+        const MAX_LOCK_SPINS: usize = 1_000_000;
+        for _ in 0..MAX_LOCK_SPINS {
+            if STARTUP_LOCK
+                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+            {
+                return Ok(Self);
+            }
+            core::hint::spin_loop();
+        }
+        Err(SmpError::StartupBusy)
+    }
+}
+
+impl Drop for StartupLockGuard {
+    fn drop(&mut self) {
+        STARTUP_LOCK.store(false, Ordering::Release);
+    }
 }
 
 /// Atomically claims a discovered AP slot for the future startup sequence.
