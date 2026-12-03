@@ -507,6 +507,11 @@ fn initialized_levels() -> Result<u8, VmmError> {
     }
 }
 
+/// Returns the paging depth active on the bootstrap processor.
+pub fn active_paging_levels() -> Result<u8, VmmError> {
+    initialized_levels()
+}
+
 /// Returns the active kernel page-table root as a validated physical address.
 ///
 /// The value is suitable for loading into CR3 on an AP only after the
