@@ -343,8 +343,7 @@ pub fn run() -> Result<usize, SchedulerError> {
     if !interrupts_disabled() {
         return Err(SchedulerError::InterruptsEnabled);
     }
-    let cpu_id = crate::smp::current_logical_id()
-        .map_err(|_| SchedulerError::InvalidTaskState)?;
+    let cpu_id = crate::smp::current_logical_id().map_err(|_| SchedulerError::InvalidTaskState)?;
     let cpu = CPU_SCHEDULERS
         .get(cpu_id)
         .ok_or(SchedulerError::InvalidTaskState)?;
@@ -413,8 +412,7 @@ fn next_ready_task(cpu_id: usize) -> Option<usize> {
 
 /// Yields the current task to the scheduler and resumes when selected again.
 pub fn yield_now() -> Result<(), SchedulerError> {
-    let cpu_id = crate::smp::current_logical_id()
-        .map_err(|_| SchedulerError::InvalidTaskState)?;
+    let cpu_id = crate::smp::current_logical_id().map_err(|_| SchedulerError::InvalidTaskState)?;
     let cpu = CPU_SCHEDULERS
         .get(cpu_id)
         .ok_or(SchedulerError::InvalidTaskState)?;
