@@ -1,3 +1,4 @@
+use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use crate::acpi::{AcpiSummary, LocalApicCpuInfo, MAX_LOCAL_APIC_CPUS};
@@ -5,6 +6,9 @@ use crate::gdt::{self, GdtError};
 
 const INVALID_APIC_ID: u32 = u32::MAX;
 const MAX_XAPIC_DESTINATION_ID: u32 = 0xfe;
+const TRAMPOLINE_PARAMETERS_OFFSET: u64 = 0x0f00;
+const TRAMPOLINE_PARAMETERS_MAGIC: u64 = 0x5745_5349_4150_3031;
+const TRAMPOLINE_PARAMETERS_VERSION: u32 = 1;
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CPU_COUNT: AtomicU32 = AtomicU32::new(0);
@@ -65,6 +69,8 @@ pub enum SmpError {
     Pmm(crate::pmm::PmmError),
     Vmm(crate::vmm::VmmError),
     TrampolineAddressInvalid,
+    TrampolineParametersInvalid,
+    Hhdm(crate::hhdm::HhdmError),
 }
 
 impl From<crate::pmm::PmmError> for SmpError {
@@ -269,6 +275,94 @@ pub struct ApStartupInfo {
     pub processor_uid: u32,
     pub stack_top: u64,
     pub kernel_cr3: u64,
+}
+
+/// Versioned handoff data consumed by the future real-mode AP trampoline.
+///
+/// The structure is placed at a fixed offset in the reserved low-memory page.
+/// Its layout is part of the trampoline ABI and must remain stable across
+/// changes to the assembly entry sequence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C, align(8))]
+pub struct ApTrampolineParameters {
+    pub magic: u64,
+    pub version: u32,
+    pub size: u32,
+    pub logical_id: u32,
+    pub apic_id: u32,
+    pub processor_uid: u32,
+    pub reserved: u32,
+    pub kernel_cr3: u64,
+    pub stack_top: u64,
+}
+
+/// Writes a validated AP handoff record into the reserved trampoline page.
+///
+/// This prepares metadata only. It does not execute the trampoline or send
+/// INIT/SIPI to the target processor.
+pub fn write_trampoline_parameters(info: &ApStartupInfo) -> Result<(), SmpError> {
+    if info.logical_id == 0
+        || info.apic_id > MAX_XAPIC_DESTINATION_ID
+        || info.stack_top == 0
+        || info.stack_top % 16 != 0
+        || info.kernel_cr3 == 0
+        || info.kernel_cr3 % 4096 != 0
+    {
+        return Err(SmpError::TrampolineParametersInvalid);
+    }
+
+    let cpu = cpu_info(info.logical_id as usize)?;
+    if cpu.is_bsp
+        || cpu.state != CpuState::Starting
+        || cpu.apic_id != info.apic_id
+        || cpu.processor_uid != info.processor_uid
+    {
+        return Err(SmpError::TrampolineParametersInvalid);
+    }
+
+    let active_cr3 = crate::vmm::active_root_physical()
+        .map_err(|_| SmpError::TrampolineParametersInvalid)?;
+    if active_cr3 != info.kernel_cr3 {
+        return Err(SmpError::TrampolineParametersInvalid);
+    }
+
+    let page_address = TRAMPOLINE_PAGE.load(Ordering::Acquire);
+    if page_address == 0 {
+        return Err(SmpError::TrampolineAddressInvalid);
+    }
+    trampoline_page_info(page_address)?;
+
+    let parameters = ApTrampolineParameters {
+        magic: TRAMPOLINE_PARAMETERS_MAGIC,
+        version: TRAMPOLINE_PARAMETERS_VERSION,
+        size: core::mem::size_of::<ApTrampolineParameters>() as u32,
+        logical_id: info.logical_id,
+        apic_id: info.apic_id,
+        processor_uid: info.processor_uid,
+        reserved: 0,
+        kernel_cr3: info.kernel_cr3,
+        stack_top: info.stack_top,
+    };
+
+    let physical_address = page_address
+        .checked_add(TRAMPOLINE_PARAMETERS_OFFSET)
+        .ok_or(SmpError::TrampolineParametersInvalid)?;
+    let virtual_address = crate::hhdm::physical_range_to_virtual(
+        physical_address,
+        core::mem::size_of::<ApTrampolineParameters>() as u64,
+    )
+    .map_err(SmpError::Hhdm)?;
+
+    // SAFETY: The low-memory frame is exclusively reserved by SMP, and the
+    // HHDM range was validated for the complete, aligned parameter structure.
+    unsafe {
+        ptr::write_volatile(
+            virtual_address as *mut ApTrampolineParameters,
+            parameters,
+        );
+    }
+
+    Ok(())
 }
 
 /// Claims a discovered AP and returns its reserved startup stack and identity.
