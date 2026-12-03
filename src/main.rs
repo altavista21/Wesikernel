@@ -611,6 +611,24 @@ pub extern "C" fn _start() -> ! {
         smp_summary.eligible_cpus
     );
 
+    match scheduler::runqueue_self_check() {
+        Ok(cpu_queues) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] per-CPU run queues: {} queues, FIFO and capacity verified",
+                cpu_queues
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: per-CPU run queue self-check: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    }
+
     if scheduler::spawn(scheduler_test_task_a).is_err()
         || scheduler::spawn(scheduler_test_task_b).is_err()
     {

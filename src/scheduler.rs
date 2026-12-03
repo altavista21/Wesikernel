@@ -244,6 +244,9 @@ fn interrupts_disabled() -> bool {
 /// Tasks are initially queued on the bootstrap processor. Per-CPU run queues
 /// are established independently; AP task dispatch is enabled in a later stage.
 pub fn spawn(entry: fn()) -> Result<TaskId, SchedulerError> {
+    if !interrupts_disabled() {
+        return Err(SchedulerError::InterruptsEnabled);
+    }
     spawn_on_bootstrap(entry)
 }
 

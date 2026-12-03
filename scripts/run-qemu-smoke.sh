@@ -111,6 +111,7 @@ required_markers=(
     "[OK] IRQ0 delivery self-check:"
     "[OK] LAPIC periodic timer self-check:"
     "[OK] SMP AP startup self-check: 4/4 CPUs online"
+    "[OK] per-CPU run queues: 4 queues, FIFO and capacity verified"
     "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed"
 )
 
