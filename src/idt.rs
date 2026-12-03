@@ -85,7 +85,6 @@ const _: () = {
     assert!(size_of::<InterruptFrame>() == 160);
 };
 
-
 static mut IDT: [IdtEntry; IDT_ENTRIES] = [IdtEntry::missing(); IDT_ENTRIES];
 
 global_asm!(
