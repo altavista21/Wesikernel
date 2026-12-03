@@ -689,7 +689,7 @@ pub extern "C" fn _start() -> ! {
             }
 
             let _ = serial::write_line(
-                "[OK] scheduler cooperative context-switch: 2 BSP tasks, 6 yields, 2 completed",
+                "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed",
             );
             let _ = serial::write_line(
                 "[OK] per-CPU scheduler dispatch: AP CPUs 1, 2, 3 each completed 1 task",
