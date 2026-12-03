@@ -14,6 +14,9 @@
 .code16
 ap_trampoline_start:
     cli
+    mov dx, 0xe9
+    mov al, 0x41
+    out dx, al
     cld
 
     // SIPI starts at CS:0000. Keep all real-mode data accesses segment-relative.
@@ -93,6 +96,9 @@ protected_mode_entry:
     jne .Ltrampoline_halt
     cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 12], AP_PARAMETERS_SIZE
     jne .Ltrampoline_halt
+    mov dx, 0xe9
+    mov al, 0x42
+    out dx, al
 
     // Require CPUID, PAE, and long-mode support before changing control registers.
     mov eax, 1
@@ -169,6 +175,10 @@ protected_mode_entry:
     or eax, (1 << 31) | 1
     mov cr0, eax
 
+    mov dx, 0xe9
+    mov al, 0x44
+    out dx, al
+
     // The target is still in the low identity-mapped trampoline page.
     jmp fword ptr [ebp + AP_LONG_MODE_POINTER_OFFSET]
 
@@ -178,9 +188,12 @@ protected_mode_entry:
     hlt
     jmp 1b
 
-.code64
+ .code64
 long_mode_entry:
     cli
+    mov dx, 0xe9
+    mov al, 0x45
+    out dx, al
     mov ax, 0x10
     mov ds, ax
     mov es, ax
@@ -196,6 +209,9 @@ long_mode_entry:
     mov rax, qword ptr [rbp + AP_PARAMETERS_OFFSET + 48]
     test rax, rax
     jz .Llong_mode_halt
+    mov dx, 0xe9
+    mov al, 0x46
+    out dx, al
     jmp rax
 
 .Llong_mode_halt:
