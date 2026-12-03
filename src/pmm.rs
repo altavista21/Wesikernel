@@ -241,6 +241,18 @@ pub fn initialize() -> Result<PmmStats, PmmError> {
 
 /// Allocates one 4 KiB physical frame using first-fit selection.
 pub fn allocate_frame() -> Result<Option<u64>, PmmError> {
+    allocate_frame_below(u64::MAX)
+}
+
+/// Allocates one 4 KiB physical frame whose end is below the exclusive limit.
+///
+/// This is intended for hardware structures with physical-address constraints,
+/// such as a future AP startup trampoline. Only frames already marked free by
+/// the memory-map-backed allocator can be returned. The limit is rounded down
+/// to a whole-frame boundary; reserved legacy memory is never claimed.
+pub fn allocate_frame_below(
+    max_physical_address_exclusive: u64,
+) -> Result<Option<u64>, PmmError> {
     let _guard = acquire_lock();
     let bitmap = FRAME_STATES.load(Ordering::Acquire);
 
@@ -249,7 +261,12 @@ pub fn allocate_frame() -> Result<Option<u64>, PmmError> {
     }
 
     let frame_count = FRAME_COUNT.load(Ordering::Relaxed);
-    let word_count = frame_count
+    let frame_limit = (max_physical_address_exclusive / PAGE_SIZE).min(frame_count);
+    if frame_limit <= 1 {
+        return Ok(None);
+    }
+
+    let word_count = frame_limit
         .checked_add(FRAMES_PER_WORD - 1)
         .ok_or(PmmError::AddressOverflow)?
         / FRAMES_PER_WORD;
@@ -270,8 +287,8 @@ pub fn allocate_frame() -> Result<Option<u64>, PmmError> {
             .and_then(|base| base.checked_add(slot))
             .ok_or(PmmError::AddressOverflow)?;
 
-        if frame >= frame_count {
-            continue;
+        if frame >= frame_limit {
+            break;
         }
 
         // SAFETY: The PMM lock serializes all bitmap mutations.
