@@ -204,15 +204,15 @@ pub fn runqueue_self_check() -> Result<usize, SchedulerError> {
             return Err(SchedulerError::InvalidTaskState);
         }
 
-        for task_id in 1..MAX_TASKS {
+        for task_id in 0..MAX_TASKS {
             queue.push(task_id)?;
         }
 
-        if queue.push(MAX_TASKS).is_ok() {
+        if queue.push(MAX_TASKS + 1).is_ok() {
             return Err(SchedulerError::RunQueueCapacityCheckFailed);
         }
 
-        for expected in 1..MAX_TASKS {
+        for expected in 0..MAX_TASKS {
             if queue.pop() != Some(expected) {
                 return Err(SchedulerError::RunQueueOrderCheckFailed);
             }
