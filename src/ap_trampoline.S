@@ -22,6 +22,10 @@ ap_trampoline_start:
     // SIPI starts at CS:0000. Keep all real-mode data accesses segment-relative.
     mov ax, cs
     mov ds, ax
+    // AP startup leaves SS:SP undefined. Establish a private real-mode stack
+    // in the unused tail of this page before CALL pushes its return address.
+    mov ss, ax
+    mov sp, 0x0e00
 
     // Obtain the runtime instruction pointer without an absolute relocation.
     call .Ltrampoline_return
