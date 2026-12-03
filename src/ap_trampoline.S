@@ -14,9 +14,6 @@
 .code16
 ap_trampoline_start:
     cli
-    mov dx, 0xe9
-    mov al, 0x41
-    out dx, al
     cld
 
     // SIPI starts at CS:0000. Keep all real-mode data accesses segment-relative.
@@ -26,17 +23,11 @@ ap_trampoline_start:
     // in the unused tail of this page before CALL pushes its return address.
     mov ss, ax
     mov sp, 0x0e00
-    mov dx, 0xe9
-    mov al, 0x53
-    out dx, al
 
     // Obtain the runtime instruction pointer without an absolute relocation.
     call .Ltrampoline_return
 .Ltrampoline_return:
     pop si
-    mov dx, 0xe9
-    mov al, 0x52
-    out dx, al
     lea di, [si + AP_GDT_FROM_RETURN]
 
     // Preserve the physical trampoline page base for later parameter access.
@@ -68,41 +59,11 @@ ap_trampoline_start:
     mov ebx, offset AP_LONG_MODE_ENTRY_OFFSET
     add ebx, ebp
     mov dword ptr [di + AP_LONG_MODE_POINTER_FROM_GDT], ebx
-    mov dx, 0xe9
-    mov al, 0x47
-    out dx, al
-
     lgdt [di + AP_GDT_DESCRIPTOR_OFFSET]
-    mov dx, 0xe9
-    mov al, 0x4c
-    out dx, al
-    mov eax, dword ptr [di + AP_GDT_DESCRIPTOR_OFFSET + 2]
-    out dx, al
-    shr eax, 8
-    out dx, al
-    shr eax, 8
-    out dx, al
-    shr eax, 8
-    out dx, al
-    mov eax, dword ptr [di + AP_FAR_POINTER_OFFSET]
-    out dx, al
-    shr eax, 8
-    out dx, al
-    shr eax, 8
-    out dx, al
-    shr eax, 8
-    out dx, al
-    mov ax, word ptr [di + AP_FAR_POINTER_OFFSET + 4]
-    out dx, al
-    shr ax, 8
-    out dx, al
 
     mov eax, cr0
     or eax, 1
     mov cr0, eax
-    mov dx, 0xe9
-    mov al, 0x4a
-    out dx, al
     jmp fword ptr [di + AP_FAR_POINTER_OFFSET]
 
 .balign 8
@@ -128,25 +89,6 @@ long_mode_far_pointer:
 .code32
 protected_mode_entry:
     cli
-    mov dx, 0xe9
-    mov al, 0x50
-    out dx, al
-    mov eax, ebp
-    out dx, al
-    shr eax, 8
-    out dx, al
-    shr eax, 8
-    out dx, al
-    shr eax, 8
-    out dx, al
-    mov eax, dword ptr [ebp + AP_PARAMETERS_OFFSET]
-    out dx, al
-    shr eax, 8
-    out dx, al
-    shr eax, 8
-    out dx, al
-    shr eax, 8
-    out dx, al
     mov ax, 0x10
     mov ds, ax
     mov es, ax
@@ -157,20 +99,12 @@ protected_mode_entry:
     // Validate the fixed handoff record before touching paging controls.
     cmp dword ptr [ebp + AP_PARAMETERS_OFFSET], AP_PARAMETERS_MAGIC_LOW
     jne .Ltrampoline_halt
-    mov al, 0x31
-    out dx, al
     cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 4], AP_PARAMETERS_MAGIC_HIGH
     jne .Ltrampoline_halt
-    mov al, 0x32
-    out dx, al
     cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 8], AP_PARAMETERS_VERSION
     jne .Ltrampoline_halt
-    mov al, 0x33
-    out dx, al
     cmp dword ptr [ebp + AP_PARAMETERS_OFFSET + 12], AP_PARAMETERS_SIZE
     jne .Ltrampoline_halt
-    mov al, 0x34
-    out dx, al
 
     // Require CPUID, PAE, and long-mode support before changing control registers.
     mov eax, 1
@@ -247,10 +181,6 @@ protected_mode_entry:
     or eax, (1 << 31) | 1
     mov cr0, eax
 
-    mov dx, 0xe9
-    mov al, 0x44
-    out dx, al
-
     // The target is still in the low identity-mapped trampoline page.
     jmp fword ptr [ebp + AP_LONG_MODE_POINTER_OFFSET]
 
@@ -263,9 +193,6 @@ protected_mode_entry:
 .code64
 long_mode_entry:
     cli
-    mov dx, 0xe9
-    mov al, 0x45
-    out dx, al
     mov ax, 0x10
     mov ds, ax
     mov es, ax
@@ -281,11 +208,6 @@ long_mode_entry:
     mov rax, qword ptr [rbp + AP_PARAMETERS_OFFSET + 48]
     test rax, rax
     jz .Llong_mode_halt
-    push rax
-    mov dx, 0xe9
-    mov al, 0x46
-    out dx, al
-    pop rax
     jmp rax
 
 .Llong_mode_halt:

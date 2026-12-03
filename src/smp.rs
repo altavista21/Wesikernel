@@ -1,6 +1,5 @@
 core::arch::global_asm!(include_str!("ap_trampoline.S"));
 
-use core::fmt::Write;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering, fence};
 
@@ -631,38 +630,23 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
 
         let destination =
             u8::try_from(startup.apic_id).map_err(|_| SmpError::TrampolineParametersInvalid)?;
-        crate::serial::write_line("[SMP] AP handoff published");
         crate::apic::send_init_ipi(destination, true)?;
-        crate::serial::write_line("[SMP] INIT asserted");
         crate::pit::delay_microseconds(INIT_ASSERT_DELAY_US)?;
-        crate::serial::write_line("[SMP] INIT assertion delay complete");
         crate::apic::send_init_ipi(destination, false)?;
-        crate::serial::write_line("[SMP] INIT deasserted");
         crate::pit::delay_microseconds(STARTUP_IPI_DELAY_US)?;
-        crate::serial::write_line("[SMP] post-INIT delay complete");
 
         crate::apic::send_startup_ipi(destination, page.sipi_vector)?;
-        crate::serial::write_line("[SMP] first SIPI sent");
         crate::pit::delay_microseconds(STARTUP_IPI_DELAY_US)?;
-        crate::serial::write_line("[SMP] inter-SIPI delay complete");
         crate::apic::send_startup_ipi(destination, page.sipi_vector)?;
-        crate::serial::write_line("[SMP] second SIPI sent");
 
-        crate::serial::write_line("[SMP] polling AP online state");
-        for attempt in 0..ONLINE_TIMEOUT_INTERVALS {
+        for _ in 0..ONLINE_TIMEOUT_INTERVALS {
             match cpu_info(logical_id)?.state {
                 CpuState::Online => return Ok(()),
                 CpuState::Failed => return Err(SmpError::StartupFailed),
                 CpuState::Discovered => return Err(SmpError::InvalidStateTransition),
                 CpuState::Starting => {}
             }
-            if attempt == 0 {
-                crate::serial::write_line("[SMP] first AP state poll complete");
-            }
             crate::pit::delay_microseconds(ONLINE_POLL_INTERVAL_US)?;
-            if attempt == 0 {
-                crate::serial::write_line("[SMP] first AP poll delay complete");
-            }
         }
 
         Err(SmpError::StartupTimeout)
