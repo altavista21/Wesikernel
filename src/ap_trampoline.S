@@ -51,7 +51,7 @@ ap_trampoline_start:
     add eax, ebx
     mov dword ptr [di + AP_GDT_DESCRIPTOR_OFFSET + 2], eax
 
-    mov ebx, AP_PROTECTED_ENTRY_OFFSET
+    mov ebx, offset AP_PROTECTED_ENTRY_OFFSET
     mov eax, ebx
     out dx, al
     shr eax, 8
@@ -65,7 +65,7 @@ ap_trampoline_start:
     mov dword ptr [di + AP_FAR_POINTER_OFFSET], ebx
 
     // Patch the long-mode far pointer while paging is still disabled.
-    mov ebx, AP_LONG_MODE_ENTRY_OFFSET
+    mov ebx, offset AP_LONG_MODE_ENTRY_OFFSET
     add ebx, ebp
     mov dword ptr [di + AP_LONG_MODE_POINTER_FROM_GDT], ebx
     mov dx, 0xe9
