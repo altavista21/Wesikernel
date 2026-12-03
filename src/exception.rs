@@ -115,15 +115,12 @@ pub extern "C" fn wesikernel_interrupt_handler(
     // SAFETY: The assembly entry point passes the address of the normalized
     // register frame that remains on the interrupted CPU's stack.
     let saved_frame = unsafe { &*frame };
-    if !saved_frame.matches_interrupt(vector, error_code)
-        || !saved_frame.originated_in_kernel()
-    {
+    if !saved_frame.matches_interrupt(vector, error_code) || !saved_frame.originated_in_kernel() {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
     }
 
-    if vector == crate::timer::LAPIC_TIMER_VECTOR as u64
-        && !saved_frame.is_kernel_timer_interrupt()
+    if vector == crate::timer::LAPIC_TIMER_VECTOR as u64 && !saved_frame.is_kernel_timer_interrupt()
     {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
