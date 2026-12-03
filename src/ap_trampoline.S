@@ -5,6 +5,9 @@
 .global ap_trampoline_end
 .type ap_trampoline_start,@object
 
+.set AP_TRAMPOLINE_GDT_OFFSET, gdt_start - ap_trampoline_start
+.set AP_TRAMPOLINE_PM_ENTRY_OFFSET, protected_mode_entry - ap_trampoline_start
+
 .code16
 ap_trampoline_start:
     cli
@@ -18,14 +21,14 @@ ap_trampoline_start:
     // Patch the GDT descriptor with its physical base address.
     movzx eax, ax
     shl eax, 4
-    add eax, gdt_start - ap_trampoline_start
+    add eax, AP_TRAMPOLINE_GDT_OFFSET
     mov dword ptr [gdt_descriptor + 2], eax
 
     // Patch a 16:32 far pointer to the protected-mode entry.
     mov ax, cs
     movzx eax, ax
     shl eax, 4
-    add eax, protected_mode_entry - ap_trampoline_start
+    add eax, AP_TRAMPOLINE_PM_ENTRY_OFFSET
     mov dword ptr [protected_mode_far_pointer], eax
 
     lgdt [gdt_descriptor]
