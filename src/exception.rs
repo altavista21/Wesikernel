@@ -100,9 +100,31 @@ pub extern "C" fn wesikernel_exception_handler(vector: u64, error_code: u64) -> 
 pub extern "C" fn wesikernel_interrupt_handler(
     vector: u64,
     error_code: u64,
-    _frame: *mut crate::idt::InterruptFrame,
+    frame: *mut crate::idt::InterruptFrame,
 ) {
     if error_code != 0 || !(LEGACY_IRQ_VECTOR_BASE..APIC_VECTOR_LIMIT).contains(&vector) {
+        crate::apic::end_of_interrupt();
+        fatal_unhandled_interrupt(vector, error_code);
+    }
+
+    if frame.is_null() {
+        crate::apic::end_of_interrupt();
+        fatal_unhandled_interrupt(vector, error_code);
+    }
+
+    // SAFETY: The assembly entry point passes the address of the normalized
+    // register frame that remains on the interrupted CPU's stack.
+    let saved_frame = unsafe { &*frame };
+    if !saved_frame.matches_interrupt(vector, error_code)
+        || !saved_frame.originated_in_kernel()
+    {
+        crate::apic::end_of_interrupt();
+        fatal_unhandled_interrupt(vector, error_code);
+    }
+
+    if vector == crate::timer::LAPIC_TIMER_VECTOR as u64
+        && !saved_frame.is_kernel_timer_interrupt()
+    {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
     }
