@@ -77,6 +77,8 @@ pub enum IoApicError {
     RegisterReadbackFailed,
     InvalidLegacyIrq,
     InvalidSummary,
+    RouteResolutionMismatch,
+    ControllerMetadataMismatch,
     RouteNotMasked,
     RouteVectorMismatch,
     RouteDestinationMismatch,
@@ -405,9 +407,11 @@ pub fn unmask_irq0(
         return Err(IoApicError::InvalidLegacyIrq);
     }
     let resolved = resolve_isa_irq(acpi, ioapic, 0)?;
-    if *route != resolved || ioapic.controller_count == 0 || ioapic.controller_count > MAX_IO_APICS
-    {
+    if ioapic.controller_count == 0 || ioapic.controller_count > MAX_IO_APICS {
         return Err(IoApicError::InvalidSummary);
+    }
+    if *route != resolved {
+        return Err(IoApicError::RouteResolutionMismatch);
     }
 
     let controller = ioapic
@@ -423,7 +427,7 @@ pub fn unmask_irq0(
                     == Some(route.global_system_interrupt)
                 && controller.virtual_base != 0
         })
-        .ok_or(IoApicError::InvalidSummary)?;
+        .ok_or(IoApicError::ControllerMetadataMismatch)?;
 
     let low_register = IOAPIC_REG_REDIR_BASE + route.redirection_index * 2;
     let high_register = low_register + 1;
