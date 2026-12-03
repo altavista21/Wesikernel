@@ -110,7 +110,7 @@ required_markers=(
     "[OK] AP trampoline template installed and verified:"
     "[OK] IRQ0 delivery self-check:"
     "[OK] LAPIC periodic timer self-check:"
-    "[OK] SMP AP startup self-check:"
+    "[OK] SMP AP startup self-check: 4/4 CPUs online"
 )
 
 for marker in "${required_markers[@]}"; do

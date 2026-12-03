@@ -240,10 +240,10 @@ pub fn cpu_info(logical_id: usize) -> Result<CpuDescriptor, SmpError> {
     })
 }
 
-/// Validates that the linked real-mode template fits before the handoff record.
+/// Validates that the linked AP transition template fits before the handoff record.
 ///
-/// The current blob is a fail-closed halt stub. It is deliberately not copied
-/// or launched until the protected-mode and long-mode transition is complete.
+/// The template contains the real-mode, protected-mode, and long-mode startup
+/// path. Its size must leave the parameter block at the fixed low-page offset.
 fn validate_trampoline_template_bounds() -> Result<usize, SmpError> {
     // SAFETY: These symbols delimit a linker-retained assembly object.
     let (start, end) = unsafe {
@@ -261,11 +261,10 @@ fn validate_trampoline_template_bounds() -> Result<usize, SmpError> {
     Ok(size)
 }
 
-/// Copies the linked fail-closed template into its reserved SIPI page.
+/// Copies and verifies the linked AP transition template in its reserved SIPI page.
 ///
-/// The current template only halts in real mode. This routine installs and
-/// verifies its bytes but does not launch an AP or send INIT/SIPI. Call it
-/// from the bootstrap processor after reserving the page.
+/// This routine installs the template but does not itself send INIT/SIPI. Call
+/// it from the bootstrap processor after reserving the low-memory page.
 pub fn install_trampoline_template(page: ApTrampolinePage) -> Result<usize, SmpError> {
     let reserved = TRAMPOLINE_PAGE.load(Ordering::Acquire);
     if reserved == 0 || reserved != page.physical_address {
