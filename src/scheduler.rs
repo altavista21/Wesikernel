@@ -2,6 +2,8 @@ use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
 
+use crate::acpi::MAX_LOCAL_APIC_CPUS;
+
 const MAX_TASKS: usize = 16;
 const TASK_STACK_SIZE: usize = 16 * 1024;
 
@@ -46,6 +48,9 @@ pub enum SchedulerError {
     NotRunning,
     NoTaskSlots,
     InvalidTaskState,
+    RunQueueFull,
+    RunQueueCapacityCheckFailed,
+    RunQueueOrderCheckFailed,
 }
 
 #[repr(C)]
@@ -89,6 +94,138 @@ static CURRENT_TASK: AtomicUsize = AtomicUsize::new(0);
 static SCHEDULER_CONTEXT: AtomicPtr<TaskContext> = AtomicPtr::new(core::ptr::null_mut());
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
+struct RunQueueInner {
+    entries: [usize; MAX_TASKS],
+    head: usize,
+    tail: usize,
+    length: usize,
+}
+
+impl RunQueueInner {
+    const fn new() -> Self {
+        Self {
+            entries: [0; MAX_TASKS],
+            head: 0,
+            tail: 0,
+            length: 0,
+        }
+    }
+}
+
+struct RunQueue {
+    locked: AtomicBool,
+    inner: UnsafeCell<RunQueueInner>,
+}
+
+// SAFETY: Every access to inner is protected by the queue's atomic spin lock.
+unsafe impl Sync for RunQueue {}
+
+impl RunQueue {
+    const fn new() -> Self {
+        Self {
+            locked: AtomicBool::new(false),
+            inner: UnsafeCell::new(RunQueueInner::new()),
+        }
+    }
+
+    fn lock(&self) -> RunQueueGuard<'_> {
+        while self
+            .locked
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        RunQueueGuard { queue: self }
+    }
+
+    fn push(&self, task_id: usize) -> Result<(), SchedulerError> {
+        let _guard = self.lock();
+        // SAFETY: The queue lock grants exclusive access to the ring buffer.
+        let inner = unsafe { &mut *self.inner.get() };
+        if inner.length == MAX_TASKS {
+            return Err(SchedulerError::RunQueueFull);
+        }
+
+        inner.entries[inner.tail] = task_id;
+        inner.tail = (inner.tail + 1) % MAX_TASKS;
+        inner.length += 1;
+        Ok(())
+    }
+
+    fn pop(&self) -> Option<usize> {
+        let _guard = self.lock();
+        // SAFETY: The queue lock grants exclusive access to the ring buffer.
+        let inner = unsafe { &mut *self.inner.get() };
+        if inner.length == 0 {
+            return None;
+        }
+
+        let task_id = inner.entries[inner.head];
+        inner.entries[inner.head] = 0;
+        inner.head = (inner.head + 1) % MAX_TASKS;
+        inner.length -= 1;
+        Some(task_id)
+    }
+
+    fn is_empty(&self) -> bool {
+        let _guard = self.lock();
+        // SAFETY: The queue lock grants exclusive access to the ring buffer.
+        unsafe { (*self.inner.get()).length == 0 }
+    }
+}
+
+struct RunQueueGuard<'a> {
+    queue: &'a RunQueue,
+}
+
+impl Drop for RunQueueGuard<'_> {
+    fn drop(&mut self) {
+        self.queue.locked.store(false, Ordering::Release);
+    }
+}
+
+static RUN_QUEUES: [RunQueue; MAX_LOCAL_APIC_CPUS] =
+    [const { RunQueue::new() }; MAX_LOCAL_APIC_CPUS];
+
+/// Exercises each discovered CPU's independent run queue without scheduling tasks.
+pub fn runqueue_self_check() -> Result<usize, SchedulerError> {
+    if !interrupts_disabled() {
+        return Err(SchedulerError::InterruptsEnabled);
+    }
+
+    let cpu_count = crate::smp::cpu_count().map_err(|_| SchedulerError::InvalidTaskState)?;
+    if cpu_count == 0 || cpu_count > RUN_QUEUES.len() {
+        return Err(SchedulerError::InvalidTaskState);
+    }
+
+    for queue in RUN_QUEUES.iter().take(cpu_count) {
+        if !queue.is_empty() {
+            return Err(SchedulerError::InvalidTaskState);
+        }
+
+        for task_id in 1..MAX_TASKS {
+            queue.push(task_id)?;
+        }
+
+        if queue.push(MAX_TASKS).is_ok() {
+            return Err(SchedulerError::RunQueueCapacityCheckFailed);
+        }
+
+        for expected in 1..MAX_TASKS {
+            if queue.pop() != Some(expected) {
+                return Err(SchedulerError::RunQueueOrderCheckFailed);
+            }
+        }
+
+        if queue.pop().is_some() || !queue.is_empty() {
+            return Err(SchedulerError::RunQueueOrderCheckFailed);
+        }
+    }
+
+    Ok(cpu_count)
+}
+
 unsafe extern "C" {
     fn wesikernel_context_switch(old_context: *mut TaskContext, new_context: *const TaskContext);
 }
@@ -104,9 +241,13 @@ fn interrupts_disabled() -> bool {
 
 /// Creates a kernel thread with a private, statically allocated stack.
 ///
-/// Tasks are cooperative in this first scheduler stage. They yield explicitly;
-/// timer-driven preemption and AP-local run queues are added in later stages.
+/// Tasks are initially queued on the bootstrap processor. Per-CPU run queues
+/// are established independently; AP task dispatch is enabled in a later stage.
 pub fn spawn(entry: fn()) -> Result<TaskId, SchedulerError> {
+    spawn_on_bootstrap(entry)
+}
+
+fn spawn_on_bootstrap(entry: fn()) -> Result<TaskId, SchedulerError> {
     if RUNNING.load(Ordering::Acquire) {
         return Err(SchedulerError::AlreadyRunning);
     }
@@ -164,6 +305,12 @@ pub fn spawn(entry: fn()) -> Result<TaskId, SchedulerError> {
         TASKS[index]
             .state
             .store(TaskState::Ready as u8, Ordering::Release);
+        if let Err(error) = RUN_QUEUES[0].push(index) {
+            TASKS[index]
+                .state
+                .store(TaskState::Empty as u8, Ordering::Release);
+            return Err(error);
+        }
         return Ok(TaskId(index));
     }
 
@@ -188,11 +335,9 @@ pub fn run() -> Result<usize, SchedulerError> {
     let mut scheduler_context = TaskContext::empty();
     SCHEDULER_CONTEXT.store(&mut scheduler_context, Ordering::Release);
 
-    let mut last_task = 0_usize;
     let mut completed = 0_usize;
 
-    while let Some(next_task) = next_ready_task(last_task) {
-        last_task = next_task;
+    while let Some(next_task) = next_ready_task() {
         CURRENT_TASK.store(next_task, Ordering::Release);
 
         // SAFETY: The selected task's context was fully initialized before its
@@ -217,10 +362,9 @@ pub fn run() -> Result<usize, SchedulerError> {
     Ok(completed)
 }
 
-fn next_ready_task(after: usize) -> Option<usize> {
-    for offset in 1..MAX_TASKS {
-        let candidate = (after + offset) % MAX_TASKS;
-        if candidate == 0 {
+fn next_ready_task() -> Option<usize> {
+    while let Some(candidate) = RUN_QUEUES[0].pop() {
+        if candidate == 0 || candidate >= MAX_TASKS {
             continue;
         }
 
@@ -263,6 +407,7 @@ pub fn yield_now() -> Result<(), SchedulerError> {
     TASKS[task_id]
         .state
         .store(TaskState::Ready as u8, Ordering::Release);
+    RUN_QUEUES[0].push(task_id)?;
 
     // SAFETY: The task context and scheduler context remain valid for the entire
     // run() call. This function resumes here when the scheduler selects this task.
