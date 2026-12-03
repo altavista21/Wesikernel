@@ -37,7 +37,7 @@ jobs:
       - name: Install inspection and runtime tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y binutils qemu-system-x86 xorriso
+          sudo apt-get install --no-install-recommends -y binutils build-essential qemu-system-x86 xorriso
           sudo rm -rf /var/lib/apt/lists/*
 
       - name: Install freestanding Rust target
