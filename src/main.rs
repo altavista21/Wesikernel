@@ -346,9 +346,13 @@ pub extern "C" fn _start() -> ! {
         }
     };
 
-    // Program legacy ISA routes to the bootstrap processor while keeping every
-    // redirection entry masked. No IRQ can be delivered at this stage.
+    // Program one route per unique GSI. Firmware overrides can alias an ISA
+    // source to another source's GSI (notably IRQ0 -> GSI2 while IRQ2 defaults
+    // to GSI2); programming both would overwrite the first vector.
+    let mut configured_gsis = [u32::MAX; 16];
+    let mut configured_gsi_count = 0_usize;
     let mut configured_routes = 0_u8;
+    let mut skipped_gsi_aliases = 0_u8;
     for irq in 0..16_u8 {
         let route = match ioapic::resolve_isa_irq(&acpi_summary, &ioapic_summary, irq) {
             Ok(route) => route,
@@ -364,6 +368,11 @@ pub extern "C" fn _start() -> ! {
             }
         };
 
+        if configured_gsis[..configured_gsi_count].contains(&route.global_system_interrupt) {
+            skipped_gsi_aliases += 1;
+            continue;
+        }
+
         if let Err(error) =
             ioapic::configure_route_masked(&ioapic_summary, &route, apic_registers.apic_id)
         {
@@ -375,13 +384,16 @@ pub extern "C" fn _start() -> ! {
             );
             halt_forever();
         }
+        configured_gsis[configured_gsi_count] = route.global_system_interrupt;
+        configured_gsi_count += 1;
         configured_routes += 1;
     }
 
     let _ = writeln!(
         serial::SerialWriter,
-        "[OK] IOAPIC: {} legacy ISA routes configured and verified, all remain masked",
-        configured_routes
+        "[OK] IOAPIC: {} unique legacy ISA routes configured, {} duplicate GSI aliases skipped, all remain masked",
+        configured_routes,
+        skipped_gsi_aliases
     );
 
     // Install a minimal, non-blocking one-shot PIT handler before opening IRQ0.
