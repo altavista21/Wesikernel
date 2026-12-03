@@ -320,8 +320,8 @@ pub fn write_trampoline_parameters(info: &ApStartupInfo) -> Result<(), SmpError>
         return Err(SmpError::TrampolineParametersInvalid);
     }
 
-    let active_cr3 = crate::vmm::active_root_physical()
-        .map_err(|_| SmpError::TrampolineParametersInvalid)?;
+    let active_cr3 =
+        crate::vmm::active_root_physical().map_err(|_| SmpError::TrampolineParametersInvalid)?;
     if active_cr3 != info.kernel_cr3 {
         return Err(SmpError::TrampolineParametersInvalid);
     }
@@ -356,10 +356,7 @@ pub fn write_trampoline_parameters(info: &ApStartupInfo) -> Result<(), SmpError>
     // SAFETY: The low-memory frame is exclusively reserved by SMP, and the
     // HHDM range was validated for the complete, aligned parameter structure.
     unsafe {
-        ptr::write_volatile(
-            virtual_address as *mut ApTrampolineParameters,
-            parameters,
-        );
+        ptr::write_volatile(virtual_address as *mut ApTrampolineParameters, parameters);
     }
 
     Ok(())
