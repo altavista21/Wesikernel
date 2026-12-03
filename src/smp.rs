@@ -602,7 +602,8 @@ pub fn prepare_startup(logical_id: usize) -> Result<ApStartupInfo, SmpError> {
 pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
     const INIT_ASSERT_DELAY_US: u32 = 10_000;
     const STARTUP_IPI_DELAY_US: u32 = 200;
-    const ONLINE_TIMEOUT_MS: usize = 1_000;
+    const ONLINE_TIMEOUT_INTERVALS: usize = 100;
+    const ONLINE_POLL_INTERVAL_US: u32 = 10_000;
 
     let rflags: u64;
     // SAFETY: PUSHFQ reads the current interrupt state without modifying it.
@@ -647,7 +648,7 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
         crate::serial::write_line("[SMP] second SIPI sent");
 
         crate::serial::write_line("[SMP] polling AP online state");
-        for attempt in 0..ONLINE_TIMEOUT_MS {
+        for attempt in 0..ONLINE_TIMEOUT_INTERVALS {
             match cpu_info(logical_id)?.state {
                 CpuState::Online => return Ok(()),
                 CpuState::Failed => return Err(SmpError::StartupFailed),
@@ -657,7 +658,7 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
             if attempt == 0 {
                 crate::serial::write_line("[SMP] first AP state poll complete");
             }
-            crate::pit::delay_microseconds(1_000)?;
+            crate::pit::delay_microseconds(ONLINE_POLL_INTERVAL_US)?;
             if attempt == 0 {
                 crate::serial::write_line("[SMP] first AP poll delay complete");
             }
