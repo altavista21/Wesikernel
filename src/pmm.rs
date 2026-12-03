@@ -251,9 +251,7 @@ pub fn allocate_frame() -> Result<Option<u64>, PmmError> {
 pub fn allocate_zeroed_frame_below(
     max_physical_address_exclusive: u64,
 ) -> Result<Option<u64>, PmmError> {
-    let Some(physical_address) =
-        allocate_frame_below(max_physical_address_exclusive)?
-    else {
+    let Some(physical_address) = allocate_frame_below(max_physical_address_exclusive)? else {
         return Ok(None);
     };
 
