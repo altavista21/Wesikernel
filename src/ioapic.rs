@@ -77,6 +77,10 @@ pub enum IoApicError {
     RegisterReadbackFailed,
     InvalidLegacyIrq,
     InvalidSummary,
+    RouteNotMasked,
+    RouteVectorMismatch,
+    RouteDestinationMismatch,
+    RouteSignalMismatch,
     GsiNotCovered,
 }
 
@@ -437,13 +441,17 @@ pub fn unmask_irq0(
         0
     };
 
-    if low & IOAPIC_REDIR_MASKED == 0
-        || low & 0xff != expected_vector
-        || high >> 24 != u32::from(destination_apic_id)
-        || low & (1 << 13) != expected_polarity
-        || low & (1 << 15) != expected_trigger
-    {
-        return Err(IoApicError::InvalidSummary);
+    if low & IOAPIC_REDIR_MASKED == 0 {
+        return Err(IoApicError::RouteNotMasked);
+    }
+    if low & 0xff != expected_vector {
+        return Err(IoApicError::RouteVectorMismatch);
+    }
+    if high >> 24 != u32::from(destination_apic_id) {
+        return Err(IoApicError::RouteDestinationMismatch);
+    }
+    if low & (1 << 13) != expected_polarity || low & (1 << 15) != expected_trigger {
+        return Err(IoApicError::RouteSignalMismatch);
     }
 
     write_register(
