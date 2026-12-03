@@ -282,7 +282,9 @@ pub extern "C" fn _start() -> ! {
                 );
             }
             Ok(None) => {
-                let _ = serial::write_line("[INFO] No application processors require a trampoline page");
+                let _ = serial::write_line(
+                    "[INFO] No application processors require a trampoline page",
+                );
             }
             Err(error) => {
                 let _ = writeln!(

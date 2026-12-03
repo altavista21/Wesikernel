@@ -220,20 +220,13 @@ pub fn prepare_trampoline_page() -> Result<Option<ApTrampolinePage>, SmpError> {
     let physical_address = crate::pmm::allocate_zeroed_frame_below(0x10_0000)?
         .ok_or(SmpError::TrampolineAddressInvalid)?;
 
-    if physical_address < 0x1000
-        || physical_address >= 0x10_0000
-        || physical_address % 4096 != 0
-    {
+    if physical_address < 0x1000 || physical_address >= 0x10_0000 || physical_address % 4096 != 0 {
         crate::pmm::free_frame(physical_address).map_err(SmpError::Pmm)?;
         return Err(SmpError::TrampolineAddressInvalid);
     }
 
-    match TRAMPOLINE_PAGE.compare_exchange(
-        0,
-        physical_address,
-        Ordering::AcqRel,
-        Ordering::Acquire,
-    ) {
+    match TRAMPOLINE_PAGE.compare_exchange(0, physical_address, Ordering::AcqRel, Ordering::Acquire)
+    {
         Ok(_) => Ok(Some(trampoline_page_info(physical_address)?)),
         Err(existing) => {
             crate::pmm::free_frame(physical_address).map_err(SmpError::Pmm)?;
@@ -247,8 +240,8 @@ fn trampoline_page_info(physical_address: u64) -> Result<ApTrampolinePage, SmpEr
         return Err(SmpError::TrampolineAddressInvalid);
     }
 
-    let vector = u8::try_from(physical_address / 4096)
-        .map_err(|_| SmpError::TrampolineAddressInvalid)?;
+    let vector =
+        u8::try_from(physical_address / 4096).map_err(|_| SmpError::TrampolineAddressInvalid)?;
 
     Ok(ApTrampolinePage {
         physical_address,
