@@ -128,6 +128,7 @@ done
 if grep -Eq '(^|[[:space:]])(ERROR:|KERNEL PANIC:)' "$serial_log"; then
     printf '%s\n' "ERROR: kernel reported a boot error or panic." >&2
     cat "$serial_log" >&2
+    printf "AP trampoline debug bytes: "; od -An -tx1c "$debug_log" >&2
     exit 1
 fi
 

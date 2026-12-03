@@ -188,7 +188,7 @@ protected_mode_entry:
     hlt
     jmp 1b
 
- .code64
+.code64
 long_mode_entry:
     cli
     mov dx, 0xe9
