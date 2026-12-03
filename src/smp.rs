@@ -1,5 +1,6 @@
 core::arch::global_asm!(include_str!("ap_trampoline.S"));
 
+use core::fmt::Write;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering, fence};
 
@@ -747,17 +748,38 @@ pub extern "C" fn ap_kernel_entry(logical_id: u64) -> ! {
         _ => halt_application_processor(),
     };
 
+    let _ = writeln!(
+        crate::serial::SerialWriter,
+        "[AP] logical CPU {} entered kernel",
+        logical_id
+    );
+
     if gdt::initialize_cpu(logical_id).is_err() {
         let _ = mark_failed(logical_id);
         halt_application_processor();
     }
+    let _ = writeln!(
+        crate::serial::SerialWriter,
+        "[AP] logical CPU {} GDT/TSS ready",
+        logical_id
+    );
 
     crate::idt::load_current();
+    let _ = writeln!(
+        crate::serial::SerialWriter,
+        "[AP] logical CPU {} IDT loaded",
+        logical_id
+    );
 
     if crate::apic::initialize_current_cpu().is_err() {
         let _ = mark_failed(logical_id);
         halt_application_processor();
     }
+    let _ = writeln!(
+        crate::serial::SerialWriter,
+        "[AP] logical CPU {} Local APIC ready",
+        logical_id
+    );
 
     if mark_online(logical_id).is_err() {
         let _ = mark_failed(logical_id);

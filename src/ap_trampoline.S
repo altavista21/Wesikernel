@@ -281,9 +281,11 @@ long_mode_entry:
     mov rax, qword ptr [rbp + AP_PARAMETERS_OFFSET + 48]
     test rax, rax
     jz .Llong_mode_halt
+    push rax
     mov dx, 0xe9
     mov al, 0x46
     out dx, al
+    pop rax
     jmp rax
 
 .Llong_mode_halt:
