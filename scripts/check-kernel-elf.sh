@@ -95,4 +95,11 @@ if (( trampoline_size == 0 || trampoline_size > 0x0f00 )); then
     exit 1
 fi
 
+trampoline_relocations="$(objdump -r -j .rodata.ap_trampoline "$elf")"
+if grep -Eq 'R_X86_64_[A-Z0-9_]+' <<<"$trampoline_relocations"; then
+    printf '%s\\n' "ERROR: AP trampoline contains link-time relocations." >&2
+    printf '%s\\n' "$trampoline_relocations" >&2
+    exit 1
+fi
+
 printf '%s\n' "ELF security checks passed: ELF64 x86-64, static executable, no W+X LOAD segments, writable allocatable non-executable Limine requests."

@@ -126,6 +126,12 @@ protected_mode_entry:
     cmp ecx, 5
     jne .Ltrampoline_halt
 
+    // Check the maximum basic CPUID leaf before querying structured features.
+    xor eax, eax
+    cpuid
+    cmp eax, 7
+    jb .Ltrampoline_halt
+
     mov eax, 7
     xor ecx, ecx
     cpuid
