@@ -294,6 +294,7 @@ pub struct ApTrampolineParameters {
     pub paging_levels: u32,
     pub kernel_cr3: u64,
     pub stack_top: u64,
+    pub kernel_entry: u64,
 }
 
 /// Writes a validated AP handoff record into the reserved trampoline page.
@@ -345,6 +346,7 @@ pub fn write_trampoline_parameters(info: &ApStartupInfo) -> Result<(), SmpError>
         ),
         kernel_cr3: info.kernel_cr3,
         stack_top: info.stack_top,
+        kernel_entry: ap_kernel_entry as *const () as u64,
     };
 
     let physical_address = page_address
@@ -432,4 +434,46 @@ fn transition_ap(logical_id: usize, expected: CpuState, next: CpuState) -> Resul
         )
         .map(|_| ())
         .map_err(|_| SmpError::InvalidStateTransition)
+}
+
+/// Kernel-mode entry point selected by the AP trampoline after paging is active.
+///
+/// The trampoline passes the logical CPU ID in RDI and must already have loaded
+/// the kernel CR3, this CPU's startup stack, and the shared kernel code mapping.
+/// Interrupts remain disabled until a later scheduler stage explicitly enables
+/// them. This entry point performs only per-CPU descriptor setup and registration.
+pub extern "C" fn ap_kernel_entry(logical_id: u64) -> ! {
+    // SAFETY: The AP enters at CPL0 with the kernel page tables active.
+    unsafe {
+        core::arch::asm!("cli", options(nomem, nostack));
+    }
+
+    let logical_id = match usize::try_from(logical_id) {
+        Ok(value) if value != 0 && value < cpu_count().unwrap_or(0) => value,
+        _ => halt_application_processor(),
+    };
+
+    if gdt::initialize_cpu(logical_id).is_err() {
+        let _ = mark_failed(logical_id);
+        halt_application_processor();
+    }
+
+    crate::idt::load_current();
+
+    if mark_online(logical_id).is_err() {
+        let _ = mark_failed(logical_id);
+        halt_application_processor();
+    }
+
+    // Until the scheduler exists, an online AP remains safely quiescent.
+    halt_application_processor()
+}
+
+fn halt_application_processor() -> ! {
+    loop {
+        // SAFETY: This AP has interrupts disabled and must not execute further work yet.
+        unsafe {
+            core::arch::asm!("hlt", options(nomem, nostack));
+        }
+    }
 }
