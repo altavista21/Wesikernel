@@ -1,6 +1,7 @@
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use crate::acpi::{AcpiSummary, LocalApicCpuInfo, MAX_LOCAL_APIC_CPUS};
+use crate::gdt::{self, GdtError};
 
 const INVALID_APIC_ID: u32 = u32::MAX;
 const MAX_XAPIC_DESTINATION_ID: u32 = 0xfe;
@@ -59,6 +60,7 @@ pub enum SmpError {
     NotInitialized,
     InvalidLogicalId,
     InvalidStateTransition,
+    Gdt(GdtError),
 }
 
 struct CpuSlot {
@@ -182,6 +184,48 @@ pub fn cpu_info(logical_id: usize) -> Result<CpuDescriptor, SmpError> {
         processor_uid: slot.processor_uid.load(Ordering::Relaxed),
         is_bsp: slot.is_bsp.load(Ordering::Relaxed),
         state,
+    })
+}
+
+/// Describes the resources an AP needs before entering the kernel Rust code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ApStartupInfo {
+    pub logical_id: u32,
+    pub apic_id: u32,
+    pub processor_uid: u32,
+    pub stack_top: u64,
+}
+
+/// Claims a discovered AP and returns its reserved startup stack and identity.
+///
+/// The returned stack is kernel virtual memory. A future trampoline must load
+/// the kernel CR3 before using it. This function does not send INIT/SIPI.
+pub fn prepare_startup(logical_id: usize) -> Result<ApStartupInfo, SmpError> {
+    let count = cpu_count()?;
+    if logical_id == 0 || logical_id >= count {
+        return Err(SmpError::InvalidLogicalId);
+    }
+
+    let slot = &CPUS[logical_id];
+    let stack_top = gdt::startup_stack_top(logical_id).map_err(SmpError::Gdt)?;
+    if stack_top % 16 != 0 {
+        return Err(SmpError::InvalidStateTransition);
+    }
+
+    slot.state
+        .compare_exchange(
+            CpuState::Discovered as u8,
+            CpuState::Starting as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .map_err(|_| SmpError::InvalidStateTransition)?;
+
+    Ok(ApStartupInfo {
+        logical_id: logical_id as u32,
+        apic_id: slot.apic_id.load(Ordering::Relaxed),
+        processor_uid: slot.processor_uid.load(Ordering::Relaxed),
+        stack_top,
     })
 }
 
