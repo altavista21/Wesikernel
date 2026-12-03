@@ -19,7 +19,7 @@ SECTIONS
         *(.text .text.*)
     } :text
 
-    .rodata.ap_trampoline : ALIGN(16)
+    .rodata.ap_trampoline : ALIGN(4K)
     {
         KEEP(*(.rodata.ap_trampoline))
     } :rodata
@@ -29,7 +29,7 @@ SECTIONS
         *(.rodata .rodata.*)
     } :rodata
 
-    .limine_requests : ALIGN(8)
+    .limine_requests : ALIGN(4K)
     {
         KEEP(*(.limine_requests_start))
         KEEP(*(.limine_requests))
