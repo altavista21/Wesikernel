@@ -114,6 +114,7 @@ required_markers=(
     "[OK] AP trampoline template installed and verified:"
     "[OK] IRQ0 delivery self-check:"
     "[OK] LAPIC periodic timer self-check:"
+    "[OK] SMP AP startup self-check:"
 )
 
 for marker in "${required_markers[@]}"; do
@@ -133,4 +134,4 @@ if grep -Eq '(^|[[:space:]])(ERROR:|KERNEL PANIC:)' "$serial_log"; then
 fi
 
 cat "$serial_log"
-printf '%s\n' "QEMU smoke test passed: BSP boot, SMP topology discovery, AP trampoline installation, IRQ0, and LAPIC timer verified."
+printf '%s\n' "QEMU smoke test passed: BSP boot, all configured APs online, interrupt routing, and LAPIC timer verified."
