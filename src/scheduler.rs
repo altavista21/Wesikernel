@@ -59,6 +59,7 @@ pub enum SchedulerError {
     RunQueueFull,
     RunQueueCapacityCheckFailed,
     RunQueueOrderCheckFailed,
+    TaskStillReferenced,
 }
 
 #[repr(C)]
@@ -361,6 +362,53 @@ pub fn task_statistics(task_id: TaskId) -> Option<TaskStatistics> {
         timer_interrupts: task.timer_interrupt_count.load(Ordering::Acquire),
         completed: state == TaskState::Finished,
     })
+}
+
+/// Releases a completed task slot after every CPU has stopped referencing it.
+///
+/// The task must be Finished and absent from all per-CPU current-task pointers.
+/// Its saved context, entry point, stack contents, and counters are cleared
+/// before the slot becomes available to spawn() again.
+pub fn reap_finished(task_id: TaskId) -> Result<(), SchedulerError> {
+    let task = TASKS
+        .get(task_id.index())
+        .filter(|_| task_id.index() != 0)
+        .ok_or(SchedulerError::InvalidTaskState)?;
+
+    if task.state.load(Ordering::Acquire) != TaskState::Finished as u8 {
+        return Err(SchedulerError::InvalidTaskState);
+    }
+
+    if CPU_SCHEDULERS
+        .iter()
+        .any(|cpu| cpu.current_task.load(Ordering::Acquire) == task_id.index())
+    {
+        return Err(SchedulerError::TaskStillReferenced);
+    }
+
+    task.state
+        .compare_exchange(
+            TaskState::Finished as u8,
+            TaskState::Building as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .map_err(|_| SchedulerError::InvalidTaskState)?;
+
+    // SAFETY: Building exclusively reserves this finished slot, and no CPU's
+    // current-task pointer references it, so its context and stack are inactive.
+    unsafe {
+        *task.context.get() = TaskContext::empty();
+        *task.entry.get() = None;
+        (&mut *task.stack.get()).0.fill(0);
+    }
+    task.interrupt_frame
+        .store(core::ptr::null_mut(), Ordering::Relaxed);
+    task.dispatch_count.store(0, Ordering::Relaxed);
+    task.yield_count.store(0, Ordering::Relaxed);
+    task.timer_interrupt_count.store(0, Ordering::Relaxed);
+    task.state.store(TaskState::Empty as u8, Ordering::Release);
+    Ok(())
 }
 
 /// Creates a kernel thread on the bootstrap processor.

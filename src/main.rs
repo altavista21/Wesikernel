@@ -26,6 +26,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 static SCHEDULER_TASK_A_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_TASK_B_STEPS: AtomicU64 = AtomicU64::new(0);
+static SCHEDULER_REUSED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_AP_STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 fn scheduler_test_task_ap1() {
@@ -56,6 +57,10 @@ fn scheduler_test_task_b() {
             scheduler::halt_current();
         }
     }
+}
+
+fn scheduler_test_task_reused() {
+    SCHEDULER_REUSED_TASK_STEPS.fetch_add(1, Ordering::Release);
 }
 
 const LIMINE_REQUESTS_START: [u64; 4] = [
@@ -772,6 +777,71 @@ pub extern "C" fn _start() -> ! {
             );
             let _ = serial::write_line(
                 "[OK] per-CPU scheduler dispatch: AP CPUs 1, 2, 3 each completed 1 task",
+            );
+
+            if scheduler::reap_finished(task_a_id).is_err()
+                || scheduler::reap_finished(task_b_id).is_err()
+                || scheduler::task_statistics(task_b_id).is_some()
+            {
+                let _ = serial::write_line("ERROR: completed task reclamation failed");
+                halt_forever();
+            }
+
+            let reused_task_id = match scheduler::spawn(scheduler_test_task_reused) {
+                Ok(task_id) => task_id,
+                Err(error) => {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "ERROR: task slot reuse spawn failed: {:?}",
+                        error
+                    );
+                    halt_forever();
+                }
+            };
+            if reused_task_id != task_a_id {
+                let _ = serial::write_line("ERROR: scheduler did not reuse the reclaimed task slot");
+                halt_forever();
+            }
+
+            match scheduler::run() {
+                Ok(1) if SCHEDULER_REUSED_TASK_STEPS.load(Ordering::Acquire) == 1 => {}
+                Ok(completed) => {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "ERROR: reused task execution incomplete: {} tasks completed",
+                        completed
+                    );
+                    halt_forever();
+                }
+                Err(error) => {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "ERROR: reused task scheduler run failed: {:?}",
+                        error
+                    );
+                    halt_forever();
+                }
+            }
+
+            let reused_stats = scheduler::task_statistics(reused_task_id);
+            if !matches!(
+                reused_stats,
+                Some(stats)
+                    if stats.dispatches == 1
+                        && stats.voluntary_yields == 0
+                        && stats.timer_interrupts == 0
+                        && stats.completed
+            ) {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: reused task statistics were not reset: {:?}",
+                    reused_stats
+                );
+                halt_forever();
+            }
+
+            let _ = serial::write_line(
+                "[OK] scheduler task lifecycle: finished slots reclaimed, stack cleared, slot reused with reset statistics",
             );
         }
         Ok(completed) => {
