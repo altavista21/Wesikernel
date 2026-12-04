@@ -744,9 +744,8 @@ pub extern "C" fn _start() -> ! {
         );
         halt_forever();
     }
-    let _ = serial::write_line(
-        "[OK] scheduler task execution: interrupts enabled, LAPIC timer active",
-    );
+    let _ =
+        serial::write_line("[OK] scheduler task execution: interrupts enabled, LAPIC timer active");
 
     match scheduler::run() {
         Ok(2)
