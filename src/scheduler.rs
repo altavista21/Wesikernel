@@ -583,17 +583,7 @@ fn spawn_on_root(
             None => {
                 TASKS[index].owner_cpu.store(0, Ordering::Relaxed);
                 TASKS[index].address_space_root.store(0, Ordering::Relaxed);
-                TASKS[index].interrupt_frame.store(core::ptr::null_mut(), Ordering::Relaxed);
-                TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
-                TASKS[index].yield_count.store(0, Ordering::Relaxed);
-                TASKS[index].timer_interrupt_count.store(0, Ordering::Relaxed);
-                unsafe {
-                    *TASKS[index].context.get() = TaskContext::empty();
-                    *TASKS[index].entry.get() = None;
-                }
-                TASKS[index].owner_cpu.store(0, Ordering::Relaxed);
-                TASKS[index].address_space_root.store(0, Ordering::Relaxed);
-                TASKS[index].interrupt_frame.store(core::ptr::null_mut(), Ordering::Relaxed);
+                TASKS[index]\n                    .interrupt_frame\n                    .store(core::ptr::null_mut(), Ordering::Relaxed);
                 TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
                 TASKS[index].yield_count.store(0, Ordering::Relaxed);
                 TASKS[index].timer_interrupt_count.store(0, Ordering::Relaxed);
@@ -610,6 +600,16 @@ fn spawn_on_root(
         let frame_address = match initial_stack_top.checked_sub(7 * size_of::<u64>()) {
             Some(value) => value,
             None => {
+                TASKS[index].owner_cpu.store(0, Ordering::Relaxed);
+                TASKS[index].address_space_root.store(0, Ordering::Relaxed);
+                TASKS[index].interrupt_frame.store(core::ptr::null_mut(), Ordering::Relaxed);
+                TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
+                TASKS[index].yield_count.store(0, Ordering::Relaxed);
+                TASKS[index].timer_interrupt_count.store(0, Ordering::Relaxed);
+                unsafe {
+                    *TASKS[index].context.get() = TaskContext::empty();
+                    *TASKS[index].entry.get() = None;
+                }
                 TASKS[index]
                     .state
                     .store(TaskState::Empty as u8, Ordering::Release);
