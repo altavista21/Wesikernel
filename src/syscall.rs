@@ -135,7 +135,8 @@ pub extern "C" fn wesikernel_syscall_handler(
                 Ok(()) => 0,
                 Err(crate::ipc::IpcError::QueueFull) => EAGAIN,
                 Err(crate::ipc::IpcError::MessageTooLarge) => EMSGSIZE,
-                Err(crate::ipc::IpcError::InvalidChannel) => EINVAL,
+                Err(crate::ipc::IpcError::InvalidChannel)
+                | Err(crate::ipc::IpcError::BufferTooSmall) => EINVAL,
             };
         }
         SYSCALL_IPC_SEND_USER => {
@@ -147,7 +148,7 @@ pub extern "C" fn wesikernel_syscall_handler(
                 }
             };
             if length == 0 {
-                saved.rax = 0;
+                saved.rax = EINVAL;
                 return frame;
             }
             let channel = match usize::try_from(saved.rdi)
