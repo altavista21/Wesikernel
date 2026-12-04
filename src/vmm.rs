@@ -54,7 +54,7 @@ impl AddressSpace {
         Ok(())
     }
 
-    /// Releases this root. It must not be active on the current CPU.
+    /// Releases this root. It must not be active on any CPU.
     /// Shared kernel page-table branches are deliberately not freed.
     ///
     /// # Safety
@@ -727,6 +727,21 @@ pub fn create_address_space() -> Result<AddressSpace, VmmError> {
     }
 
     Ok(AddressSpace { root_physical: root })
+}
+
+/// Restores the boot kernel page-table root on the current CPU.
+pub fn activate_kernel_address_space() -> Result<(), VmmError> {
+    let _guard = acquire_lock();
+    initialized_levels()?;
+    let root = KERNEL_ROOT.load(Ordering::Acquire);
+    if root == 0 {
+        return Err(VmmError::KernelRootUnavailable);
+    }
+    // SAFETY: The kernel root was validated and captured during VMM initialization.
+    unsafe {
+        asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags));
+    }
+    Ok(())
 }
 
 /// Returns the active kernel page-table root as a validated physical address.
