@@ -639,6 +639,19 @@ pub fn run() -> Result<usize, SchedulerError> {
             return Err(SchedulerError::InvalidTaskState);
         }
         // SAFETY: Every Ready task owns a complete, stack-resident iret frame.
+        let frame = unsafe { &*next_frame };
+        let _ = writeln!(
+            crate::serial::SerialWriter,
+            "[TEST] task frame {}: ptr={:#x} rip={:#x} cs={:#x} flags={:#x}",
+            next_task,
+            next_frame as usize,
+            frame.instruction_pointer,
+            frame.code_segment,
+            frame.rflags
+        );
+        if !frame.originated_in_kernel() || frame.rflags & 0x02 == 0 {
+            return Err(SchedulerError::InvalidTaskState);
+        }
         unsafe {
             wesikernel_switch_to_interrupt_frame(&mut scheduler_context, next_frame);
         }
