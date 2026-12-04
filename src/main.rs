@@ -690,34 +690,6 @@ pub extern "C" fn _start() -> ! {
         scheduler_test_task_ap3,
     ];
     let mut ap_task_ids = [None; 3];
-    for (logical_id, task) in ap_tasks.iter().enumerate() {
-        if logical_id + 1 >= online_cpus {
-            let _ = writeln!(
-                serial::SerialWriter,
-                "ERROR: scheduler task assignment missing CPU {}",
-                logical_id + 1
-            );
-            halt_forever();
-        }
-        let _ = writeln!(
-            serial::SerialWriter,
-            "[TEST] scheduler AP task {} spawn begin",
-            logical_id + 1
-        );
-        ap_task_ids[logical_id] = match scheduler::spawn_on(logical_id + 1, *task) {
-            Ok(task_id) => Some(task_id),
-            Err(error) => {
-                let _ = writeln!(
-                    serial::SerialWriter,
-                    "ERROR: scheduler task assignment failed for CPU {}: {:?}",
-                    logical_id + 1,
-                    error
-                );
-                halt_forever();
-            }
-        };
-    }
-
     let _ = serial::write_line("[TEST] scheduler AP tasks queued");
     let premature_yield_rejected = scheduler::yield_now()
         == Err(scheduler::SchedulerError::NotRunning)
@@ -774,6 +746,34 @@ pub extern "C" fn _start() -> ! {
                 );
                 halt_forever();
             }
+            for (logical_id, task) in ap_tasks.iter().enumerate() {
+                let cpu_id = logical_id + 1;
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "[TEST] scheduler AP task {} spawn begin",
+                    cpu_id
+                );
+                ap_task_ids[logical_id] = match scheduler::spawn_on(cpu_id, *task) {
+                    Ok(task_id) => {
+                        let _ = writeln!(
+                            serial::SerialWriter,
+                            "[TEST] scheduler AP task {} queued",
+                            cpu_id
+                        );
+                        Some(task_id)
+                    }
+                    Err(error) => {
+                        let _ = writeln!(
+                            serial::SerialWriter,
+                            "ERROR: scheduler task assignment failed for CPU {}: {:?}",
+                            cpu_id,
+                            error
+                        );
+                        halt_forever();
+                    }
+                };
+            }
+
             let mut ap_tasks_completed = true;
             for counter in SCHEDULER_AP_STEPS.iter() {
                 for _ in 0..10_000_000 {
