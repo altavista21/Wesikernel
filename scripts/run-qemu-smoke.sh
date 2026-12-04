@@ -75,6 +75,7 @@ xorriso -as mkisofs \
 "$limine_tool" bios-install "$iso"
 
 serial_log="$work_dir/serial.log"
+qemu_debug_log="$work_dir/qemu-debug.log"
 set +e
 timeout --signal=TERM 40s qemu-system-x86_64 \
     -machine q35 \
@@ -86,6 +87,7 @@ timeout --signal=TERM 40s qemu-system-x86_64 \
     -display none \
     -serial "file:$serial_log" \
     -monitor none \
+    -d int,cpu_reset -D "$qemu_debug_log" \
     -no-reboot \
     -no-shutdown
 qemu_status=$?
@@ -120,6 +122,10 @@ for marker in "${required_markers[@]}"; do
     if ! grep -Fq "$marker" "$serial_log"; then
         printf 'ERROR: missing QEMU boot marker: %s\n' "$marker" >&2
         cat "$serial_log" >&2
+        if [[ -s "$qemu_debug_log" ]]; then
+            printf '%s\n' "--- QEMU exception trace (last 120 lines) ---" >&2
+            tail -n 120 "$qemu_debug_log" >&2
+        fi
         exit 1
     fi
 done
