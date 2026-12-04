@@ -79,7 +79,13 @@ impl AddressSpace {
         if virtual_address >= user_address_limit()? {
             return Err(VmmError::NonUserAddress);
         }
-        map_page_in_root(self.root_physical, virtual_address, physical_address, flags, levels)
+        map_page_in_root(
+            self.root_physical,
+            virtual_address,
+            physical_address,
+            flags,
+            levels,
+        )
     }
 
     /// Removes one user mapping from this address space without freeing its frame.
@@ -214,7 +220,9 @@ impl AddressSpace {
             if page == last_page {
                 break;
             }
-            page = page.checked_add(PAGE_SIZE).ok_or(VmmError::AddressOverflow)?;
+            page = page
+                .checked_add(PAGE_SIZE)
+                .ok_or(VmmError::AddressOverflow)?;
         }
         Ok(())
     }
@@ -609,16 +617,16 @@ fn translate_from_root(
     Ok(None)
 }
 
-fn validate_user_table_tree(
-    table_physical: u64,
-    level: u8,
-    is_root: bool,
-) -> Result<(), VmmError> {
+fn validate_user_table_tree(table_physical: u64, level: u8, is_root: bool) -> Result<(), VmmError> {
     if level <= 1 {
         return Ok(());
     }
     let table = table_pointer(table_physical)?;
-    let entry_count = if is_root { ENTRY_COUNT / 2 } else { ENTRY_COUNT };
+    let entry_count = if is_root {
+        ENTRY_COUNT / 2
+    } else {
+        ENTRY_COUNT
+    };
     // SAFETY: The table is a page-table frame owned by this inactive address space.
     for index in 0..entry_count {
         let entry = unsafe { ptr::read_volatile(table.add(index)) };
@@ -633,16 +641,16 @@ fn validate_user_table_tree(
     Ok(())
 }
 
-fn free_user_table_tree(
-    table_physical: u64,
-    level: u8,
-    is_root: bool,
-) -> Result<(), VmmError> {
+fn free_user_table_tree(table_physical: u64, level: u8, is_root: bool) -> Result<(), VmmError> {
     if level <= 1 {
         return Ok(());
     }
     let table = table_pointer(table_physical)?;
-    let entry_count = if is_root { ENTRY_COUNT / 2 } else { ENTRY_COUNT };
+    let entry_count = if is_root {
+        ENTRY_COUNT / 2
+    } else {
+        ENTRY_COUNT
+    };
     for index in 0..entry_count {
         // SAFETY: The table is part of the private lower-half hierarchy.
         let entry = unsafe { ptr::read_volatile(table.add(index)) };
@@ -687,7 +695,9 @@ fn map_page_in_root(
                 return Err(VmmError::HugePageConflict);
             }
             let mut updated = entry | USER;
-            if flags.writable { updated |= WRITABLE; }
+            if flags.writable {
+                updated |= WRITABLE;
+            }
             // SAFETY: The VMM lock serializes page-table mutations.
             unsafe { ptr::write_volatile(table.add(index), updated) };
             table_physical = entry & ADDRESS_MASK;
@@ -714,7 +724,9 @@ fn map_page_in_root(
                 }
             }
             let mut parent_flags = PRESENT | USER;
-            if flags.writable { parent_flags |= WRITABLE; }
+            if flags.writable {
+                parent_flags |= WRITABLE;
+            }
             // SAFETY: The VMM lock serializes this parent-entry update.
             unsafe { ptr::write_volatile(table.add(index), frame | parent_flags) };
             created[created_count] = (table_physical, index, frame);
@@ -739,12 +751,24 @@ fn map_page_in_root(
     }
 
     let mut entry = physical_address | PRESENT | USER;
-    if flags.writable { entry |= WRITABLE; }
-    if flags.write_through { entry |= WRITE_THROUGH; }
-    if flags.cache_disable { entry |= CACHE_DISABLE; }
-    if flags.pat { entry |= HUGE_PAGE; }
-    if flags.global { entry |= GLOBAL; }
-    if flags.no_execute { entry |= NO_EXECUTE; }
+    if flags.writable {
+        entry |= WRITABLE;
+    }
+    if flags.write_through {
+        entry |= WRITE_THROUGH;
+    }
+    if flags.cache_disable {
+        entry |= CACHE_DISABLE;
+    }
+    if flags.pat {
+        entry |= HUGE_PAGE;
+    }
+    if flags.global {
+        entry |= GLOBAL;
+    }
+    if flags.no_execute {
+        entry |= NO_EXECUTE;
+    }
     // SAFETY: The VMM lock serializes the leaf-entry update.
     unsafe { ptr::write_volatile(leaf_table.add(leaf_index), entry) };
 
@@ -922,7 +946,9 @@ pub fn validate_user_range(
         if page == last_page {
             break;
         }
-        page = page.checked_add(PAGE_SIZE).ok_or(VmmError::AddressOverflow)?;
+        page = page
+            .checked_add(PAGE_SIZE)
+            .ok_or(VmmError::AddressOverflow)?;
     }
 
     Ok(())
@@ -1068,7 +1094,9 @@ pub fn create_address_space() -> Result<AddressSpace, VmmError> {
         }
     }
 
-    Ok(AddressSpace { root_physical: root })
+    Ok(AddressSpace {
+        root_physical: root,
+    })
 }
 
 /// Restores the boot kernel page-table root on the current CPU.
