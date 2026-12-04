@@ -126,6 +126,12 @@ pub extern "C" fn wesikernel_interrupt_handler(
         fatal_unhandled_interrupt(vector, error_code);
     }
 
+    if vector == crate::timer::LAPIC_TIMER_VECTOR as u64 {
+        // The scheduler records this frame only when the interrupted stack
+        // belongs to a currently running task on this CPU.
+        let _ = crate::scheduler::record_current_interrupt_frame(frame);
+    }
+
     let handler = VECTOR_HANDLERS[vector as usize].load(Ordering::Acquire);
     if handler == 0 {
         crate::apic::end_of_interrupt();
