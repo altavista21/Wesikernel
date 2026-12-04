@@ -34,6 +34,18 @@ pub struct AddressSpace {
 }
 
 impl AddressSpace {
+    /// Creates a non-owning handle for a scheduler-owned address-space root.
+    /// The caller must ensure the root remains alive while the handle is used.
+    pub(crate) fn from_root(root_physical: u64) -> Option<Self> {
+        if root_physical == 0 {
+            None
+        } else {
+            Some(Self { root_physical })
+        }
+    }
+}
+
+impl AddressSpace {
     /// Returns the physical address loaded into CR3 for this address space.
     pub const fn root_physical(&self) -> u64 {
         self.root_physical
