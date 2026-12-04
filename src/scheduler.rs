@@ -1,6 +1,6 @@
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 use crate::acpi::MAX_LOCAL_APIC_CPUS;
 
@@ -629,9 +629,7 @@ pub fn yield_now() -> Result<(), SchedulerError> {
     TASKS[task_id]
         .interrupt_frame
         .store(core::ptr::null_mut(), Ordering::Release);
-    TASKS[task_id]
-        .yield_count
-        .fetch_add(1, Ordering::Relaxed);
+    TASKS[task_id].yield_count.fetch_add(1, Ordering::Relaxed);
     TASKS[task_id]
         .state
         .store(TaskState::Ready as u8, Ordering::Release);
