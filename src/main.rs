@@ -829,6 +829,12 @@ pub extern "C" fn _start() -> ! {
                 halt_forever();
             }
 
+            if scheduler::join(task_a_id).is_err() || scheduler::join(task_b_id).is_err() {
+                let _ = serial::write_line("ERROR: scheduler join failed for completed tasks");
+                halt_forever();
+            }
+            let _ = serial::write_line("[OK] scheduler task join: completed task handles acknowledged");
+
             let _ = serial::write_line(
                 "[OK] scheduler task statistics: BSP dispatch/yield/completion and AP completion verified",
             );
@@ -845,6 +851,8 @@ pub extern "C" fn _start() -> ! {
             if scheduler::reap_finished(task_a_id).is_err()
                 || scheduler::reap_finished(task_b_id).is_err()
                 || scheduler::task_statistics(task_b_id).is_some()
+                || scheduler::join(task_a_id)
+                    != Err(scheduler::SchedulerError::InvalidTaskState)
             {
                 let _ = serial::write_line("ERROR: completed task reclamation failed");
                 halt_forever();

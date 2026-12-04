@@ -63,6 +63,7 @@ pub enum SchedulerError {
     RunQueueCapacityCheckFailed,
     RunQueueOrderCheckFailed,
     TaskStillReferenced,
+    JoinSelf,
 }
 
 #[repr(C)]
@@ -372,6 +373,43 @@ pub fn task_statistics(task_id: TaskId) -> Option<TaskStatistics> {
     })
 }
 
+/// Waits cooperatively until another task has completed.
+///
+/// The caller must be a running task. Waiting yields the CPU so other ready
+/// tasks can run; a task cannot join itself or a stale/reclaimed handle.
+pub fn join(task_id: TaskId) -> Result<(), SchedulerError> {
+    if task_id.index == 0 || task_id.index >= MAX_TASKS {
+        return Err(SchedulerError::InvalidTaskState);
+    }
+
+    loop {
+        let task = &TASKS[task_id.index];
+        if task.generation.load(Ordering::Acquire) != task_id.generation {
+            return Err(SchedulerError::InvalidTaskState);
+        }
+
+        match TaskState::from_raw(task.state.load(Ordering::Acquire)) {
+            Some(TaskState::Finished) => return Ok(()),
+            Some(TaskState::Ready | TaskState::Running) => {}
+            _ => return Err(SchedulerError::InvalidTaskState),
+        }
+
+        let cpu_id =
+            crate::smp::current_logical_id().map_err(|_| SchedulerError::InvalidTaskState)?;
+        let cpu = CPU_SCHEDULERS
+            .get(cpu_id)
+            .ok_or(SchedulerError::InvalidTaskState)?;
+        if !cpu.running.load(Ordering::Acquire) {
+            return Err(SchedulerError::NotRunning);
+        }
+        if cpu.current_task.load(Ordering::Acquire) == task_id.index {
+            return Err(SchedulerError::JoinSelf);
+        }
+
+        yield_now()?;
+    }
+}
+
 /// Releases a completed task slot after every CPU has stopped referencing it.
 ///
 /// The task must be Finished and absent from all per-CPU current-task pointers.
@@ -674,7 +712,6 @@ fn next_ready_task(cpu_id: usize) -> Option<usize> {
     None
 }
 
-/// Yields the current task to the scheduler and resumes when selected again.
 /// Yields the current task to the scheduler and resumes when selected again.
 ///
 /// If called with interrupts enabled, the task's interrupt state is restored
