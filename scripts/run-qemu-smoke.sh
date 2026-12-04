@@ -112,7 +112,8 @@ required_markers=(
     "[OK] LAPIC periodic timer self-check:"
     "[OK] SMP AP startup self-check: 4/4 CPUs online"
     "[OK] per-CPU run queues: 4 queues, FIFO and capacity verified"
-    "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed"
+    "[OK] scheduler preemption: LAPIC timer switched between two non-yielding tasks"
+    "[OK] scheduler cooperative yield: saved iret frame restored after voluntary yield"
 )
 
 for marker in "${required_markers[@]}"; do
