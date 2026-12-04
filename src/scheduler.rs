@@ -710,7 +710,10 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
         if SCHEDULER_SHUTDOWN.load(Ordering::Acquire) {
             break;
         }
-        core::hint::spin_loop();
+        // Avoid hammering the shared run-queue lock while the BSP publishes work.
+        for _ in 0..256 {
+            core::hint::spin_loop();
+        }
     }
 
     cpu.current_task.store(0, Ordering::Release);
