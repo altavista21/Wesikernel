@@ -47,6 +47,7 @@ pub enum IpcError {
     InvalidChannel,
     MessageTooLarge,
     QueueFull,
+    BufferTooSmall,
 }
 
 struct Queue {
@@ -86,6 +87,19 @@ impl Queue {
         self.head = (self.head + 1) % QUEUE_CAPACITY;
         self.length -= 1;
         message
+    }
+
+    fn pop_if_fits(&mut self, maximum_length: usize) -> Result<Option<Message>, IpcError> {
+        if self.length == 0 {
+            return Ok(None);
+        }
+
+        let message = self.messages[self.head].as_ref().ok_or(IpcError::InvalidChannel)?;
+        if message.length > maximum_length {
+            return Err(IpcError::BufferTooSmall);
+        }
+
+        Ok(self.pop())
     }
 }
 
@@ -138,6 +152,12 @@ impl Channel {
         // SAFETY: The guard provides exclusive access to the queue.
         unsafe { (&mut *self.queue.get()).pop() }
     }
+
+    fn receive_limited(&self, maximum_length: usize) -> Result<Option<Message>, IpcError> {
+        let _guard = self.lock();
+        // SAFETY: The guard provides exclusive access to the queue.
+        unsafe { (&mut *self.queue.get()).pop_if_fits(maximum_length) }
+    }
 }
 
 struct ChannelGuard<'a> {
@@ -182,4 +202,19 @@ pub fn receive(channel_id: ChannelId) -> Result<Option<Message>, IpcError> {
         .get(channel_id.0)
         .ok_or(IpcError::InvalidChannel)?;
     Ok(channel.receive())
+}
+
+/// Receives a message only when it fits the caller's buffer limit.
+/// Oversized messages remain queued so callers can retry with a larger buffer.
+pub fn receive_limited(
+    channel_id: ChannelId,
+    maximum_length: usize,
+) -> Result<Option<Message>, IpcError> {
+    if maximum_length > MAX_MESSAGE_SIZE {
+        return Err(IpcError::MessageTooLarge);
+    }
+    let channel = CHANNELS
+        .get(channel_id.0)
+        .ok_or(IpcError::InvalidChannel)?;
+    channel.receive_limited(maximum_length)
 }
