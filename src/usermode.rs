@@ -9,7 +9,7 @@ pub enum UserModeError {
     NullEntry,
     NonUserAddress,
     MisalignedStack,
-    StackBelowEntry,
+    NullStack,
 }
 
 /// Validates the initial instruction and stack addresses for a lower-half user task.
@@ -23,8 +23,8 @@ pub fn validate(entry: u64, stack: u64) -> Result<(), UserModeError> {
     if stack & 0xf != 0 {
         return Err(UserModeError::MisalignedStack);
     }
-    if stack < PAGE_SIZE || entry < PAGE_SIZE || stack <= entry {
-        return Err(UserModeError::StackBelowEntry);
+    if stack < PAGE_SIZE || entry < PAGE_SIZE {
+        return Err(UserModeError::NullStack);
     }
     Ok(())
 }
