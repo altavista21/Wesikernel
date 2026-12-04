@@ -1082,6 +1082,22 @@ pub fn activate_kernel_address_space() -> Result<(), VmmError> {
     Ok(())
 }
 
+/// Validates a user page against the page-table root currently loaded in CR3.
+///
+/// This is intended for privilege-boundary checks such as syscall entry. It
+/// checks effective USER, WRITABLE, and NX permissions across the page walk.
+pub fn validate_active_user_page(
+    virtual_address: u64,
+    writable: bool,
+    executable: bool,
+) -> Result<(), VmmError> {
+    let root_physical = current_root_physical()?;
+    if root_physical == 0 {
+        return Err(VmmError::PhysicalAddressOutOfRange);
+    }
+    AddressSpace { root_physical }.validate_user_page(virtual_address, writable, executable)
+}
+
 /// Returns the active kernel page-table root as a validated physical address.
 ///
 /// The value is suitable for loading into CR3 on an AP only after the
