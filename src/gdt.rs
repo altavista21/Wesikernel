@@ -182,6 +182,9 @@ pub fn set_kernel_stack_top(
     if logical_id >= MAX_LOCAL_APIC_CPUS || stack_top == 0 || stack_top % 16 != 0 {
         return Err(GdtError::InvalidLogicalCpu);
     }
+    if crate::smp::current_logical_id().ok() != Some(logical_id) {
+        return Err(GdtError::InvalidLogicalCpu);
+    }
     if !CPU_INITIALIZED[logical_id].load(Ordering::Acquire) {
         return Err(GdtError::NotInitialized);
     }
