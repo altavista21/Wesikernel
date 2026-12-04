@@ -9,6 +9,9 @@ pub enum UserModeError {
     NonUserAddress,
     MisalignedStack,
     NullStack,
+    EntryNotExecutable,
+    StackNotWritable,
+    AddressSpace,
 }
 
 /// Validates the initial instruction and stack addresses for a lower-half user task.
@@ -28,6 +31,41 @@ pub fn validate(entry: u64, stack: u64) -> Result<(), UserModeError> {
         return Err(UserModeError::NullStack);
     }
     Ok(())
+}
+
+
+/// Enters ring 3 using a specific address space after checking both mappings.
+///
+/// The instruction address must resolve through executable user pages and
+/// the byte below the initial stack pointer must resolve through writable
+/// user pages. The address space is activated before the privilege transition.
+///
+/// # Safety
+/// The caller must provide a valid per-CPU TSS RSP0 stack, keep the address
+/// space alive, and ensure the kernel's interrupt/exception policy is suitable
+/// for running user code. Interrupts remain disabled by `enter`.
+pub unsafe fn enter_in_address_space(
+    address_space: &crate::vmm::AddressSpace,
+    entry: u64,
+    stack: u64,
+) -> Result<Infallible, UserModeError> {
+    validate(entry, stack)?;
+    address_space
+        .validate_user_page(entry, false, true)
+        .map_err(|_| UserModeError::EntryNotExecutable)?;
+
+    let stack_byte = stack.checked_sub(1).ok_or(UserModeError::StackNotWritable)?;
+    address_space
+        .validate_user_page(stack_byte, true, false)
+        .map_err(|_| UserModeError::StackNotWritable)?;
+
+    address_space
+        .activate()
+        .map_err(|_| UserModeError::AddressSpace)?;
+
+    // SAFETY: The requested entry and stack pages were checked against this
+    // address space; the caller still guarantees TSS and lifetime invariants.
+    unsafe { enter(entry, stack) }
 }
 
 /// Transfers the current CPU from CPL0 to CPL3 using an IRETQ frame.
