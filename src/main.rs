@@ -804,9 +804,8 @@ pub extern "C" fn _start() -> ! {
                 || scheduler::reap_finished(task_a_id)
                     != Err(scheduler::SchedulerError::InvalidTaskState)
             {
-                let _ = serial::write_line(
-                    "ERROR: stale task handle remained valid after slot reuse",
-                );
+                let _ =
+                    serial::write_line("ERROR: stale task handle remained valid after slot reuse");
                 halt_forever();
             }
 
