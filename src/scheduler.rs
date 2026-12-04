@@ -624,6 +624,12 @@ pub fn run() -> Result<usize, SchedulerError> {
             .dispatch_count
             .fetch_add(1, Ordering::Relaxed);
         cpu.current_task.store(next_task, Ordering::Release);
+        let _ = writeln!(
+            crate::serial::SerialWriter,
+            "[TEST] scheduler dispatch task {} on CPU {}",
+            next_task,
+            cpu_id
+        );
 
         // SAFETY: The selected task's context was fully initialized before its
         // Ready state was published. scheduler_context remains live until run returns.
@@ -863,6 +869,12 @@ extern "C" fn task_bootstrap() -> ! {
     if task_id == 0 || task_id >= MAX_TASKS {
         halt_current();
     }
+    let _ = writeln!(
+        crate::serial::SerialWriter,
+        "[TEST] task {} bootstrap on CPU {}",
+        task_id,
+        cpu_id
+    );
 
     // SAFETY: The scheduler selected this task after publishing its entry pointer.
     let entry = unsafe { (*TASKS[task_id].entry.get()).unwrap_or_else(|| halt_current()) };
@@ -873,6 +885,12 @@ extern "C" fn task_bootstrap() -> ! {
         asm!("sti", options(nomem, nostack));
     }
     entry();
+    let _ = writeln!(
+        crate::serial::SerialWriter,
+        "[TEST] task {} entry returned on CPU {}",
+        task_id,
+        cpu_id
+    );
 
     // A completed task must return to the scheduler with interrupts disabled.
     // SAFETY: The scheduler context is entered with maskable interrupts closed.
