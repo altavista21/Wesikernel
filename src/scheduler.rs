@@ -19,6 +19,11 @@ impl TaskId {
     pub const fn index(self) -> usize {
         self.index
     }
+
+    /// Returns a compact identity that distinguishes reused task slots.
+    pub const fn as_u64(self) -> u64 {
+        (self.generation << 8) | self.index as u64
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -340,6 +345,26 @@ pub fn record_current_interrupt_frame(frame: *mut crate::idt::InterruptFrame) ->
     task.interrupt_frame.store(frame, Ordering::Release);
     task.timer_interrupt_count.fetch_add(1, Ordering::Relaxed);
     true
+}
+
+/// Returns the generation-checked identity of the task running on this CPU.
+pub fn current_task_id() -> Option<TaskId> {
+    let cpu_id = crate::smp::current_logical_id().ok()?;
+    let cpu = CPU_SCHEDULERS.get(cpu_id)?;
+    let index = cpu.current_task.load(Ordering::Acquire);
+    if index == 0 || index >= MAX_TASKS {
+        return None;
+    }
+
+    let task = &TASKS[index];
+    if task.state.load(Ordering::Acquire) != TaskState::Running as u8 {
+        return None;
+    }
+
+    Some(TaskId {
+        index,
+        generation: task.generation.load(Ordering::Acquire),
+    })
 }
 
 /// Returns the current task's last captured interrupt frame, if any.
