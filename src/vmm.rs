@@ -1050,6 +1050,24 @@ pub fn create_address_space() -> Result<AddressSpace, VmmError> {
 }
 
 /// Restores the boot kernel page-table root on the current CPU.
+/// Activates a previously created address-space root on the current CPU.
+///
+/// # Safety
+/// The root must remain allocated and its shared kernel mappings must remain valid.
+pub unsafe fn activate_address_space_root(root_physical: u64) -> Result<(), VmmError> {
+    if root_physical == 0 || root_physical & PAGE_MASK != 0 || root_physical & !ADDRESS_MASK != 0 {
+        return Err(VmmError::PhysicalAddressOutOfRange);
+    }
+    let _guard = acquire_lock();
+    initialized_levels()?;
+    table_pointer(root_physical)?;
+    // SAFETY: The caller guarantees the root lifetime and kernel mappings.
+    unsafe {
+        asm!("mov cr3, {}", in(reg) root_physical, options(nostack, preserves_flags));
+    }
+    Ok(())
+}
+
 pub fn activate_kernel_address_space() -> Result<(), VmmError> {
     let _guard = acquire_lock();
     initialized_levels()?;
