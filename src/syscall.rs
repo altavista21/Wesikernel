@@ -3,7 +3,12 @@ use crate::idt::InterruptFrame;
 const SYSCALL_VECTOR: u64 = 0x80;
 const SYSCALL_PING: u64 = 0;
 const SYSCALL_ABI_VERSION: u64 = 1;
+const SYSCALL_IPC_SEND_INLINE: u64 = 2;
+const SYSCALL_IPC_RECEIVE_INLINE: u64 = 3;
 const ENOSYS: u64 = (-38_i64) as u64;
+const EAGAIN: u64 = (-11_i64) as u64;
+const EINVAL: u64 = (-22_i64) as u64;
+const EMSGSIZE: u64 = (-90_i64) as u64;
 const PING_MAGIC: u64 = 0x5753_494b;
 
 #[repr(C)]
@@ -34,8 +39,10 @@ struct UserSyscallFrame {
 
 /// Handles the initial ring-3 software-interrupt syscall ABI.
 ///
-/// RAX selects the call. RAX is also the return register. The first ABI only
-/// exposes pointer-free calls so user memory is never trusted or dereferenced.
+/// RAX selects the call. Calls 0 and 1 are Ping and ABI version. Call 2 sends
+/// up to eight inline bytes (RDI=channel, RSI=payload, RDX=length). Call 3
+/// receives one message (RDI=channel; RAX=payload, RSI=sender, RDX=length).
+/// The IPC calls are pointer-free, so user memory is never dereferenced.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_syscall_handler(
     frame: *mut UserSyscallFrame,
@@ -86,11 +93,83 @@ pub extern "C" fn wesikernel_syscall_handler(
     saved.rflags &= !(RFLAGS_IOPL | RFLAGS_NT | RFLAGS_VM | RFLAGS_VIF | RFLAGS_VIP | RFLAGS_IF);
     saved.rflags |= 1 << 1;
 
-    saved.rax = match saved.rax {
-        SYSCALL_PING => PING_MAGIC,
-        SYSCALL_ABI_VERSION => 1,
-        _ => ENOSYS,
-    };
+    match saved.rax {
+        SYSCALL_PING => {
+            saved.rax = PING_MAGIC;
+        }
+        SYSCALL_ABI_VERSION => {
+            saved.rax = 1;
+        }
+        SYSCALL_IPC_SEND_INLINE => {
+            let length = match usize::try_from(saved.rdx) {
+                Ok(value) if value <= 8 => value,
+                _ => {
+                    saved.rax = EMSGSIZE;
+                    return frame;
+                }
+            };
+            let channel = match usize::try_from(saved.rdi)
+                .ok()
+                .and_then(|index| crate::ipc::channel(index).ok())
+            {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let sender = match crate::scheduler::current_task_id() {
+                Some(task_id) => task_id.as_u64(),
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let payload = saved.rsi.to_le_bytes();
+            saved.rax = match crate::ipc::send(channel, sender, &payload[..length]) {
+                Ok(()) => 0,
+                Err(crate::ipc::IpcError::QueueFull) => EAGAIN,
+                Err(crate::ipc::IpcError::MessageTooLarge) => EMSGSIZE,
+                Err(crate::ipc::IpcError::InvalidChannel) => EINVAL,
+            };
+        }
+        SYSCALL_IPC_RECEIVE_INLINE => {
+            let channel = match usize::try_from(saved.rdi)
+                .ok()
+                .and_then(|index| crate::ipc::channel(index).ok())
+            {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            match crate::ipc::receive(channel) {
+                Ok(Some(message)) => {
+                    let mut payload = [0_u8; 8];
+                    let length = message.as_bytes().len();
+                    payload[..length.min(8)]
+                        .copy_from_slice(&message.as_bytes()[..length.min(8)]);
+                    saved.rax = u64::from_le_bytes(payload);
+                    saved.rsi = message.sender;
+                    saved.rdx = length as u64;
+                }
+                Ok(None) => {
+                    saved.rax = EAGAIN;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                }
+                Err(_) => {
+                    saved.rax = EINVAL;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                }
+            }
+        }
+        _ => {
+            saved.rax = ENOSYS;
+        }
+    }
 
     frame
 }
