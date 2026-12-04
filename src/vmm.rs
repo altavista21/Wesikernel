@@ -43,7 +43,12 @@ impl AddressSpace {
     ///
     /// The physical frame remains owned by the caller. Only lower-half user
     /// addresses are accepted; kernel mappings remain shared and immutable.
-    pub fn map_page(
+    ///
+    /// # Safety
+    /// The caller must ensure this address space is not active on another CPU,
+    /// or perform a complete TLB shootdown before allowing those CPUs to resume.
+    /// The mapped physical frame must remain allocated for the mapping lifetime.
+    pub unsafe fn map_page(
         &self,
         virtual_address: u64,
         physical_address: u64,
@@ -67,7 +72,12 @@ impl AddressSpace {
 
     /// Removes one user mapping from this address space without freeing its frame.
     /// Returns the physical frame so the caller can manage its lifetime.
-    pub fn unmap_page(&self, virtual_address: u64) -> Result<u64, VmmError> {
+    ///
+    /// # Safety
+    /// The caller must ensure this address space is not active on another CPU,
+    /// or perform a complete TLB shootdown before allowing those CPUs to resume.
+    /// The returned frame must not be freed while any CPU can still access it.
+    pub unsafe fn unmap_page(&self, virtual_address: u64) -> Result<u64, VmmError> {
         if self.root_physical == 0 {
             return Err(VmmError::AddressSpaceDestroyed);
         }
