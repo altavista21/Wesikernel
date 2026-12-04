@@ -3,6 +3,7 @@
 
 mod acpi;
 mod apic;
+mod block;
 mod exception;
 mod gdt;
 mod hhdm;
