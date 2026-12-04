@@ -699,14 +699,13 @@ pub extern "C" fn _start() -> ! {
         };
     }
 
-    let unfinished_task_rejection_valid =
-        scheduler::reap_finished(task_a_id) == Err(scheduler::SchedulerError::InvalidTaskState)
-            && scheduler::reap_finished(task_b_id)
-                == Err(scheduler::SchedulerError::InvalidTaskState)
-            && matches!(
-                scheduler::task_statistics(task_a_id),
-                Some(stats) if !stats.completed
-            );
+    let unfinished_task_rejection_valid = scheduler::reap_finished(task_a_id)
+        == Err(scheduler::SchedulerError::InvalidTaskState)
+        && scheduler::reap_finished(task_b_id) == Err(scheduler::SchedulerError::InvalidTaskState)
+        && matches!(
+            scheduler::task_statistics(task_a_id),
+            Some(stats) if !stats.completed
+        );
     if !unfinished_task_rejection_valid {
         let _ = serial::write_line("ERROR: scheduler accepted reclamation of unfinished task");
         halt_forever();
