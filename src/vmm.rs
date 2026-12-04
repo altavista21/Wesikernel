@@ -57,6 +57,26 @@ impl PageFlags {
         global: false,
         no_execute: false,
     };
+
+    pub const USER_DATA: Self = Self {
+        writable: true,
+        user_accessible: true,
+        write_through: false,
+        cache_disable: false,
+        pat: false,
+        global: false,
+        no_execute: true,
+    };
+
+    pub const USER_CODE: Self = Self {
+        writable: false,
+        user_accessible: true,
+        write_through: false,
+        cache_disable: false,
+        pat: false,
+        global: false,
+        no_execute: false,
+    };
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,6 +86,7 @@ pub enum VmmError {
     InvalidVirtualAlignment,
     InvalidPhysicalAlignment,
     NonCanonicalAddress,
+    NonUserAddress,
     PhysicalAddressOutOfRange,
     NxUnsupported,
     MissingPageTable,
@@ -184,6 +205,9 @@ pub fn map_page(
     let _guard = acquire_lock();
     let levels = initialized_levels()?;
     validate_canonical(virtual_address, levels)?;
+    if flags.user_accessible && virtual_address >= 0x0000_8000_0000_0000 {
+        return Err(VmmError::NonUserAddress);
+    }
 
     let root = current_root_physical()?;
     let mut table_physical = root;
