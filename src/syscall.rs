@@ -41,8 +41,9 @@ struct UserSyscallFrame {
 ///
 /// RAX selects the call. Calls 0 and 1 are Ping and ABI version. Call 2 sends
 /// up to eight inline bytes (RDI=channel, RSI=payload, RDX=length). Call 3
-/// receives one message (RDI=channel; RAX=payload, RSI=sender, RDX=length).
-/// The IPC calls are pointer-free, so user memory is never dereferenced.
+/// receives one message (RDI=channel; RAX=low 8 payload bytes, RSI=sender,
+/// RDX=original length). Longer messages are truncated in RAX. The IPC calls
+/// are pointer-free, so user memory is never dereferenced.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_syscall_handler(
     frame: *mut UserSyscallFrame,
