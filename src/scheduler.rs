@@ -1,4 +1,5 @@
 use core::arch::{asm, global_asm};
+use core::fmt::Write;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
