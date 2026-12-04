@@ -1,0 +1,165 @@
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+pub const CHANNEL_COUNT: usize = 8;
+pub const QUEUE_CAPACITY: usize = 16;
+pub const MAX_MESSAGE_SIZE: usize = 64;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChannelId(usize);
+
+impl ChannelId {
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Message {
+    pub sender: u64,
+    pub length: usize,
+    pub payload: [u8; MAX_MESSAGE_SIZE],
+}
+
+impl Message {
+    fn from_bytes(sender: u64, bytes: &[u8]) -> Result<Self, IpcError> {
+        if bytes.len() > MAX_MESSAGE_SIZE {
+            return Err(IpcError::MessageTooLarge);
+        }
+
+        let mut payload = [0; MAX_MESSAGE_SIZE];
+        payload[..bytes.len()].copy_from_slice(bytes);
+        Ok(Self {
+            sender,
+            length: bytes.len(),
+            payload,
+        })
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.payload[..self.length]
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IpcError {
+    InvalidChannel,
+    MessageTooLarge,
+    QueueFull,
+}
+
+struct Queue {
+    messages: [Option<Message>; QUEUE_CAPACITY],
+    head: usize,
+    tail: usize,
+    length: usize,
+}
+
+impl Queue {
+    const fn new() -> Self {
+        Self {
+            messages: [None; QUEUE_CAPACITY],
+            head: 0,
+            tail: 0,
+            length: 0,
+        }
+    }
+
+    fn push(&mut self, message: Message) -> Result<(), IpcError> {
+        if self.length == QUEUE_CAPACITY {
+            return Err(IpcError::QueueFull);
+        }
+
+        self.messages[self.tail] = Some(message);
+        self.tail = (self.tail + 1) % QUEUE_CAPACITY;
+        self.length += 1;
+        Ok(())
+    }
+
+    fn pop(&mut self) -> Option<Message> {
+        if self.length == 0 {
+            return None;
+        }
+
+        let message = self.messages[self.head].take();
+        self.head = (self.head + 1) % QUEUE_CAPACITY;
+        self.length -= 1;
+        message
+    }
+}
+
+struct Channel {
+    locked: AtomicBool,
+    queue: UnsafeCell<Queue>,
+}
+
+// SAFETY: Queue access is serialized by the channel's spin lock.
+unsafe impl Sync for Channel {}
+
+impl Channel {
+    const fn new() -> Self {
+        Self {
+            locked: AtomicBool::new(false),
+            queue: UnsafeCell::new(Queue::new()),
+        }
+    }
+
+    fn lock(&self) -> ChannelGuard<'_> {
+        while self
+            .locked
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        ChannelGuard { channel: self }
+    }
+
+    fn send(&self, message: Message) -> Result<(), IpcError> {
+        let _guard = self.lock();
+        // SAFETY: The guard provides exclusive access to the queue.
+        unsafe { (&mut *self.queue.get()).push(message) }
+    }
+
+    fn receive(&self) -> Option<Message> {
+        let _guard = self.lock();
+        // SAFETY: The guard provides exclusive access to the queue.
+        unsafe { (&mut *self.queue.get()).pop() }
+    }
+}
+
+struct ChannelGuard<'a> {
+    channel: &'a Channel,
+}
+
+impl Drop for ChannelGuard<'_> {
+    fn drop(&mut self) {
+        self.channel.locked.store(false, Ordering::Release);
+    }
+}
+
+static CHANNELS: [Channel; CHANNEL_COUNT] = [const { Channel::new() }; CHANNEL_COUNT];
+
+/// Returns a handle for one of the kernel's fixed IPC message channels.
+pub fn channel(index: usize) -> Result<ChannelId, IpcError> {
+    if index >= CHANNEL_COUNT {
+        return Err(IpcError::InvalidChannel);
+    }
+    Ok(ChannelId(index))
+}
+
+/// Enqueues one bounded message. The operation never blocks.
+pub fn send(channel_id: ChannelId, sender: u64, bytes: &[u8]) -> Result<(), IpcError> {
+    let channel = CHANNELS
+        .get(channel_id.0)
+        .ok_or(IpcError::InvalidChannel)?;
+    channel.send(Message::from_bytes(sender, bytes)?)
+}
+
+/// Receives the oldest queued message, or returns None when the channel is empty.
+pub fn receive(channel_id: ChannelId) -> Result<Option<Message>, IpcError> {
+    let channel = CHANNELS
+        .get(channel_id.0)
+        .ok_or(IpcError::InvalidChannel)?;
+    Ok(channel.receive())
+}

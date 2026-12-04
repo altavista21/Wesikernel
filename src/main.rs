@@ -8,6 +8,7 @@ mod gdt;
 mod hhdm;
 mod idt;
 mod ioapic;
+mod ipc;
 mod memory;
 mod pat;
 mod pic;
