@@ -787,7 +787,9 @@ pub fn wake(task_id: TaskId) -> Result<(), SchedulerError> {
     let restore_interrupts = !interrupts_disabled();
     if restore_interrupts {
         // SAFETY: Serialize the state transition with local interrupt activity.
-        unsafe { asm!("cli", options(nomem, nostack)); }
+        unsafe {
+            asm!("cli", options(nomem, nostack));
+        }
     }
 
     let result = (|| {
@@ -826,7 +828,9 @@ pub fn wake(task_id: TaskId) -> Result<(), SchedulerError> {
 
     if restore_interrupts {
         // SAFETY: Restore the caller's original interrupt-enabled state.
-        unsafe { asm!("sti", options(nomem, nostack)); }
+        unsafe {
+            asm!("sti", options(nomem, nostack));
+        }
     }
     result
 }
