@@ -737,6 +737,9 @@ pub fn run() -> Result<usize, SchedulerError> {
             cpu.running.store(false, Ordering::Release);
             return Err(SchedulerError::AddressSpaceFailure);
         }
+        if crate::gdt::set_kernel_stack_top(cpu_id, task_kernel_stack_top(next_task)).is_err() {
+            halt_current();
+        }
 
         // SAFETY: The selected task's context was fully initialized before its
         // Ready state was published. scheduler_context remains live until run returns.
@@ -745,6 +748,12 @@ pub fn run() -> Result<usize, SchedulerError> {
                 &mut scheduler_context,
                 TASKS[next_task].context.get().cast_const(),
             );
+        }
+        if crate::gdt::set_kernel_stack_top(
+            cpu_id,
+            crate::gdt::boot_stack_top(cpu_id).unwrap_or_else(|_| halt_current()),
+        ).is_err() {
+            halt_current();
         }
         if crate::vmm::activate_kernel_address_space().is_err() {
             halt_current();
@@ -811,12 +820,21 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
                 cpu.running.store(false, Ordering::Release);
                 return Err(SchedulerError::AddressSpaceFailure);
             }
+            if crate::gdt::set_kernel_stack_top(cpu_id, task_kernel_stack_top(next_task)).is_err() {
+                halt_current();
+            }
             // SAFETY: The selected task owns this CPU until it switches back.
             unsafe {
                 wesikernel_context_switch(
                     &mut scheduler_context,
                     TASKS[next_task].context.get().cast_const(),
                 );
+            }
+            if crate::gdt::set_kernel_stack_top(
+                cpu_id,
+                crate::gdt::boot_stack_top(cpu_id).unwrap_or_else(|_| halt_current()),
+            ).is_err() {
+                halt_current();
             }
             if crate::vmm::activate_kernel_address_space().is_err() {
                 halt_current();
@@ -835,6 +853,13 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
         .store(core::ptr::null_mut(), Ordering::Release);
     cpu.running.store(false, Ordering::Release);
     Ok(())
+}
+
+fn task_kernel_stack_top(task_id: usize) -> u64 {
+    // SAFETY: Task stacks are fixed-size static allocations in their task slots.
+    let stack = unsafe { &*TASKS[task_id].stack.get() };
+    // SAFETY: The stack pointer is valid for TASK_STACK_SIZE bytes.
+    unsafe { stack.0.as_ptr().add(TASK_STACK_SIZE) as u64 }
 }
 
 fn activate_task_address_space(task_id: usize) -> Result<(), SchedulerError> {
