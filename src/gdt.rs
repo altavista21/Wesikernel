@@ -8,6 +8,8 @@ use crate::acpi::MAX_LOCAL_APIC_CPUS;
 const KERNEL_CODE_SELECTOR: u16 = 0x08;
 const KERNEL_DATA_SELECTOR: u16 = 0x10;
 const TSS_SELECTOR: u16 = 0x18;
+pub const USER_DATA_SELECTOR: u16 = 0x2b;
+pub const USER_CODE_SELECTOR: u16 = 0x33;
 const KERNEL_STACK_SIZE: usize = 16 * 1024;
 
 #[repr(C, packed)]
@@ -45,7 +47,7 @@ struct DescriptorTablePointer {
 struct KernelStack([u8; KERNEL_STACK_SIZE]);
 
 struct CpuDescriptorTables {
-    gdt: [u64; 5],
+    gdt: [u64; 7],
     tss: TaskStateSegment,
     stack: KernelStack,
 }
@@ -53,7 +55,7 @@ struct CpuDescriptorTables {
 impl CpuDescriptorTables {
     const fn new() -> Self {
         Self {
-            gdt: [0, 0x00af_9a00_0000_ffff, 0x00cf_9200_0000_ffff, 0, 0],
+            gdt: [\n                0,\n                0x00af_9a00_0000_ffff,\n                0x00cf_9200_0000_ffff,\n                0,\n                0,\n                0x00cf_f200_0000_ffff,\n                0x00af_fa00_0000_ffff,\n            ],
             tss: TaskStateSegment::new(),
             stack: KernelStack([0; KERNEL_STACK_SIZE]),
         }
@@ -130,7 +132,7 @@ pub fn initialize_cpu(logical_id: usize) -> Result<(), GdtError> {
     }
 
     let gdtr = DescriptorTablePointer {
-        limit: (size_of::<[u64; 5]>() - 1) as u16,
+        limit: (size_of::<[u64; 7]>() - 1) as u16,
         // SAFETY: The GDT resides in the selected static CPU descriptor slot.
         base: unsafe { addr_of!((*tables_ptr).gdt) as u64 },
     };
