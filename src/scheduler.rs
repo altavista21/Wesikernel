@@ -10,11 +10,14 @@ const TASK_STACK_SIZE: usize = 16 * 1024;
 global_asm!(include_str!("context_switch.S"));
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TaskId(usize);
+pub struct TaskId {
+    index: usize,
+    generation: u64,
+}
 
 impl TaskId {
     pub const fn index(self) -> usize {
-        self.0
+        self.index
     }
 }
 
@@ -78,6 +81,7 @@ struct TaskStack([u8; TASK_STACK_SIZE]);
 
 struct TaskSlot {
     state: AtomicU8,
+    generation: AtomicU64,
     context: UnsafeCell<TaskContext>,
     stack: UnsafeCell<TaskStack>,
     entry: UnsafeCell<Option<fn()>>,
@@ -91,6 +95,7 @@ impl TaskSlot {
     const fn new() -> Self {
         Self {
             state: AtomicU8::new(TaskState::Empty as u8),
+            generation: AtomicU64::new(0),
             context: UnsafeCell::new(TaskContext::empty()),
             stack: UnsafeCell::new(TaskStack([0; TASK_STACK_SIZE])),
             entry: UnsafeCell::new(None),
@@ -350,7 +355,10 @@ pub fn current_saved_interrupt_frame() -> Option<*mut crate::idt::InterruptFrame
 /// Returns a stable snapshot of a task's scheduler accounting counters.
 /// Empty and currently-building slots are not observable as valid tasks.
 pub fn task_statistics(task_id: TaskId) -> Option<TaskStatistics> {
-    let task = TASKS.get(task_id.index())?;
+    let task = TASKS.get(task_id.index)?;
+    if task.generation.load(Ordering::Acquire) != task_id.generation {
+        return None;
+    }
     let state = TaskState::from_raw(task.state.load(Ordering::Acquire))?;
     if matches!(state, TaskState::Empty | TaskState::Building) {
         return None;
@@ -371,17 +379,19 @@ pub fn task_statistics(task_id: TaskId) -> Option<TaskStatistics> {
 /// before the slot becomes available to spawn() again.
 pub fn reap_finished(task_id: TaskId) -> Result<(), SchedulerError> {
     let task = TASKS
-        .get(task_id.index())
-        .filter(|_| task_id.index() != 0)
+        .get(task_id.index)
+        .filter(|_| task_id.index != 0)
         .ok_or(SchedulerError::InvalidTaskState)?;
 
-    if task.state.load(Ordering::Acquire) != TaskState::Finished as u8 {
+    if task.generation.load(Ordering::Acquire) != task_id.generation
+        || task.state.load(Ordering::Acquire) != TaskState::Finished as u8
+    {
         return Err(SchedulerError::InvalidTaskState);
     }
 
     if CPU_SCHEDULERS
         .iter()
-        .any(|cpu| cpu.current_task.load(Ordering::Acquire) == task_id.index())
+        .any(|cpu| cpu.current_task.load(Ordering::Acquire) == task_id.index)
     {
         return Err(SchedulerError::TaskStillReferenced);
     }
@@ -454,6 +464,10 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
 
         // SAFETY: The Building state gives this BSP-only caller exclusive access
         // to the selected task slot before it is published as Ready.
+        let generation = TASKS[index]
+            .generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
         TASKS[index]
             .interrupt_frame
             .store(core::ptr::null_mut(), Ordering::Relaxed);
@@ -505,7 +519,7 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
                 .store(TaskState::Empty as u8, Ordering::Release);
             return Err(error);
         }
-        return Ok(TaskId(index));
+        return Ok(TaskId { index, generation });
     }
 
     Err(SchedulerError::NoTaskSlots)

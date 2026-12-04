@@ -798,9 +798,15 @@ pub extern "C" fn _start() -> ! {
                     halt_forever();
                 }
             };
-            if reused_task_id != task_a_id {
-                let _ =
-                    serial::write_line("ERROR: scheduler did not reuse the reclaimed task slot");
+            if reused_task_id.index() != task_a_id.index()
+                || reused_task_id == task_a_id
+                || scheduler::task_statistics(task_a_id).is_some()
+                || scheduler::reap_finished(task_a_id)
+                    != Err(scheduler::SchedulerError::InvalidTaskState)
+            {
+                let _ = serial::write_line(
+                    "ERROR: stale task handle remained valid after slot reuse",
+                );
                 halt_forever();
             }
 
