@@ -116,6 +116,7 @@ struct CpuSchedulerState {
     current_task: AtomicUsize,
     scheduler_context: AtomicPtr<TaskContext>,
     running: AtomicBool,
+    completed_tasks: AtomicUsize,
 }
 
 impl CpuSchedulerState {
@@ -124,6 +125,7 @@ impl CpuSchedulerState {
             current_task: AtomicUsize::new(0),
             scheduler_context: AtomicPtr::new(core::ptr::null_mut()),
             running: AtomicBool::new(false),
+            completed_tasks: AtomicUsize::new(0),
         }
     }
 }
@@ -614,8 +616,7 @@ pub fn run() -> Result<usize, SchedulerError> {
     cpu.scheduler_context
         .store(&mut scheduler_context, Ordering::Release);
 
-    let mut completed = 0_usize;
-    let mut counted_finished = [false; MAX_TASKS];
+    cpu.completed_tasks.store(0, Ordering::Release);
 
     while let Some(next_task) = next_ready_task(cpu_id) {
         TASKS[next_task]
@@ -634,16 +635,9 @@ pub fn run() -> Result<usize, SchedulerError> {
             wesikernel_switch_to_interrupt_frame(&mut scheduler_context, next_frame);
         }
 
-        for (index, task) in TASKS.iter().enumerate().skip(1) {
-            if !counted_finished[index]
-                && task.state.load(Ordering::Acquire) == TaskState::Finished as u8
-            {
-                counted_finished[index] = true;
-                completed += 1;
-            }
-        }
     }
 
+    let completed = cpu.completed_tasks.load(Ordering::Acquire);
     cpu.current_task.store(0, Ordering::Release);
     cpu.scheduler_context
         .store(core::ptr::null_mut(), Ordering::Release);
@@ -878,6 +872,7 @@ extern "C" fn task_bootstrap() -> ! {
     TASKS[task_id]
         .state
         .store(TaskState::Finished as u8, Ordering::Release);
+    cpu.completed_tasks.fetch_add(1, Ordering::AcqRel);
 
     let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
     if scheduler_context.is_null() {
