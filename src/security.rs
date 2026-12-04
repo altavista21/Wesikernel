@@ -27,14 +27,14 @@ pub struct SecurityStatus {
 /// SMEP and SMAP are enabled only when advertised by CPUID. CR0.WP is mandatory:
 /// without it, supervisor writes could bypass read-only page permissions.
 pub fn initialize() -> Result<SecurityStatus, SecurityError> {
-    let levels = crate::vmm::active_paging_levels()
-        .map_err(|_| SecurityError::PagingNotInitialized)?;
+    let levels =
+        crate::vmm::active_paging_levels().map_err(|_| SecurityError::PagingNotInitialized)?;
     if !(levels == 4 || levels == 5) {
         return Err(SecurityError::PagingNotInitialized);
     }
 
-    let root = crate::vmm::active_root_physical()
-        .map_err(|_| SecurityError::InvalidPageTableRoot)?;
+    let root =
+        crate::vmm::active_root_physical().map_err(|_| SecurityError::InvalidPageTableRoot)?;
     if root == 0 || root & 0xfff != 0 {
         return Err(SecurityError::InvalidPageTableRoot);
     }
@@ -82,10 +82,7 @@ pub fn initialize() -> Result<SecurityStatus, SecurityError> {
         smep: verified_cr4 & CR4_SMEP != 0,
         smap: verified_cr4 & CR4_SMAP != 0,
     };
-    if !status.write_protect
-        || (supports_smep && !status.smep)
-        || (supports_smap && !status.smap)
-    {
+    if !status.write_protect || (supports_smep && !status.smep) || (supports_smap && !status.smap) {
         return Err(SecurityError::ProtectionVerificationFailed);
     }
 
