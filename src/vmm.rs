@@ -2,7 +2,7 @@ use core::arch::asm;
 use core::arch::x86_64::__cpuid;
 use core::hint::spin_loop;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use crate::hhdm;
 use crate::pmm;
@@ -25,8 +25,51 @@ const EFER_NXE: u64 = 1 << 11;
 
 static VMM_LOCK: AtomicBool = AtomicBool::new(false);
 static ROOT_LEVELS: AtomicU8 = AtomicU8::new(0);
+static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Owns a page-table root with private lower-half mappings and shared kernel mappings.
+pub struct AddressSpace {
+    root_physical: u64,
+}
+
+impl AddressSpace {
+    /// Returns the physical address loaded into CR3 for this address space.
+    pub const fn root_physical(&self) -> u64 {
+        self.root_physical
+    }
+
+    /// Activates this address space on the current CPU.
+    /// The caller must keep its instruction, stack, IDT, TSS, and kernel data mapped.
+    pub fn activate(&self) -> Result<(), VmmError> {
+        if self.root_physical == 0 {
+            return Err(VmmError::AddressSpaceDestroyed);
+        }
+        let _guard = acquire_lock();
+        initialized_levels()?;
+        // SAFETY: The root was allocated and populated by create_address_space.
+        unsafe {
+            asm!("mov cr3, {}", in(reg) self.root_physical, options(nostack, preserves_flags));
+        }
+        Ok(())
+    }
+
+    /// Releases this root. It must not be active on the current CPU.
+    /// Shared kernel page-table branches are deliberately not freed.
+    pub fn destroy(&mut self) -> Result<(), VmmError> {
+        if self.root_physical == 0 {
+            return Err(VmmError::AddressSpaceDestroyed);
+        }
+        let _guard = acquire_lock();
+        if current_root_physical()? == self.root_physical {
+            return Err(VmmError::AddressSpaceActive);
+        }
+        pmm::free_frame(self.root_physical).map_err(|_| VmmError::Pmm)?;
+        self.root_physical = 0;
+        Ok(())
+    }
+}
+
 pub struct PageFlags {
     pub writable: bool,
     pub user_accessible: bool,
@@ -100,6 +143,9 @@ pub enum VmmError {
     AddressOverflow,
     Hhdm,
     Pmm,
+    KernelRootUnavailable,
+    AddressSpaceActive,
+    AddressSpaceDestroyed,
 }
 
 struct LockGuard {
@@ -190,6 +236,7 @@ pub fn initialize() -> Result<u8, VmmError> {
     }
 
     table_pointer(root)?;
+    KERNEL_ROOT.store(root, Ordering::Release);
     ROOT_LEVELS.store(levels, Ordering::Release);
     Ok(levels)
 }
@@ -634,6 +681,49 @@ pub fn user_address_limit() -> Result<u64, VmmError> {
 /// Returns the paging depth active on the bootstrap processor.
 pub fn active_paging_levels() -> Result<u8, VmmError> {
     initialized_levels()
+}
+
+/// Creates an address space with private lower-half page tables and shared upper-half kernel mappings.
+/// The new lower half starts empty and cannot mutate the boot address space.
+pub fn create_address_space() -> Result<AddressSpace, VmmError> {
+    let _guard = acquire_lock();
+    initialized_levels()?;
+    let kernel_root = KERNEL_ROOT.load(Ordering::Acquire);
+    if kernel_root == 0 {
+        return Err(VmmError::KernelRootUnavailable);
+    }
+
+    let root = match pmm::allocate_frame() {
+        Ok(Some(frame)) => frame,
+        Ok(None) | Err(_) => return Err(VmmError::OutOfMemory),
+    };
+    let new_table = match table_pointer(root) {
+        Ok(pointer) => pointer,
+        Err(error) => {
+            let _ = pmm::free_frame(root);
+            return Err(error);
+        }
+    };
+    let kernel_table = match table_pointer(kernel_root) {
+        Ok(pointer) => pointer,
+        Err(error) => {
+            let _ = pmm::free_frame(root);
+            return Err(error);
+        }
+    };
+
+    // SAFETY: The new frame is exclusively owned and initialized before activation.
+    unsafe {
+        for index in 0..ENTRY_COUNT {
+            ptr::write_volatile(new_table.add(index), 0);
+        }
+        for index in (ENTRY_COUNT / 2)..ENTRY_COUNT {
+            let entry = ptr::read_volatile(kernel_table.add(index));
+            ptr::write_volatile(new_table.add(index), entry);
+        }
+    }
+
+    Ok(AddressSpace { root_physical: root })
 }
 
 /// Returns the active kernel page-table root as a validated physical address.
