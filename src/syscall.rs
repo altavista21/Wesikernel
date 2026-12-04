@@ -41,9 +41,9 @@ struct UserSyscallFrame {
 ///
 /// RAX selects the call. Calls 0 and 1 are Ping and ABI version. Call 2 sends
 /// up to eight inline bytes (RDI=channel, RSI=payload, RDX=length). Call 3
-/// receives one message (RDI=channel; RAX=low 8 payload bytes, RSI=sender,
-/// RDX=original length). Longer messages are truncated in RAX. The IPC calls
-/// are pointer-free, so user memory is never dereferenced.
+/// receives one message (RDI=channel; RAX=payload, RSI=sender, RDX=length).
+/// Receive returns EMSGSIZE without dequeuing messages longer than eight bytes.
+/// The IPC calls are pointer-free, so user memory is never dereferenced.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_syscall_handler(
     frame: *mut UserSyscallFrame,
@@ -145,18 +145,22 @@ pub extern "C" fn wesikernel_syscall_handler(
                     return frame;
                 }
             };
-            match crate::ipc::receive(channel) {
+            match crate::ipc::receive_limited(channel, 8) {
                 Ok(Some(message)) => {
                     let mut payload = [0_u8; 8];
                     let length = message.as_bytes().len();
-                    payload[..length.min(8)]
-                        .copy_from_slice(&message.as_bytes()[..length.min(8)]);
+                    payload[..length].copy_from_slice(message.as_bytes());
                     saved.rax = u64::from_le_bytes(payload);
                     saved.rsi = message.sender;
                     saved.rdx = length as u64;
                 }
                 Ok(None) => {
                     saved.rax = EAGAIN;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                }
+                Err(crate::ipc::IpcError::BufferTooSmall) => {
+                    saved.rax = EMSGSIZE;
                     saved.rsi = 0;
                     saved.rdx = 0;
                 }
