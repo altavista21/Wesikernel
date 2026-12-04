@@ -175,7 +175,10 @@ pub fn initialize_cpu(logical_id: usize) -> Result<(), GdtError> {
 ///
 /// The supplied stack must be mapped in every address space that can run on
 /// this CPU and must remain allocated while user mode can execute.
-pub fn set_kernel_stack_top(logical_id: usize, stack_top: u64) -> Result<(), GdtError> {
+pub fn set_kernel_stack_top(
+    logical_id: usize,
+    stack_top: u64,
+) -> Result<(), GdtError> {
     if logical_id >= MAX_LOCAL_APIC_CPUS || stack_top == 0 || stack_top % 16 != 0 {
         return Err(GdtError::InvalidLogicalCpu);
     }
