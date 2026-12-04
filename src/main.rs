@@ -947,7 +947,11 @@ pub extern "C" fn _start() -> ! {
             let blocked_task_id = match scheduler::spawn(scheduler_test_task_blocked) {
                 Ok(task_id) => task_id,
                 Err(error) => {
-                    let _ = writeln!(serial::SerialWriter, "ERROR: blocked task spawn failed: {:?}", error);
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "ERROR: blocked task spawn failed: {:?}",
+                        error
+                    );
                     halt_forever();
                 }
             };
@@ -979,7 +983,11 @@ pub extern "C" fn _start() -> ! {
                     halt_forever();
                 }
                 Err(error) => {
-                    let _ = writeln!(serial::SerialWriter, "ERROR: blocking/wakeup scheduler failed: {:?}", error);
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "ERROR: blocking/wakeup scheduler failed: {:?}",
+                        error
+                    );
                     halt_forever();
                 }
             }

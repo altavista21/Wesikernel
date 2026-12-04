@@ -394,7 +394,7 @@ pub fn join(task_id: TaskId) -> Result<(), SchedulerError> {
 
         match TaskState::from_raw(task.state.load(Ordering::Acquire)) {
             Some(TaskState::Finished) => return Ok(()),
-            Some(TaskState::Ready | TaskState::Running) => {}
+            Some(TaskState::Ready | TaskState::Running | TaskState::Blocked) => {}
             _ => return Err(SchedulerError::InvalidTaskState),
         }
 
@@ -567,9 +567,7 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
             .state
             .store(TaskState::Ready as u8, Ordering::Release);
         if let Err(error) = RUN_QUEUES[cpu_id].push(index) {
-            TASKS[index]
-                .owner_cpu
-                .store(0, Ordering::Relaxed);
+            TASKS[index].owner_cpu.store(0, Ordering::Relaxed);
             TASKS[index]
                 .state
                 .store(TaskState::Empty as u8, Ordering::Release);
@@ -730,12 +728,14 @@ pub fn block_current() -> Result<(), SchedulerError> {
     let restore_interrupts = !interrupts_disabled();
     if restore_interrupts {
         // SAFETY: Prevent a local interrupt from observing a half-published block.
-        unsafe { asm!("cli", options(nomem, nostack)); }
+        unsafe {
+            asm!("cli", options(nomem, nostack));
+        }
     }
 
     let result = (|| {
-        let cpu_id = crate::smp::current_logical_id()
-            .map_err(|_| SchedulerError::InvalidTaskState)?;
+        let cpu_id =
+            crate::smp::current_logical_id().map_err(|_| SchedulerError::InvalidTaskState)?;
         let cpu = CPU_SCHEDULERS
             .get(cpu_id)
             .ok_or(SchedulerError::InvalidTaskState)?;
@@ -765,17 +765,16 @@ pub fn block_current() -> Result<(), SchedulerError> {
 
         // SAFETY: The scheduler context remains live for the duration of run().
         unsafe {
-            wesikernel_context_switch(
-                TASKS[task_id].context.get(),
-                scheduler_context.cast_const(),
-            );
+            wesikernel_context_switch(TASKS[task_id].context.get(), scheduler_context.cast_const());
         }
         Ok(())
     })();
 
     if restore_interrupts {
         // SAFETY: Restore the caller's interrupt-enabled state after resumption.
-        unsafe { asm!("sti", options(nomem, nostack)); }
+        unsafe {
+            asm!("sti", options(nomem, nostack));
+        }
     }
     result
 }
