@@ -261,9 +261,7 @@ fn interrupts_disabled() -> bool {
 ///
 /// The frame must reside entirely inside the task-owned stack. This only
 /// records ownership; it does not switch tasks or alter the interrupt return.
-pub fn record_current_interrupt_frame(
-    frame: *mut crate::idt::InterruptFrame,
-) -> bool {
+pub fn record_current_interrupt_frame(frame: *mut crate::idt::InterruptFrame) -> bool {
     if frame.is_null() {
         return false;
     }
@@ -330,11 +328,7 @@ pub fn current_saved_interrupt_frame() -> Option<*mut crate::idt::InterruptFrame
     }
 
     let frame = task.interrupt_frame.load(Ordering::Acquire);
-    if frame.is_null() {
-        None
-    } else {
-        Some(frame)
-    }
+    if frame.is_null() { None } else { Some(frame) }
 }
 
 /// Creates a kernel thread on the bootstrap processor.
