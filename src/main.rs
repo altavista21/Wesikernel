@@ -712,7 +712,8 @@ pub extern "C" fn _start() -> ! {
     }
 
     if !scheduler::idle_task_reclamation_self_check() {
-        let _ = serial::write_line("ERROR: scheduler allowed reclamation of the reserved idle task");
+        let _ =
+            serial::write_line("ERROR: scheduler allowed reclamation of the reserved idle task");
         halt_forever();
     }
     let _ = serial::write_line("[OK] scheduler lifecycle: reserved idle task cannot be reclaimed");
