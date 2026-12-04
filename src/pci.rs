@@ -195,7 +195,12 @@ pub fn scan(mut visit: impl FnMut(PciDevice)) -> PciSummary {
 
 /// Decodes a standard Type 0/Type 1 BAR without changing hardware configuration.
 pub fn read_bar(device: &PciDevice, index: u8) -> Option<Bar> {
-    if index >= 6 || device.header_type > 1 {
+    let bar_count = match device.header_type {
+        0 => 6,
+        1 => 2,
+        _ => return None,
+    };
+    if index >= bar_count {
         return None;
     }
     let offset = 0x10_u8.checked_add(index.checked_mul(4)?)?;
@@ -216,7 +221,7 @@ pub fn read_bar(device: &PciDevice, index: u8) -> Option<Bar> {
             base: u64::from(raw & !0xf),
             kind: BarKind::Memory32 { prefetchable },
         }),
-        2 if index < 5 => {
+        2 if index + 1 < bar_count => {
             let high = read_config(device.address, offset + 4)?;
             Some(Bar {
                 index,
