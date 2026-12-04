@@ -6,6 +6,7 @@ const SYSCALL_ABI_VERSION: u64 = 1;
 const SYSCALL_IPC_SEND_INLINE: u64 = 2;
 const SYSCALL_IPC_RECEIVE_INLINE: u64 = 3;
 const SYSCALL_IPC_SEND_USER: u64 = 4;
+const SYSCALL_IPC_RECEIVE_USER: u64 = 5;
 const MAX_USER_IPC_MESSAGE: usize = crate::ipc::MAX_MESSAGE_SIZE;
 const ENOSYS: u64 = (-38_i64) as u64;
 const EAGAIN: u64 = (-11_i64) as u64;
@@ -47,7 +48,9 @@ struct UserSyscallFrame {
 /// receives one message (RDI=channel; RAX=payload, RSI=sender, RDX=length).
 /// Receive returns EMSGSIZE without dequeuing messages longer than eight bytes.
 /// Call 4 sends a user buffer (RDI=channel, RSI=pointer, RDX=length), up to
-/// MAX_MESSAGE_SIZE bytes, after validating and copying it into kernel memory.
+/// MAX_MESSAGE_SIZE bytes. Call 5 receives into a user buffer (RDI=channel,
+/// RSI=destination, RDX=capacity); RAX/RDX return length and RSI returns sender.
+/// Failed delivery does not dequeue the message.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_syscall_handler(
     frame: *mut UserSyscallFrame,
@@ -196,6 +199,39 @@ pub extern "C" fn wesikernel_syscall_handler(
                 Err(crate::ipc::IpcError::MessageTooLarge) => EMSGSIZE,
                 Err(_) => EINVAL,
             };
+        }
+        SYSCALL_IPC_RECEIVE_USER => {
+            let capacity = match usize::try_from(saved.rdx) {
+                Ok(value) if (1..=MAX_USER_IPC_MESSAGE).contains(&value) => value,
+                _ => { saved.rax = EINVAL; saved.rsi = 0; saved.rdx = 0; return frame; }
+            };
+            let channel = match usize::try_from(saved.rdi).ok().and_then(|index| crate::ipc::channel(index).ok()) {
+                Some(value) => value,
+                None => { saved.rax = EINVAL; saved.rsi = 0; saved.rdx = 0; return frame; }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => { saved.rax = EINVAL; saved.rsi = 0; saved.rdx = 0; return frame; }
+            };
+            let mut sender = 0_u64;
+            let mut length = 0_u64;
+            let result = crate::ipc::receive_with(channel, capacity, |message| {
+                // SAFETY: The task remains running with interrupts disabled.
+                // The queue retains the message until this bounded copy succeeds.
+                let copied = unsafe { crate::usercopy::copy_to_user(&address_space, saved.rsi, message.as_bytes()) };
+                if copied.is_ok() {
+                    sender = message.sender;
+                    length = message.length as u64;
+                    true
+                } else { false }
+            });
+            match result {
+                Ok(Some(_)) => { saved.rax = length; saved.rsi = sender; saved.rdx = length; }
+                Ok(None) => { saved.rax = EAGAIN; saved.rsi = 0; saved.rdx = 0; }
+                Err(crate::ipc::IpcError::BufferTooSmall) => { saved.rax = EMSGSIZE; saved.rsi = 0; saved.rdx = 0; }
+                Err(crate::ipc::IpcError::DeliveryFailed) => { saved.rax = EFAULT; saved.rsi = 0; saved.rdx = 0; }
+                Err(_) => { saved.rax = EINVAL; saved.rsi = 0; saved.rdx = 0; }
+            }
         }
         SYSCALL_IPC_RECEIVE_INLINE => {
             let channel = match usize::try_from(saved.rdi)
