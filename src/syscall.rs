@@ -50,8 +50,8 @@ pub extern "C" fn wesikernel_syscall_handler(
     let saved = unsafe { &mut *frame };
     if saved.vector != SYSCALL_VECTOR
         || saved.error_code != 0
-        || saved.code_segment & 0x3 != 3
-        || saved.user_stack_segment & 0x3 != 3
+        || saved.code_segment != u64::from(crate::gdt::USER_CODE_SELECTOR)
+        || saved.user_stack_segment != u64::from(crate::gdt::USER_DATA_SELECTOR)
         || saved.instruction_pointer == 0
         || saved.instruction_pointer >= USER_ADDRESS_LIMIT
         || saved.user_stack_pointer < 4096
@@ -59,6 +59,18 @@ pub extern "C" fn wesikernel_syscall_handler(
     {
         return core::ptr::null_mut();
     }
+
+    // Keep user mode non-interruptible until user-origin IRQ/exception frames
+    // and a scheduler-safe return path are implemented. Also clear privileged
+    // RFLAGS bits before IRETQ and force the architectural reserved bit 1.
+    const RFLAGS_IOPL: u64 = 3 << 12;
+    const RFLAGS_NT: u64 = 1 << 14;
+    const RFLAGS_VM: u64 = 1 << 17;
+    const RFLAGS_VIF: u64 = 1 << 19;
+    const RFLAGS_VIP: u64 = 1 << 20;
+    const RFLAGS_IF: u64 = 1 << 9;
+    saved.rflags &= !(RFLAGS_IOPL | RFLAGS_NT | RFLAGS_VM | RFLAGS_VIF | RFLAGS_VIP | RFLAGS_IF);
+    saved.rflags |= 1 << 1;
 
     saved.rax = match saved.rax {
         SYSCALL_PING => PING_MAGIC,
