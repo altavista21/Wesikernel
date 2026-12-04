@@ -871,6 +871,7 @@ pub fn yield_now() -> Result<(), SchedulerError> {
 }
 
 extern "C" fn task_bootstrap() -> ! {
+    let _ = crate::serial::write_line("[TEST] task bootstrap entry");
     let cpu_id = match crate::smp::current_logical_id() {
         Ok(value) => value,
         Err(_) => halt_current(),
