@@ -65,7 +65,10 @@ impl ConfigGuard {
         // SAFETY: Preserve IF and prevent a same-CPU interrupt from re-entering
         // PCI configuration access while CF8/CFC are being used.
         unsafe { asm!("pushfq", "pop {}", "cli", out(reg) flags); }
-        while CONFIG_LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        while CONFIG_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
             core::hint::spin_loop();
         }
         Self { restore_interrupts: flags & (1 << 9) != 0 }
