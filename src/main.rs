@@ -11,6 +11,8 @@ mod ioapic;
 mod ipc;
 mod memory;
 mod pat;
+mod driver;
+mod pci;
 mod pic;
 mod pit;
 mod pmm;
@@ -386,6 +388,20 @@ pub extern "C" fn _start() -> ! {
     }
 
     let _ = smp_summary;
+
+    let pci_summary = pci::scan(|device| {
+        let _ = driver::probe_device(&device);
+    });
+    let _ = writeln!(
+        serial::SerialWriter,
+        "[OK] PCI bus discovery: {} device(s), {} storage, {} network, {} display, {} bridges; {} driver(s) bound",
+        pci_summary.devices,
+        pci_summary.storage_controllers,
+        pci_summary.network_controllers,
+        pci_summary.display_controllers,
+        pci_summary.bridges,
+        pci_summary.drivers_bound
+    );
 
     if let Err(error) = apic::initialize(&apic_info, &apic_registers) {
         let _ = writeln!(

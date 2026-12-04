@@ -1,0 +1,230 @@
+use core::arch::asm;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+const CONFIG_ADDRESS: u16 = 0x0cf8;
+const CONFIG_DATA: u16 = 0x0cfc;
+const MAX_BUS: u16 = 256;
+const MAX_DEVICE: u8 = 32;
+const MAX_FUNCTION: u8 = 8;
+
+static CONFIG_LOCK: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PciAddress {
+    pub bus: u8,
+    pub device: u8,
+    pub function: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PciDevice {
+    pub address: PciAddress,
+    pub vendor_id: u16,
+    pub device_id: u16,
+    pub command: u16,
+    pub status: u16,
+    pub revision: u8,
+    pub programming_interface: u8,
+    pub subclass: u8,
+    pub class_code: u8,
+    pub header_type: u8,
+    pub interrupt_line: u8,
+    pub interrupt_pin: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BarKind {
+    Io,
+    Memory32 { prefetchable: bool },
+    Memory64 { prefetchable: bool },
+    Reserved,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Bar {
+    pub index: u8,
+    pub base: u64,
+    pub kind: BarKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PciSummary {
+    pub devices: usize,
+    pub storage_controllers: usize,
+    pub network_controllers: usize,
+    pub display_controllers: usize,
+    pub bridges: usize,
+    pub drivers_bound: usize,
+}
+
+struct ConfigGuard;
+
+impl ConfigGuard {
+    fn acquire() -> Self {
+        while CONFIG_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Self
+    }
+}
+
+impl Drop for ConfigGuard {
+    fn drop(&mut self) {
+        CONFIG_LOCK.store(false, Ordering::Release);
+    }
+}
+
+fn config_address(address: PciAddress, offset: u8) -> u32 {
+    0x8000_0000
+        | (u32::from(address.bus) << 16)
+        | (u32::from(address.device) << 11)
+        | (u32::from(address.function) << 8)
+        | u32::from(offset & 0xfc)
+}
+
+/// Reads one aligned 32-bit PCI configuration-space register using mechanism #1.
+pub fn read_config(address: PciAddress, offset: u8) -> Option<u32> {
+    if address.device >= MAX_DEVICE || address.function >= MAX_FUNCTION || offset & 3 != 0 {
+        return None;
+    }
+
+    let _guard = ConfigGuard::acquire();
+    let config = config_address(address, offset);
+    // SAFETY: PCI configuration mechanism #1 uses ports CF8/CFC in x86 ring 0.
+    unsafe {
+        asm!(
+            "out dx, eax",
+            in("dx") CONFIG_ADDRESS,
+            in("eax") config,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    let value: u32;
+    // SAFETY: The address port was programmed while holding the global config lock.
+    unsafe {
+        asm!(
+            "in eax, dx",
+            in("dx") CONFIG_DATA,
+            out("eax") value,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    Some(value)
+}
+
+/// Enumerates all functions on buses 0 through 255 and reports each present device.
+pub fn scan(mut visit: impl FnMut(PciDevice)) -> PciSummary {
+    let mut summary = PciSummary::default();
+
+    for bus in 0..MAX_BUS {
+        for device in 0..MAX_DEVICE {
+            let address = PciAddress {
+                bus: bus as u8,
+                device,
+                function: 0,
+            };
+            let identity = match read_config(address, 0) {
+                Some(value) if value as u16 != u16::MAX => value,
+                _ => continue,
+            };
+            let header = read_config(address, 0x0c).unwrap_or(0);
+            let function_count = if (header >> 16) as u8 & 0x80 != 0 {
+                MAX_FUNCTION
+            } else {
+                1
+            };
+
+            for function in 0..function_count {
+                let function_address = PciAddress {
+                    function,
+                    ..address
+                };
+                let identity = if function == 0 {
+                    identity
+                } else {
+                    match read_config(function_address, 0) {
+                        Some(value) if value as u16 != u16::MAX => value,
+                        _ => continue,
+                    }
+                };
+                let class = read_config(function_address, 0x08).unwrap_or(0);
+                let command_status = read_config(function_address, 0x04).unwrap_or(0);
+                let header_type = read_config(function_address, 0x0c).unwrap_or(0);
+                let interrupt = read_config(function_address, 0x3c).unwrap_or(0);
+                let pci_device = PciDevice {
+                    address: function_address,
+                    vendor_id: identity as u16,
+                    device_id: (identity >> 16) as u16,
+                    command: command_status as u16,
+                    status: (command_status >> 16) as u16,
+                    revision: class as u8,
+                    programming_interface: (class >> 8) as u8,
+                    subclass: (class >> 16) as u8,
+                    class_code: (class >> 24) as u8,
+                    header_type: (header_type >> 16) as u8 & 0x7f,
+                    interrupt_line: interrupt as u8,
+                    interrupt_pin: (interrupt >> 8) as u8,
+                };
+
+                summary.devices += 1;
+                match pci_device.class_code {
+                    0x01 => summary.storage_controllers += 1,
+                    0x02 => summary.network_controllers += 1,
+                    0x03 => summary.display_controllers += 1,
+                    0x06 if pci_device.subclass == 0x04 => summary.bridges += 1,
+                    _ => {}
+                }
+                summary.drivers_bound += usize::from(
+                    crate::driver::probe_device(&pci_device)
+                        == crate::driver::ProbeResult::Bound,
+                );
+                visit(pci_device);
+            }
+        }
+    }
+
+    summary
+}
+
+/// Decodes a standard Type 0/Type 1 BAR without changing hardware configuration.
+pub fn read_bar(device: &PciDevice, index: u8) -> Option<Bar> {
+    if index >= 6 || device.header_type > 1 {
+        return None;
+    }
+    let offset = 0x10_u8.checked_add(index.checked_mul(4)?)?;
+    let raw = read_config(device.address, offset)?;
+    if raw & 1 != 0 {
+        return Some(Bar {
+            index,
+            base: u64::from(raw & !0x3),
+            kind: BarKind::Io,
+        });
+    }
+
+    let memory_type = (raw >> 1) & 0x3;
+    let prefetchable = raw & (1 << 3) != 0;
+    match memory_type {
+        0 => Some(Bar {
+            index,
+            base: u64::from(raw & !0xf),
+            kind: BarKind::Memory32 { prefetchable },
+        }),
+        2 if index < 5 => {
+            let high = read_config(device.address, offset + 4)?;
+            Some(Bar {
+                index,
+                base: (u64::from(high) << 32) | u64::from(raw & !0xf),
+                kind: BarKind::Memory64 { prefetchable },
+            })
+        }
+        1 | 3 => Some(Bar {
+            index,
+            base: 0,
+            kind: BarKind::Reserved,
+        }),
+        _ => None,
+    }
+}
