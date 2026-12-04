@@ -658,6 +658,7 @@ pub extern "C" fn _start() -> ! {
         smp_summary.eligible_cpus
     );
 
+    let _ = serial::write_line("[TEST] scheduler BSP task A spawn begin");
     let task_a_id = match scheduler::spawn(scheduler_test_task_a) {
         Ok(task_id) => task_id,
         Err(error) => {
@@ -669,6 +670,7 @@ pub extern "C" fn _start() -> ! {
             halt_forever();
         }
     };
+    let _ = serial::write_line("[TEST] scheduler BSP task A ready");
     let task_b_id = match scheduler::spawn(scheduler_test_task_b) {
         Ok(task_id) => task_id,
         Err(error) => {
@@ -681,6 +683,7 @@ pub extern "C" fn _start() -> ! {
         }
     };
 
+    let _ = serial::write_line("[TEST] scheduler BSP task B ready");
     let ap_tasks: [fn(); 3] = [
         scheduler_test_task_ap1,
         scheduler_test_task_ap2,
@@ -696,6 +699,11 @@ pub extern "C" fn _start() -> ! {
             );
             halt_forever();
         }
+        let _ = writeln!(
+            serial::SerialWriter,
+            "[TEST] scheduler AP task {} spawn begin",
+            logical_id + 1
+        );
         ap_task_ids[logical_id] = match scheduler::spawn_on(logical_id + 1, *task) {
             Ok(task_id) => Some(task_id),
             Err(error) => {
@@ -710,6 +718,7 @@ pub extern "C" fn _start() -> ! {
         };
     }
 
+    let _ = serial::write_line("[TEST] scheduler AP tasks queued");
     let premature_yield_rejected = scheduler::yield_now()
         == Err(scheduler::SchedulerError::NotRunning)
         && matches!(
