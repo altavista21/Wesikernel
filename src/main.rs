@@ -642,27 +642,56 @@ pub extern "C" fn _start() -> ! {
         smp_summary.eligible_cpus
     );
 
-    if scheduler::spawn(scheduler_test_task_a).is_err()
-        || scheduler::spawn(scheduler_test_task_b).is_err()
-    {
-        let _ = serial::write_line("ERROR: scheduler task creation failed");
-        halt_forever();
-    }
+    let task_a_id = match scheduler::spawn(scheduler_test_task_a) {
+        Ok(task_id) => task_id,
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: scheduler task A creation failed: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    };
+    let task_b_id = match scheduler::spawn(scheduler_test_task_b) {
+        Ok(task_id) => task_id,
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: scheduler task B creation failed: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    };
 
     let ap_tasks: [fn(); 3] = [
         scheduler_test_task_ap1,
         scheduler_test_task_ap2,
         scheduler_test_task_ap3,
     ];
+    let mut ap_task_ids = [None; 3];
     for (logical_id, task) in ap_tasks.iter().enumerate() {
-        if logical_id + 1 >= online_cpus || scheduler::spawn_on(logical_id + 1, *task).is_err() {
+        if logical_id + 1 >= online_cpus {
             let _ = writeln!(
                 serial::SerialWriter,
-                "ERROR: scheduler task assignment failed for CPU {}",
+                "ERROR: scheduler task assignment missing CPU {}",
                 logical_id + 1
             );
             halt_forever();
         }
+        ap_task_ids[logical_id] = match scheduler::spawn_on(logical_id + 1, *task) {
+            Ok(task_id) => Some(task_id),
+            Err(error) => {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: scheduler task assignment failed for CPU {}: {:?}",
+                    logical_id + 1,
+                    error
+                );
+                halt_forever();
+            }
+        };
     }
 
     match scheduler::run() {
@@ -688,6 +717,56 @@ pub extern "C" fn _start() -> ! {
                 halt_forever();
             }
 
+            let task_a_stats = scheduler::task_statistics(task_a_id);
+            let task_b_stats = scheduler::task_statistics(task_b_id);
+            let bsp_statistics_valid = matches!(
+                task_a_stats,
+                Some(stats)
+                    if stats.dispatches == 4
+                        && stats.voluntary_yields == 3
+                        && stats.completed
+            ) && matches!(
+                task_b_stats,
+                Some(stats)
+                    if stats.dispatches == 4
+                        && stats.voluntary_yields == 3
+                        && stats.completed
+            );
+            if !bsp_statistics_valid {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: BSP task statistics invalid: A={:?}, B={:?}",
+                    task_a_stats,
+                    task_b_stats
+                );
+                halt_forever();
+            }
+
+            let mut ap_statistics_valid = true;
+            for task_id in ap_task_ids.iter().flatten() {
+                let mut completed = false;
+                for _ in 0..10_000_000 {
+                    if matches!(
+                        scheduler::task_statistics(*task_id),
+                        Some(stats) if stats.dispatches == 1 && stats.completed
+                    ) {
+                        completed = true;
+                        break;
+                    }
+                    core::hint::spin_loop();
+                }
+                if !completed {
+                    ap_statistics_valid = false;
+                }
+            }
+            if !ap_statistics_valid {
+                let _ = serial::write_line("ERROR: AP task statistics invalid");
+                halt_forever();
+            }
+
+            let _ = serial::write_line(
+                "[OK] scheduler task statistics: BSP dispatch/yield/completion and AP completion verified",
+            );
             let _ = serial::write_line(
                 "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed",
             );
