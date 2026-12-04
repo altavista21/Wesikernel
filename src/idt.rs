@@ -54,7 +54,8 @@ impl IdtEntry {
             offset_high: (handler >> 32) as u32,
             reserved: 0,
         }
-    }}
+    }
+}
 
 #[repr(C, packed)]
 struct IdtPointer {
