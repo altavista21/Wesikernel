@@ -29,6 +29,7 @@ enum TaskState {
     Ready = 2,
     Running = 3,
     Finished = 4,
+    Blocked = 5,
 }
 
 impl TaskState {
@@ -39,6 +40,7 @@ impl TaskState {
             2 => Some(Self::Ready),
             3 => Some(Self::Running),
             4 => Some(Self::Finished),
+            5 => Some(Self::Blocked),
             _ => None,
         }
     }
@@ -87,6 +89,7 @@ struct TaskSlot {
     stack: UnsafeCell<TaskStack>,
     entry: UnsafeCell<Option<fn()>>,
     interrupt_frame: AtomicPtr<crate::idt::InterruptFrame>,
+    owner_cpu: AtomicUsize,
     dispatch_count: AtomicU64,
     yield_count: AtomicU64,
     timer_interrupt_count: AtomicU64,
@@ -101,6 +104,7 @@ impl TaskSlot {
             stack: UnsafeCell::new(TaskStack([0; TASK_STACK_SIZE])),
             entry: UnsafeCell::new(None),
             interrupt_frame: AtomicPtr::new(core::ptr::null_mut()),
+            owner_cpu: AtomicUsize::new(0),
             dispatch_count: AtomicU64::new(0),
             yield_count: AtomicU64::new(0),
             timer_interrupt_count: AtomicU64::new(0),
@@ -452,6 +456,7 @@ pub fn reap_finished(task_id: TaskId) -> Result<(), SchedulerError> {
     }
     task.interrupt_frame
         .store(core::ptr::null_mut(), Ordering::Relaxed);
+    task.owner_cpu.store(0, Ordering::Relaxed);
     task.dispatch_count.store(0, Ordering::Relaxed);
     task.yield_count.store(0, Ordering::Relaxed);
     task.timer_interrupt_count.store(0, Ordering::Relaxed);
@@ -518,6 +523,7 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
         TASKS[index]
             .interrupt_frame
             .store(core::ptr::null_mut(), Ordering::Relaxed);
+        TASKS[index].owner_cpu.store(cpu_id, Ordering::Relaxed);
         TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
         TASKS[index].yield_count.store(0, Ordering::Relaxed);
         TASKS[index]
@@ -561,6 +567,9 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
             .state
             .store(TaskState::Ready as u8, Ordering::Release);
         if let Err(error) = RUN_QUEUES[cpu_id].push(index) {
+            TASKS[index]
+                .owner_cpu
+                .store(0, Ordering::Relaxed);
             TASKS[index]
                 .state
                 .store(TaskState::Empty as u8, Ordering::Release);
@@ -710,6 +719,117 @@ fn next_ready_task(cpu_id: usize) -> Option<usize> {
     }
 
     None
+}
+
+/// Parks the current task until another task calls wake() with its handle.
+///
+/// The task is removed from the run queue while blocked and resumes at this
+/// call site after a successful wake. This primitive is cooperative: callers
+/// must not hold scheduler-internal locks while blocking.
+pub fn block_current() -> Result<(), SchedulerError> {
+    let restore_interrupts = !interrupts_disabled();
+    if restore_interrupts {
+        // SAFETY: Prevent a local interrupt from observing a half-published block.
+        unsafe { asm!("cli", options(nomem, nostack)); }
+    }
+
+    let result = (|| {
+        let cpu_id = crate::smp::current_logical_id()
+            .map_err(|_| SchedulerError::InvalidTaskState)?;
+        let cpu = CPU_SCHEDULERS
+            .get(cpu_id)
+            .ok_or(SchedulerError::InvalidTaskState)?;
+        if !cpu.running.load(Ordering::Acquire) {
+            return Err(SchedulerError::NotRunning);
+        }
+        let task_id = cpu.current_task.load(Ordering::Acquire);
+        if task_id == 0 || task_id >= MAX_TASKS {
+            return Err(SchedulerError::InvalidTaskState);
+        }
+        let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
+        if scheduler_context.is_null() {
+            return Err(SchedulerError::NotRunning);
+        }
+        TASKS[task_id]
+            .interrupt_frame
+            .store(core::ptr::null_mut(), Ordering::Release);
+        TASKS[task_id]
+            .state
+            .compare_exchange(
+                TaskState::Running as u8,
+                TaskState::Blocked as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .map_err(|_| SchedulerError::InvalidTaskState)?;
+
+        // SAFETY: The scheduler context remains live for the duration of run().
+        unsafe {
+            wesikernel_context_switch(
+                TASKS[task_id].context.get(),
+                scheduler_context.cast_const(),
+            );
+        }
+        Ok(())
+    })();
+
+    if restore_interrupts {
+        // SAFETY: Restore the caller's interrupt-enabled state after resumption.
+        unsafe { asm!("sti", options(nomem, nostack)); }
+    }
+    result
+}
+
+/// Makes a blocked task runnable on the CPU that owns its execution context.
+///
+/// A stale handle, a task that is not blocked, or a queue insertion failure is
+/// rejected without leaving the task published as Ready.
+pub fn wake(task_id: TaskId) -> Result<(), SchedulerError> {
+    let restore_interrupts = !interrupts_disabled();
+    if restore_interrupts {
+        // SAFETY: Serialize the state transition with local interrupt activity.
+        unsafe { asm!("cli", options(nomem, nostack)); }
+    }
+
+    let result = (|| {
+        let task = TASKS
+            .get(task_id.index)
+            .filter(|_| task_id.index != 0)
+            .ok_or(SchedulerError::InvalidTaskState)?;
+        if task.generation.load(Ordering::Acquire) != task_id.generation {
+            return Err(SchedulerError::InvalidTaskState);
+        }
+        let cpu_id = task.owner_cpu.load(Ordering::Acquire);
+        let queue = RUN_QUEUES
+            .get(cpu_id)
+            .ok_or(SchedulerError::InvalidTaskState)?;
+        task.state
+            .compare_exchange(
+                TaskState::Blocked as u8,
+                TaskState::Ready as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .map_err(|_| SchedulerError::InvalidTaskState)?;
+        if let Err(error) = queue.push(task_id.index) {
+            task.state
+                .compare_exchange(
+                    TaskState::Ready as u8,
+                    TaskState::Blocked as u8,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .map_err(|_| SchedulerError::InvalidTaskState)?;
+            return Err(error);
+        }
+        Ok(())
+    })();
+
+    if restore_interrupts {
+        // SAFETY: Restore the caller's original interrupt-enabled state.
+        unsafe { asm!("sti", options(nomem, nostack)); }
+    }
+    result
 }
 
 /// Yields the current task to the scheduler and resumes when selected again.

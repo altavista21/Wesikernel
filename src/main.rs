@@ -27,6 +27,9 @@ use core::sync::atomic::{AtomicU64, Ordering};
 static SCHEDULER_TASK_A_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_TASK_B_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_REUSED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
+static SCHEDULER_BLOCKED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
+static SCHEDULER_WAKER_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
+static mut SCHEDULER_BLOCKED_TASK_ID: Option<scheduler::TaskId> = None;
 static SCHEDULER_AP_STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 fn scheduler_test_task_ap1() {
@@ -69,6 +72,26 @@ fn scheduler_test_task_b() {
 
 fn scheduler_test_task_reused() {
     SCHEDULER_REUSED_TASK_STEPS.fetch_add(1, Ordering::Release);
+}
+
+fn scheduler_test_task_blocked() {
+    SCHEDULER_BLOCKED_TASK_STEPS.fetch_add(1, Ordering::Release);
+    if scheduler::block_current().is_err() {
+        scheduler::halt_current();
+    }
+    SCHEDULER_BLOCKED_TASK_STEPS.fetch_add(1, Ordering::Release);
+}
+
+fn scheduler_test_task_waker() {
+    // SAFETY: The BSP publishes this immutable handle before scheduler::run().
+    let blocked_task = unsafe { core::ptr::addr_of!(SCHEDULER_BLOCKED_TASK_ID).read() };
+    let Some(blocked_task) = blocked_task else {
+        scheduler::halt_current();
+    };
+    if scheduler::wake(blocked_task).is_err() {
+        scheduler::halt_current();
+    }
+    SCHEDULER_WAKER_TASK_STEPS.fetch_add(1, Ordering::Release);
 }
 
 const LIMINE_REQUESTS_START: [u64; 4] = [
@@ -920,6 +943,46 @@ pub extern "C" fn _start() -> ! {
             let _ = serial::write_line(
                 "[OK] scheduler task lifecycle: finished slots reclaimed, stack cleared, slot reused with reset statistics",
             );
+
+            let blocked_task_id = match scheduler::spawn(scheduler_test_task_blocked) {
+                Ok(task_id) => task_id,
+                Err(error) => {
+                    let _ = writeln!(serial::SerialWriter, "ERROR: blocked task spawn failed: {:?}", error);
+                    halt_forever();
+                }
+            };
+            // SAFETY: The handle is written before either test task is dispatched.
+            unsafe {
+                core::ptr::addr_of_mut!(SCHEDULER_BLOCKED_TASK_ID).write(Some(blocked_task_id));
+            }
+            if scheduler::spawn(scheduler_test_task_waker).is_err() {
+                let _ = serial::write_line("ERROR: waker task spawn failed");
+                halt_forever();
+            }
+            match scheduler::run() {
+                Ok(2)
+                    if SCHEDULER_BLOCKED_TASK_STEPS.load(Ordering::Acquire) == 2
+                        && SCHEDULER_WAKER_TASK_STEPS.load(Ordering::Acquire) == 1 =>
+                {
+                    let _ = serial::write_line(
+                        "[OK] scheduler blocking/wakeup: blocked task resumed after explicit wake",
+                    );
+                }
+                Ok(completed) => {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "ERROR: blocking/wakeup test incomplete: {} tasks completed, blocked steps {}, waker steps {}",
+                        completed,
+                        SCHEDULER_BLOCKED_TASK_STEPS.load(Ordering::Acquire),
+                        SCHEDULER_WAKER_TASK_STEPS.load(Ordering::Acquire)
+                    );
+                    halt_forever();
+                }
+                Err(error) => {
+                    let _ = writeln!(serial::SerialWriter, "ERROR: blocking/wakeup scheduler failed: {:?}", error);
+                    halt_forever();
+                }
+            }
         }
         Ok(completed) => {
             let _ = writeln!(
