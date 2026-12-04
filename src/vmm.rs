@@ -39,6 +39,32 @@ impl AddressSpace {
         self.root_physical
     }
 
+    /// Maps one user page into this address space without switching CR3.
+    ///
+    /// The physical frame remains owned by the caller. Only lower-half user
+    /// addresses are accepted; kernel mappings remain shared and immutable.
+    pub fn map_page(
+        &self,
+        virtual_address: u64,
+        physical_address: u64,
+        flags: PageFlags,
+    ) -> Result<(), VmmError> {
+        if self.root_physical == 0 {
+            return Err(VmmError::AddressSpaceDestroyed);
+        }
+        if !flags.user_accessible {
+            return Err(VmmError::NotUserAccessible);
+        }
+        validate_page_addresses(virtual_address, physical_address)?;
+        let _guard = acquire_lock();
+        let levels = initialized_levels()?;
+        validate_canonical(virtual_address, levels)?;
+        if virtual_address >= user_address_limit()? {
+            return Err(VmmError::NonUserAddress);
+        }
+        map_page_in_root(self.root_physical, virtual_address, physical_address, flags, levels)
+    }
+
     /// Activates this address space on the current CPU.
     /// The caller must keep its instruction, stack, IDT, TSS, and kernel data mapped.
     pub fn activate(&self) -> Result<(), VmmError> {
@@ -384,6 +410,102 @@ pub fn map_page(
         ptr::write_volatile(leaf_table.add(leaf_index), entry);
     }
     invalidate_page(virtual_address);
+    Ok(())
+}
+
+fn map_page_in_root(
+    root_physical: u64,
+    virtual_address: u64,
+    physical_address: u64,
+    flags: PageFlags,
+    levels: u8,
+) -> Result<(), VmmError> {
+    let mut table_physical = root_physical;
+    let mut created: [(u64, usize, u64); 4] = [(0, 0, 0); 4];
+    let mut created_count = 0usize;
+
+    for level in (2..=levels).rev() {
+        let index = page_table_index(virtual_address, level);
+        let table = match table_pointer(table_physical) {
+            Ok(pointer) => pointer,
+            Err(error) => {
+                rollback_created(&created, created_count);
+                return Err(error);
+            }
+        };
+        // SAFETY: The pointer addresses a page table reached from the supplied root.
+        let entry = unsafe { ptr::read_volatile(table.add(index)) };
+
+        if entry & PRESENT != 0 {
+            if entry & HUGE_PAGE != 0 {
+                rollback_created(&created, created_count);
+                return Err(VmmError::HugePageConflict);
+            }
+            let mut updated = entry | USER;
+            if flags.writable { updated |= WRITABLE; }
+            // SAFETY: The VMM lock serializes page-table mutations.
+            unsafe { ptr::write_volatile(table.add(index), updated) };
+            table_physical = entry & ADDRESS_MASK;
+        } else {
+            let frame = match pmm::allocate_frame() {
+                Ok(Some(frame)) => frame,
+                Ok(None) | Err(_) => {
+                    rollback_created(&created, created_count);
+                    return Err(VmmError::OutOfMemory);
+                }
+            };
+            let child = match table_pointer(frame) {
+                Ok(pointer) => pointer,
+                Err(_) => {
+                    let _ = pmm::free_frame(frame);
+                    rollback_created(&created, created_count);
+                    return Err(VmmError::Hhdm);
+                }
+            };
+            // SAFETY: The PMM frame is exclusively owned by this new page table.
+            unsafe {
+                for slot in 0..ENTRY_COUNT {
+                    ptr::write_volatile(child.add(slot), 0);
+                }
+            }
+            let mut parent_flags = PRESENT | USER;
+            if flags.writable { parent_flags |= WRITABLE; }
+            // SAFETY: The VMM lock serializes this parent-entry update.
+            unsafe { ptr::write_volatile(table.add(index), frame | parent_flags) };
+            created[created_count] = (table_physical, index, frame);
+            created_count += 1;
+            table_physical = frame;
+        }
+    }
+
+    let leaf_index = page_table_index(virtual_address, 1);
+    let leaf_table = match table_pointer(table_physical) {
+        Ok(pointer) => pointer,
+        Err(error) => {
+            rollback_created(&created, created_count);
+            return Err(error);
+        }
+    };
+    // SAFETY: The leaf table is reachable through present parent entries.
+    let existing = unsafe { ptr::read_volatile(leaf_table.add(leaf_index)) };
+    if existing & PRESENT != 0 {
+        rollback_created(&created, created_count);
+        return Err(VmmError::AlreadyMapped);
+    }
+
+    let mut entry = physical_address | PRESENT | USER;
+    if flags.writable { entry |= WRITABLE; }
+    if flags.write_through { entry |= WRITE_THROUGH; }
+    if flags.cache_disable { entry |= CACHE_DISABLE; }
+    if flags.pat { entry |= HUGE_PAGE; }
+    if flags.global { entry |= GLOBAL; }
+    if flags.no_execute { entry |= NO_EXECUTE; }
+    // SAFETY: The VMM lock serializes the leaf-entry update.
+    unsafe { ptr::write_volatile(leaf_table.add(leaf_index), entry) };
+
+    if current_root_physical()? == root_physical {
+        invalidate_page(virtual_address);
+    }
     Ok(())
 }
 
