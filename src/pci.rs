@@ -57,23 +57,28 @@ pub struct PciSummary {
     pub drivers_bound: usize,
 }
 
-struct ConfigGuard;
+struct ConfigGuard { restore_interrupts: bool }
 
 impl ConfigGuard {
     fn acquire() -> Self {
-        while CONFIG_LOCK
-            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
+        let flags: u64;
+        // SAFETY: Preserve IF and prevent a same-CPU interrupt from re-entering
+        // PCI configuration access while CF8/CFC are being used.
+        unsafe { asm!("pushfq", "pop {}", "cli", out(reg) flags); }
+        while CONFIG_LOCK.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
             core::hint::spin_loop();
         }
-        Self
+        Self { restore_interrupts: flags & (1 << 9) != 0 }
     }
 }
 
 impl Drop for ConfigGuard {
     fn drop(&mut self) {
         CONFIG_LOCK.store(false, Ordering::Release);
+        if self.restore_interrupts {
+            // SAFETY: Release the shared lock before restoring the prior IF state.
+            unsafe { asm!("sti", options(nomem, nostack)); }
+        }
     }
 }
 
