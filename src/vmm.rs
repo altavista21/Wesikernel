@@ -115,6 +115,70 @@ impl AddressSpace {
         Ok(entry & ADDRESS_MASK)
     }
 
+    /// Validates effective user permissions in this address space.
+    pub fn validate_user_page(
+        &self,
+        virtual_address: u64,
+        writable: bool,
+        executable: bool,
+    ) -> Result<(), VmmError> {
+        if self.root_physical == 0 {
+            return Err(VmmError::AddressSpaceDestroyed);
+        }
+        let _guard = acquire_lock();
+        let levels = initialized_levels()?;
+        validate_canonical(virtual_address, levels)?;
+        if virtual_address >= user_address_limit()? {
+            return Err(VmmError::NonUserAddress);
+        }
+
+        let mut table_physical = self.root_physical;
+        let mut effective_user = true;
+        let mut effective_writable = true;
+        let mut effective_executable = true;
+        for level in (1..=levels).rev() {
+            let index = page_table_index(virtual_address, level);
+            let table = table_pointer(table_physical)?;
+            // SAFETY: The table is reached through this address space's page-table root.
+            let entry = unsafe { ptr::read_volatile(table.add(index)) };
+            if entry & PRESENT == 0 {
+                return Err(VmmError::NotMapped);
+            }
+            effective_user &= entry & USER != 0;
+            effective_writable &= entry & WRITABLE != 0;
+            effective_executable &= entry & NO_EXECUTE == 0;
+            if level > 1 && entry & HUGE_PAGE != 0 {
+                break;
+            }
+            if level == 1 {
+                break;
+            }
+            table_physical = entry & ADDRESS_MASK;
+        }
+
+        if !effective_user {
+            return Err(VmmError::NotUserAccessible);
+        }
+        if writable && !effective_writable {
+            return Err(VmmError::PermissionDenied);
+        }
+        if executable && !effective_executable {
+            return Err(VmmError::PermissionDenied);
+        }
+        Ok(())
+    }
+
+    /// Translates a virtual address using this address space, whether active or not.
+    pub fn translate(&self, virtual_address: u64) -> Result<Option<u64>, VmmError> {
+        if self.root_physical == 0 {
+            return Err(VmmError::AddressSpaceDestroyed);
+        }
+        let _guard = acquire_lock();
+        let levels = initialized_levels()?;
+        validate_canonical(virtual_address, levels)?;
+        translate_from_root(self.root_physical, virtual_address, levels)
+    }
+
     /// Activates this address space on the current CPU.
     /// The caller must keep its instruction, stack, IDT, TSS, and kernel data mapped.
     pub fn activate(&self) -> Result<(), VmmError> {
@@ -466,6 +530,34 @@ pub fn map_page(
     Ok(())
 }
 
+fn translate_from_root(
+    root_physical: u64,
+    virtual_address: u64,
+    levels: u8,
+) -> Result<Option<u64>, VmmError> {
+    let mut table_physical = root_physical;
+    for level in (1..=levels).rev() {
+        let index = page_table_index(virtual_address, level);
+        let table = table_pointer(table_physical)?;
+        // SAFETY: The table pointer refers to a page-table page reached from the supplied root.
+        let entry = unsafe { ptr::read_volatile(table.add(index)) };
+        if entry & PRESENT == 0 {
+            return Ok(None);
+        }
+        if level > 1 && entry & HUGE_PAGE != 0 {
+            let page_shift = 12 + 9 * (u32::from(level) - 1);
+            let offset_mask = (1_u64 << page_shift) - 1;
+            let base_mask = ADDRESS_MASK & !offset_mask;
+            return Ok(Some((entry & base_mask) | (virtual_address & offset_mask)));
+        }
+        if level == 1 {
+            return Ok(Some((entry & ADDRESS_MASK) | (virtual_address & PAGE_MASK)));
+        }
+        table_physical = entry & ADDRESS_MASK;
+    }
+    Ok(None)
+}
+
 fn validate_user_table_tree(
     table_physical: u64,
     level: u8,
@@ -791,33 +883,8 @@ pub fn translate(virtual_address: u64) -> Result<Option<u64>, VmmError> {
     let levels = initialized_levels()?;
     validate_canonical(virtual_address, levels)?;
 
-    let mut table_physical = current_root_physical()?;
-
-    for level in (1..=levels).rev() {
-        let index = page_table_index(virtual_address, level);
-        let table = table_pointer(table_physical)?;
-        // SAFETY: The table pointer refers to a mapped page-table page.
-        let entry = unsafe { ptr::read_volatile(table.add(index)) };
-
-        if entry & PRESENT == 0 {
-            return Ok(None);
-        }
-
-        if level > 1 && entry & HUGE_PAGE != 0 {
-            let page_shift = 12 + 9 * (level as u32 - 1);
-            let offset_mask = (1_u64 << page_shift) - 1;
-            let base_mask = ADDRESS_MASK & !offset_mask;
-            return Ok(Some((entry & base_mask) | (virtual_address & offset_mask)));
-        }
-
-        if level == 1 {
-            return Ok(Some((entry & ADDRESS_MASK) | (virtual_address & PAGE_MASK)));
-        }
-
-        table_physical = entry & ADDRESS_MASK;
-    }
-
-    Ok(None)
+    let root = current_root_physical()?;
+    translate_from_root(root, virtual_address, levels)
 }
 
 /// Ensures a physical page is identity-mapped and executable in the active root.
