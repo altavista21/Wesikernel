@@ -42,10 +42,11 @@ fn scheduler_test_task_ap3() {
 }
 
 fn scheduler_test_task_a() {
-    for _ in 0..100_000_000 {
-        core::hint::spin_loop();
-    }
     for _ in 0..3 {
+        let observed_ticks = timer::ticks();
+        while timer::ticks() == observed_ticks {
+            core::hint::spin_loop();
+        }
         SCHEDULER_TASK_A_STEPS.fetch_add(1, Ordering::Relaxed);
         if scheduler::yield_now().is_err() {
             scheduler::halt_current();
@@ -54,10 +55,11 @@ fn scheduler_test_task_a() {
 }
 
 fn scheduler_test_task_b() {
-    for _ in 0..100_000_000 {
-        core::hint::spin_loop();
-    }
     for _ in 0..3 {
+        let observed_ticks = timer::ticks();
+        while timer::ticks() == observed_ticks {
+            core::hint::spin_loop();
+        }
         SCHEDULER_TASK_B_STEPS.fetch_add(1, Ordering::Relaxed);
         if scheduler::yield_now().is_err() {
             scheduler::halt_current();
