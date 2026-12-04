@@ -56,7 +56,10 @@ impl AddressSpace {
 
     /// Releases this root. It must not be active on the current CPU.
     /// Shared kernel page-table branches are deliberately not freed.
-    pub fn destroy(&mut self) -> Result<(), VmmError> {
+    ///
+    /// # Safety
+    /// The caller must ensure this root is inactive on every CPU.
+    pub unsafe fn destroy(&mut self) -> Result<(), VmmError> {
         if self.root_physical == 0 {
             return Err(VmmError::AddressSpaceDestroyed);
         }
