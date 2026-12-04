@@ -55,7 +55,15 @@ struct CpuDescriptorTables {
 impl CpuDescriptorTables {
     const fn new() -> Self {
         Self {
-            gdt: [\n                0,\n                0x00af_9a00_0000_ffff,\n                0x00cf_9200_0000_ffff,\n                0,\n                0,\n                0x00cf_f200_0000_ffff,\n                0x00af_fa00_0000_ffff,\n            ],
+            gdt: [
+                0,
+                0x00af_9a00_0000_ffff,
+                0x00cf_9200_0000_ffff,
+                0,
+                0,
+                0x00cf_f200_0000_ffff,
+                0x00af_fa00_0000_ffff,
+            ],
             tss: TaskStateSegment::new(),
             stack: KernelStack([0; KERNEL_STACK_SIZE]),
         }
