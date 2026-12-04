@@ -144,8 +144,8 @@ impl AddressSpace {
             return Err(VmmError::AddressSpaceActive);
         }
         let levels = initialized_levels()?;
-        validate_user_table_tree(self.root_physical, levels)?;
-        free_user_table_tree(self.root_physical, levels)?;
+        validate_user_table_tree(self.root_physical, levels, true)?;
+        free_user_table_tree(self.root_physical, levels, true)?;
         pmm::free_frame(self.root_physical).map_err(|_| VmmError::Pmm)?;
         self.root_physical = 0;
         Ok(())
@@ -466,13 +466,18 @@ pub fn map_page(
     Ok(())
 }
 
-fn validate_user_table_tree(table_physical: u64, level: u8) -> Result<(), VmmError> {
+fn validate_user_table_tree(
+    table_physical: u64,
+    level: u8,
+    is_root: bool,
+) -> Result<(), VmmError> {
     if level <= 1 {
         return Ok(());
     }
     let table = table_pointer(table_physical)?;
+    let entry_count = if is_root { ENTRY_COUNT / 2 } else { ENTRY_COUNT };
     // SAFETY: The table is a page-table frame owned by this inactive address space.
-    for index in 0..ENTRY_COUNT {
+    for index in 0..entry_count {
         let entry = unsafe { ptr::read_volatile(table.add(index)) };
         if entry & PRESENT == 0 {
             continue;
@@ -480,24 +485,29 @@ fn validate_user_table_tree(table_physical: u64, level: u8) -> Result<(), VmmErr
         if entry & HUGE_PAGE != 0 {
             return Err(VmmError::HugePageConflict);
         }
-        validate_user_table_tree(entry & ADDRESS_MASK, level - 1)?;
+        validate_user_table_tree(entry & ADDRESS_MASK, level - 1, false)?;
     }
     Ok(())
 }
 
-fn free_user_table_tree(table_physical: u64, level: u8) -> Result<(), VmmError> {
+fn free_user_table_tree(
+    table_physical: u64,
+    level: u8,
+    is_root: bool,
+) -> Result<(), VmmError> {
     if level <= 1 {
         return Ok(());
     }
     let table = table_pointer(table_physical)?;
-    for index in 0..ENTRY_COUNT {
+    let entry_count = if is_root { ENTRY_COUNT / 2 } else { ENTRY_COUNT };
+    for index in 0..entry_count {
         // SAFETY: The table is part of the private lower-half hierarchy.
         let entry = unsafe { ptr::read_volatile(table.add(index)) };
         if entry & PRESENT == 0 {
             continue;
         }
         let child_physical = entry & ADDRESS_MASK;
-        free_user_table_tree(child_physical, level - 1)?;
+        free_user_table_tree(child_physical, level - 1, false)?;
         pmm::free_frame(child_physical).map_err(|_| VmmError::Pmm)?;
         // SAFETY: The address space is inactive on every CPU, so its tables are not in use.
         unsafe { ptr::write_volatile(table.add(index), 0) };
