@@ -207,7 +207,7 @@ pub fn map_page(
     let _guard = acquire_lock();
     let levels = initialized_levels()?;
     validate_canonical(virtual_address, levels)?;
-    if flags.user_accessible && virtual_address >= 0x0000_8000_0000_0000 {
+    if flags.user_accessible && virtual_address >= user_address_limit()? {
         return Err(VmmError::NonUserAddress);
     }
 
@@ -433,7 +433,7 @@ pub fn validate_user_page(
     let levels = initialized_levels()?;
     validate_canonical(virtual_address, levels)?;
 
-    if virtual_address >= 0x0000_8000_0000_0000 {
+    if virtual_address >= user_address_limit()? {
         return Err(VmmError::NonUserAddress);
     }
 
@@ -492,7 +492,7 @@ pub fn validate_user_range(
     }
 
     let end = start.checked_add(length).ok_or(VmmError::AddressOverflow)?;
-    if start >= 0x0000_8000_0000_0000 || end > 0x0000_8000_0000_0000 {
+    if start >= user_address_limit()? || end > user_address_limit()? {
         return Err(VmmError::NonUserAddress);
     }
 
@@ -622,6 +622,13 @@ fn initialized_levels() -> Result<u8, VmmError> {
     } else {
         Ok(levels)
     }
+}
+
+/// Returns the first address outside the user-accessible canonical half.
+pub fn user_address_limit() -> Result<u64, VmmError> {
+    let levels = initialized_levels()?;
+    let virtual_address_width = if levels == 5 { 57 } else { 48 };
+    Ok(1_u64 << (virtual_address_width - 1))
 }
 
 /// Returns the paging depth active on the bootstrap processor.
