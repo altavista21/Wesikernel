@@ -676,6 +676,10 @@ fn next_ready_task(cpu_id: usize) -> Option<usize> {
 
 /// Yields the current task to the scheduler and resumes when selected again.
 pub fn yield_now() -> Result<(), SchedulerError> {
+    if !interrupts_disabled() {
+        return Err(SchedulerError::InterruptsEnabled);
+    }
+
     let cpu_id = crate::smp::current_logical_id().map_err(|_| SchedulerError::InvalidTaskState)?;
     let cpu = CPU_SCHEDULERS
         .get(cpu_id)
@@ -700,7 +704,6 @@ pub fn yield_now() -> Result<(), SchedulerError> {
     TASKS[task_id]
         .interrupt_frame
         .store(core::ptr::null_mut(), Ordering::Release);
-    TASKS[task_id].yield_count.fetch_add(1, Ordering::Relaxed);
     TASKS[task_id]
         .state
         .compare_exchange(
@@ -713,14 +716,21 @@ pub fn yield_now() -> Result<(), SchedulerError> {
     if let Err(error) = RUN_QUEUES[cpu_id].push(task_id) {
         // The task was never published to the queue, so restore its running
         // state before returning control to the still-active task context.
-        let _ = TASKS[task_id].state.compare_exchange(
-            TaskState::Ready as u8,
-            TaskState::Running as u8,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        if TASKS[task_id]
+            .state
+            .compare_exchange(
+                TaskState::Ready as u8,
+                TaskState::Running as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            return Err(SchedulerError::InvalidTaskState);
+        }
         return Err(error);
     }
+    TASKS[task_id].yield_count.fetch_add(1, Ordering::Relaxed);
 
     // SAFETY: The task context and scheduler context remain valid for the entire
     // run() call. This function resumes here when the scheduler selects this task.
