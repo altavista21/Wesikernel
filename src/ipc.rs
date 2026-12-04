@@ -1,3 +1,4 @@
+use core::arch::asm;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -37,7 +38,7 @@ impl Message {
     }
 
     pub fn as_bytes(&self) -> &[u8] {
-        &self.payload[..self.length]
+        &self.payload[..self.length.min(MAX_MESSAGE_SIZE)]
     }
 }
 
@@ -105,6 +106,14 @@ impl Channel {
     }
 
     fn lock(&self) -> ChannelGuard<'_> {
+        let interrupt_flags: u64;
+        // SAFETY: Save the current interrupt-enable state and disable local
+        // maskable interrupts before attempting the spin lock. This prevents
+        // an interrupt handler on this CPU from recursively deadlocking here.
+        unsafe {
+            asm!("pushfq", "pop {}", "cli", out(reg) interrupt_flags);
+        }
+
         while self
             .locked
             .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -112,7 +121,10 @@ impl Channel {
         {
             core::hint::spin_loop();
         }
-        ChannelGuard { channel: self }
+        ChannelGuard {
+            channel: self,
+            restore_interrupts: interrupt_flags & (1 << 9) != 0,
+        }
     }
 
     fn send(&self, message: Message) -> Result<(), IpcError> {
@@ -130,11 +142,19 @@ impl Channel {
 
 struct ChannelGuard<'a> {
     channel: &'a Channel,
+    restore_interrupts: bool,
 }
 
 impl Drop for ChannelGuard<'_> {
     fn drop(&mut self) {
         self.channel.locked.store(false, Ordering::Release);
+        if self.restore_interrupts {
+            // SAFETY: Restore the caller's prior IF state only after releasing
+            // the lock, so an interrupt cannot observe a lock held by this CPU.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+        }
     }
 }
 
