@@ -66,6 +66,7 @@ pub enum SchedulerError {
     RunQueueOrderCheckFailed,
     TaskStillReferenced,
     JoinSelf,
+    AddressSpaceFailure,
 }
 
 #[repr(C)]
@@ -90,6 +91,7 @@ struct TaskSlot {
     entry: UnsafeCell<Option<fn()>>,
     interrupt_frame: AtomicPtr<crate::idt::InterruptFrame>,
     owner_cpu: AtomicUsize,
+    address_space_root: AtomicU64,
     dispatch_count: AtomicU64,
     yield_count: AtomicU64,
     timer_interrupt_count: AtomicU64,
@@ -105,6 +107,7 @@ impl TaskSlot {
             entry: UnsafeCell::new(None),
             interrupt_frame: AtomicPtr::new(core::ptr::null_mut()),
             owner_cpu: AtomicUsize::new(0),
+            address_space_root: AtomicU64::new(0),
             dispatch_count: AtomicU64::new(0),
             yield_count: AtomicU64::new(0),
             timer_interrupt_count: AtomicU64::new(0),
@@ -457,6 +460,7 @@ pub fn reap_finished(task_id: TaskId) -> Result<(), SchedulerError> {
     task.interrupt_frame
         .store(core::ptr::null_mut(), Ordering::Relaxed);
     task.owner_cpu.store(0, Ordering::Relaxed);
+    task.address_space_root.store(0, Ordering::Relaxed);
     task.dispatch_count.store(0, Ordering::Relaxed);
     task.yield_count.store(0, Ordering::Relaxed);
     task.timer_interrupt_count.store(0, Ordering::Relaxed);
@@ -483,6 +487,39 @@ pub fn spawn(entry: fn()) -> Result<TaskId, SchedulerError> {
 /// The target CPU must already be online. Task slots are claimed atomically so
 /// the BSP may publish work while application processors are polling queues.
 pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
+    spawn_on_root(cpu_id, entry, 0)
+}
+
+/// Creates a task that executes with the supplied address space.
+///
+/// # Safety
+/// The address space must remain allocated until the task is reaped. Its kernel
+/// mappings must remain valid on the target CPU for the task's entire lifetime.
+pub unsafe fn spawn_in_address_space(
+    entry: fn(),
+    address_space: &crate::vmm::AddressSpace,
+) -> Result<TaskId, SchedulerError> {
+    spawn_on_root(0, entry, address_space.root_physical())
+}
+
+/// Creates a task on a selected CPU with its own address space.
+///
+/// # Safety
+/// The address space must remain allocated until the task is reaped. Its kernel
+/// mappings must remain valid on the target CPU for the task's entire lifetime.
+pub unsafe fn spawn_on_in_address_space(
+    cpu_id: usize,
+    entry: fn(),
+    address_space: &crate::vmm::AddressSpace,
+) -> Result<TaskId, SchedulerError> {
+    spawn_on_root(cpu_id, entry, address_space.root_physical())
+}
+
+fn spawn_on_root(
+    cpu_id: usize,
+    entry: fn(),
+    address_space_root: u64,
+) -> Result<TaskId, SchedulerError> {
     if !interrupts_disabled() {
         return Err(SchedulerError::InterruptsEnabled);
     }
@@ -524,6 +561,7 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
             .interrupt_frame
             .store(core::ptr::null_mut(), Ordering::Relaxed);
         TASKS[index].owner_cpu.store(cpu_id, Ordering::Relaxed);
+        TASKS[index].address_space_root.store(address_space_root, Ordering::Relaxed);
         TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
         TASKS[index].yield_count.store(0, Ordering::Relaxed);
         TASKS[index]
@@ -610,6 +648,14 @@ pub fn run() -> Result<usize, SchedulerError> {
             .dispatch_count
             .fetch_add(1, Ordering::Relaxed);
         cpu.current_task.store(next_task, Ordering::Release);
+        if activate_task_address_space(next_task).is_err() {
+            TASKS[next_task].state.store(TaskState::Ready as u8, Ordering::Release);
+            let _ = RUN_QUEUES[cpu_id].push(next_task);
+            cpu.current_task.store(0, Ordering::Release);
+            cpu.scheduler_context.store(core::ptr::null_mut(), Ordering::Release);
+            cpu.running.store(false, Ordering::Release);
+            return Err(SchedulerError::AddressSpaceFailure);
+        }
 
         // SAFETY: The selected task's context was fully initialized before its
         // Ready state was published. scheduler_context remains live until run returns.
@@ -618,6 +664,9 @@ pub fn run() -> Result<usize, SchedulerError> {
                 &mut scheduler_context,
                 TASKS[next_task].context.get().cast_const(),
             );
+        }
+        if crate::vmm::activate_kernel_address_space().is_err() {
+            halt_current();
         }
 
         if TaskState::from_raw(TASKS[next_task].state.load(Ordering::Acquire))
@@ -673,12 +722,23 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
                 .dispatch_count
                 .fetch_add(1, Ordering::Relaxed);
             cpu.current_task.store(next_task, Ordering::Release);
+            if activate_task_address_space(next_task).is_err() {
+                TASKS[next_task].state.store(TaskState::Ready as u8, Ordering::Release);
+                let _ = RUN_QUEUES[cpu_id].push(next_task);
+                cpu.current_task.store(0, Ordering::Release);
+                cpu.scheduler_context.store(core::ptr::null_mut(), Ordering::Release);
+                cpu.running.store(false, Ordering::Release);
+                return Err(SchedulerError::AddressSpaceFailure);
+            }
             // SAFETY: The selected task owns this CPU until it switches back.
             unsafe {
                 wesikernel_context_switch(
                     &mut scheduler_context,
                     TASKS[next_task].context.get().cast_const(),
                 );
+            }
+            if crate::vmm::activate_kernel_address_space().is_err() {
+                halt_current();
             }
             continue;
         }
@@ -694,6 +754,20 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
         .store(core::ptr::null_mut(), Ordering::Release);
     cpu.running.store(false, Ordering::Release);
     Ok(())
+}
+
+fn activate_task_address_space(task_id: usize) -> Result<(), SchedulerError> {
+    let root = TASKS
+        .get(task_id)
+        .ok_or(SchedulerError::InvalidTaskState)?
+        .address_space_root
+        .load(Ordering::Acquire);
+    if root == 0 {
+        return Ok(());
+    }
+    // SAFETY: spawn_in_address_space documents the required root lifetime.
+    unsafe { crate::vmm::activate_address_space_root(root) }
+        .map_err(|_| SchedulerError::AddressSpaceFailure)
 }
 
 fn next_ready_task(cpu_id: usize) -> Option<usize> {
