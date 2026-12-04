@@ -87,6 +87,8 @@ pub enum VmmError {
     InvalidPhysicalAlignment,
     NonCanonicalAddress,
     NonUserAddress,
+    NotUserAccessible,
+    PermissionDenied,
     PhysicalAddressOutOfRange,
     NxUnsupported,
     MissingPageTable,
@@ -416,6 +418,97 @@ pub fn cache_index(virtual_address: u64) -> Result<Option<u8>, VmmError> {
     }
 
     Ok(None)
+}
+
+/// Verifies that a mapped page is accessible from ring 3 with the requested access.
+///
+/// Effective permissions are the intersection of the USER and WRITABLE bits
+/// across every paging level. NX at any level prevents instruction fetches.
+pub fn validate_user_page(
+    virtual_address: u64,
+    writable: bool,
+    executable: bool,
+) -> Result<(), VmmError> {
+    let _guard = acquire_lock();
+    let levels = initialized_levels()?;
+    validate_canonical(virtual_address, levels)?;
+
+    if virtual_address >= 0x0000_8000_0000_0000 {
+        return Err(VmmError::NonUserAddress);
+    }
+
+    let mut table_physical = current_root_physical()?;
+    let mut effective_user = true;
+    let mut effective_writable = true;
+    let mut effective_executable = true;
+
+    for level in (1..=levels).rev() {
+        let index = page_table_index(virtual_address, level);
+        let table = table_pointer(table_physical)?;
+        // SAFETY: The table pointer refers to a mapped page-table page.
+        let entry = unsafe { ptr::read_volatile(table.add(index)) };
+
+        if entry & PRESENT == 0 {
+            return Err(VmmError::NotMapped);
+        }
+
+        effective_user &= entry & USER != 0;
+        effective_writable &= entry & WRITABLE != 0;
+        effective_executable &= entry & NO_EXECUTE == 0;
+
+        if level > 1 && entry & HUGE_PAGE != 0 {
+            break;
+        }
+
+        if level == 1 {
+            break;
+        }
+
+        table_physical = entry & ADDRESS_MASK;
+    }
+
+    if !effective_user {
+        return Err(VmmError::NotUserAccessible);
+    }
+    if writable && !effective_writable {
+        return Err(VmmError::PermissionDenied);
+    }
+    if executable && !effective_executable {
+        return Err(VmmError::PermissionDenied);
+    }
+
+    Ok(())
+}
+
+/// Verifies every page touched by a non-empty user virtual-memory range.
+pub fn validate_user_range(
+    start: u64,
+    length: u64,
+    writable: bool,
+    executable: bool,
+) -> Result<(), VmmError> {
+    if length == 0 {
+        return Err(VmmError::AddressOverflow);
+    }
+
+    let end = start.checked_add(length).ok_or(VmmError::AddressOverflow)?;
+    if start >= 0x0000_8000_0000_0000 || end > 0x0000_8000_0000_0000 {
+        return Err(VmmError::NonUserAddress);
+    }
+
+    let first_page = start & !PAGE_MASK;
+    let last_page = (end - 1) & !PAGE_MASK;
+    let mut page = first_page;
+
+    loop {
+        validate_user_page(page, writable, executable)?;
+        if page == last_page {
+            break;
+        }
+        page = page.checked_add(PAGE_SIZE).ok_or(VmmError::AddressOverflow)?;
+    }
+
+    Ok(())
 }
 
 /// Translates a virtual address using the active page tables.
