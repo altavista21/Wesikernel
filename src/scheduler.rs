@@ -643,10 +643,21 @@ pub fn run() -> Result<usize, SchedulerError> {
         .store(core::ptr::null_mut(), Ordering::Release);
     cpu.running.store(false, Ordering::Release);
 
-    if cpu_id == 0 {
-        SCHEDULER_SHUTDOWN.store(true, Ordering::Release);
-    }
     Ok(completed)
+}
+
+/// Signals AP schedulers to stop after their published queues have drained.
+///
+/// The BSP calls this only after all AP task work has completed.
+pub fn shutdown_application_processors() -> Result<(), SchedulerError> {
+    if !interrupts_disabled() {
+        return Err(SchedulerError::InterruptsEnabled);
+    }
+    if crate::smp::current_logical_id().map_err(|_| SchedulerError::InvalidTaskState)? != 0 {
+        return Err(SchedulerError::InvalidTaskState);
+    }
+    SCHEDULER_SHUTDOWN.store(true, Ordering::Release);
+    Ok(())
 }
 
 /// Runs the application-processor scheduler until the BSP signals shutdown.

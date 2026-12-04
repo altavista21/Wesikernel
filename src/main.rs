@@ -841,6 +841,11 @@ pub extern "C" fn _start() -> ! {
                 halt_forever();
             }
 
+            if scheduler::shutdown_application_processors().is_err() {
+                let _ = serial::write_line("ERROR: AP scheduler shutdown request failed");
+                halt_forever();
+            }
+
             let _ = serial::write_line(
                 "[OK] scheduler task statistics: BSP dispatch/yield/completion and AP completion verified",
             );
