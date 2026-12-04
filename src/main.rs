@@ -799,7 +799,8 @@ pub extern "C" fn _start() -> ! {
                 }
             };
             if reused_task_id != task_a_id {
-                let _ = serial::write_line("ERROR: scheduler did not reuse the reclaimed task slot");
+                let _ =
+                    serial::write_line("ERROR: scheduler did not reuse the reclaimed task slot");
                 halt_forever();
             }
 
