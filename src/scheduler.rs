@@ -93,6 +93,7 @@ struct TaskSlot {
     generation: AtomicU64,
     context: UnsafeCell<TaskContext>,
     stack: UnsafeCell<TaskStack>,
+    entry_stack: UnsafeCell<TaskStack>,
     entry: UnsafeCell<Option<fn()>>,
     interrupt_frame: AtomicPtr<crate::idt::InterruptFrame>,
     owner_cpu: AtomicUsize,
@@ -109,6 +110,7 @@ impl TaskSlot {
             generation: AtomicU64::new(0),
             context: UnsafeCell::new(TaskContext::empty()),
             stack: UnsafeCell::new(TaskStack([0; TASK_STACK_SIZE])),
+            entry_stack: UnsafeCell::new(TaskStack([0; TASK_STACK_SIZE])),
             entry: UnsafeCell::new(None),
             interrupt_frame: AtomicPtr::new(core::ptr::null_mut()),
             owner_cpu: AtomicUsize::new(0),
@@ -317,10 +319,17 @@ pub fn record_current_interrupt_frame(frame: *mut crate::idt::InterruptFrame) ->
         return false;
     }
 
-    // SAFETY: The stack allocation is fixed in the static task slot.
-    let stack = unsafe { &*task.stack.get() };
-    let stack_start = stack.0.as_ptr() as usize;
-    let stack_end = match stack_start.checked_add(TASK_STACK_SIZE) {
+    // Kernel execution and privilege-transition entry use separate stacks.
+    // Timer interrupts can arrive on the former; Ring 3 syscalls use the latter.
+    let kernel_stack = unsafe { &*task.stack.get() };
+    let entry_stack = unsafe { &*task.entry_stack.get() };
+    let kernel_start = kernel_stack.0.as_ptr() as usize;
+    let entry_start = entry_stack.0.as_ptr() as usize;
+    let kernel_end = match kernel_start.checked_add(TASK_STACK_SIZE) {
+        Some(value) => value,
+        None => return false,
+    };
+    let entry_end = match entry_start.checked_add(TASK_STACK_SIZE) {
         Some(value) => value,
         None => return false,
     };
@@ -329,8 +338,9 @@ pub fn record_current_interrupt_frame(frame: *mut crate::idt::InterruptFrame) ->
         Some(value) => value,
         None => return false,
     };
-    if frame_start < stack_start
-        || frame_end > stack_end
+    let in_kernel_stack = frame_start >= kernel_start && frame_end <= kernel_end;
+    let in_entry_stack = frame_start >= entry_start && frame_end <= entry_end;
+    if (!in_kernel_stack && !in_entry_stack)
         || frame_start & (core::mem::align_of::<u64>() - 1) != 0
     {
         return false;
@@ -857,7 +867,7 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
 
 fn task_kernel_stack_top(task_id: usize) -> u64 {
     // SAFETY: Task stacks are fixed-size static allocations in their task slots.
-    let stack = unsafe { &*TASKS[task_id].stack.get() };
+    let stack = unsafe { &*TASKS[task_id].entry_stack.get() };
     // SAFETY: The stack pointer is valid for TASK_STACK_SIZE bytes.
     unsafe { stack.0.as_ptr().add(TASK_STACK_SIZE) as u64 }
 }
