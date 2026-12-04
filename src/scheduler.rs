@@ -499,7 +499,11 @@ pub unsafe fn spawn_in_address_space(
     entry: fn(),
     address_space: &crate::vmm::AddressSpace,
 ) -> Result<TaskId, SchedulerError> {
-    spawn_on_root(0, entry, address_space.root_physical())
+    let root = address_space.root_physical();
+    if root == 0 {
+        return Err(SchedulerError::AddressSpaceFailure);
+    }
+    spawn_on_root(0, entry, root)
 }
 
 /// Creates a task on a selected CPU with its own address space.
@@ -512,7 +516,11 @@ pub unsafe fn spawn_on_in_address_space(
     entry: fn(),
     address_space: &crate::vmm::AddressSpace,
 ) -> Result<TaskId, SchedulerError> {
-    spawn_on_root(cpu_id, entry, address_space.root_physical())
+    let root = address_space.root_physical();
+    if root == 0 {
+        return Err(SchedulerError::AddressSpaceFailure);
+    }
+    spawn_on_root(cpu_id, entry, root)
 }
 
 fn spawn_on_root(
