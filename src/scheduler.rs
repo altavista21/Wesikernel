@@ -1,6 +1,6 @@
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 
 use crate::acpi::MAX_LOCAL_APIC_CPUS;
 
@@ -42,6 +42,14 @@ impl TaskState {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TaskStatistics {
+    pub dispatches: u64,
+    pub voluntary_yields: u64,
+    pub timer_interrupts: u64,
+    pub completed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SchedulerError {
     InterruptsEnabled,
     AlreadyRunning,
@@ -73,6 +81,9 @@ struct TaskSlot {
     stack: UnsafeCell<TaskStack>,
     entry: UnsafeCell<Option<fn()>>,
     interrupt_frame: AtomicPtr<crate::idt::InterruptFrame>,
+    dispatch_count: AtomicU64,
+    yield_count: AtomicU64,
+    timer_interrupt_count: AtomicU64,
 }
 
 impl TaskSlot {
@@ -83,6 +94,9 @@ impl TaskSlot {
             stack: UnsafeCell::new(TaskStack([0; TASK_STACK_SIZE])),
             entry: UnsafeCell::new(None),
             interrupt_frame: AtomicPtr::new(core::ptr::null_mut()),
+            dispatch_count: AtomicU64::new(0),
+            yield_count: AtomicU64::new(0),
+            timer_interrupt_count: AtomicU64::new(0),
         }
     }
 }
@@ -310,6 +324,7 @@ pub fn record_current_interrupt_frame(frame: *mut crate::idt::InterruptFrame) ->
     }
 
     task.interrupt_frame.store(frame, Ordering::Release);
+    task.timer_interrupt_count.fetch_add(1, Ordering::Relaxed);
     true
 }
 
@@ -329,6 +344,23 @@ pub fn current_saved_interrupt_frame() -> Option<*mut crate::idt::InterruptFrame
 
     let frame = task.interrupt_frame.load(Ordering::Acquire);
     if frame.is_null() { None } else { Some(frame) }
+}
+
+/// Returns a stable snapshot of a task's scheduler accounting counters.
+/// Empty and currently-building slots are not observable as valid tasks.
+pub fn task_statistics(task_id: TaskId) -> Option<TaskStatistics> {
+    let task = TASKS.get(task_id.index())?;
+    let state = TaskState::from_raw(task.state.load(Ordering::Acquire))?;
+    if matches!(state, TaskState::Empty | TaskState::Building) {
+        return None;
+    }
+
+    Some(TaskStatistics {
+        dispatches: task.dispatch_count.load(Ordering::Acquire),
+        voluntary_yields: task.yield_count.load(Ordering::Acquire),
+        timer_interrupts: task.timer_interrupt_count.load(Ordering::Acquire),
+        completed: state == TaskState::Finished,
+    })
 }
 
 /// Creates a kernel thread on the bootstrap processor.
@@ -377,6 +409,11 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
         TASKS[index]
             .interrupt_frame
             .store(core::ptr::null_mut(), Ordering::Relaxed);
+        TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
+        TASKS[index].yield_count.store(0, Ordering::Relaxed);
+        TASKS[index]
+            .timer_interrupt_count
+            .store(0, Ordering::Relaxed);
         let stack = unsafe { &mut *TASKS[index].stack.get() };
         let stack_end = stack.0.as_mut_ptr() as usize + TASK_STACK_SIZE;
         let aligned_top = stack_end & !0x0f;
@@ -453,6 +490,9 @@ pub fn run() -> Result<usize, SchedulerError> {
     let mut completed = 0_usize;
 
     while let Some(next_task) = next_ready_task(cpu_id) {
+        TASKS[next_task]
+            .dispatch_count
+            .fetch_add(1, Ordering::Relaxed);
         cpu.current_task.store(next_task, Ordering::Release);
 
         // SAFETY: The selected task's context was fully initialized before its
@@ -513,6 +553,9 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
 
     loop {
         if let Some(next_task) = next_ready_task(cpu_id) {
+            TASKS[next_task]
+                .dispatch_count
+                .fetch_add(1, Ordering::Relaxed);
             cpu.current_task.store(next_task, Ordering::Release);
             // SAFETY: The selected task owns this CPU until it switches back.
             unsafe {
@@ -586,6 +629,9 @@ pub fn yield_now() -> Result<(), SchedulerError> {
     TASKS[task_id]
         .interrupt_frame
         .store(core::ptr::null_mut(), Ordering::Release);
+    TASKS[task_id]
+        .yield_count
+        .fetch_add(1, Ordering::Relaxed);
     TASKS[task_id]
         .state
         .store(TaskState::Ready as u8, Ordering::Release);
