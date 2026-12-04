@@ -184,11 +184,7 @@ pub extern "C" fn wesikernel_syscall_handler(
             // interrupts disabled; address-space mutation is excluded by the
             // unsafe VMM mapping contract while this task is active.
             let copy_result = unsafe {
-                crate::usercopy::copy_from_user(
-                    &address_space,
-                    saved.rsi,
-                    &mut payload[..length],
-                )
+                crate::usercopy::copy_from_user(&address_space, saved.rsi, &mut payload[..length])
             };
             if copy_result.is_err() {
                 saved.rax = EFAULT;
@@ -204,18 +200,33 @@ pub extern "C" fn wesikernel_syscall_handler(
         SYSCALL_IPC_RECEIVE_USER => {
             let capacity = match usize::try_from(saved.rdx) {
                 Ok(value) if (1..=MAX_USER_IPC_MESSAGE).contains(&value) => value,
-                _ => { saved.rax = EINVAL; saved.rsi = 0; saved.rdx = 0; return frame; }
+                _ => {
+                    saved.rax = EINVAL;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                    return frame;
+                }
             };
             let channel = match usize::try_from(saved.rdi)
                 .ok()
                 .and_then(|index| crate::ipc::channel(index).ok())
             {
                 Some(value) => value,
-                None => { saved.rax = EINVAL; saved.rsi = 0; saved.rdx = 0; return frame; }
+                None => {
+                    saved.rax = EINVAL;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                    return frame;
+                }
             };
             let address_space = match crate::scheduler::current_task_address_space() {
                 Some(value) => value,
-                None => { saved.rax = EINVAL; saved.rsi = 0; saved.rdx = 0; return frame; }
+                None => {
+                    saved.rax = EINVAL;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                    return frame;
+                }
             };
             let mut sender = 0_u64;
             let mut length = 0_u64;
@@ -227,22 +238,28 @@ pub extern "C" fn wesikernel_syscall_handler(
                 } else {
                     // SAFETY: The task's address space remains stable during this syscall.
                     unsafe {
-                        crate::usercopy::copy_to_user(
-                            &address_space,
-                            saved.rsi,
-                            message.as_bytes(),
-                        )
+                        crate::usercopy::copy_to_user(&address_space, saved.rsi, message.as_bytes())
                     }
                 };
                 if copied.is_ok() {
                     sender = message.sender;
                     length = message.length as u64;
                     true
-                } else { false }
+                } else {
+                    false
+                }
             });
             match result {
-                Ok(Some(_)) => { saved.rax = length; saved.rsi = sender; saved.rdx = length; }
-                Ok(None) => { saved.rax = EAGAIN; saved.rsi = 0; saved.rdx = 0; }
+                Ok(Some(_)) => {
+                    saved.rax = length;
+                    saved.rsi = sender;
+                    saved.rdx = length;
+                }
+                Ok(None) => {
+                    saved.rax = EAGAIN;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                }
                 Err(crate::ipc::IpcError::BufferTooSmall) => {
                     saved.rax = EMSGSIZE;
                     saved.rsi = 0;
