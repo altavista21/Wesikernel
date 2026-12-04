@@ -23,6 +23,7 @@ mod serial;
 mod smp;
 mod timer;
 mod vmm;
+mod usermode;
 
 use core::arch::asm;
 use core::fmt::Write;
