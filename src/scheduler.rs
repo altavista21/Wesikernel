@@ -747,7 +747,12 @@ pub fn run() -> Result<usize, SchedulerError> {
             cpu.running.store(false, Ordering::Release);
             return Err(SchedulerError::AddressSpaceFailure);
         }
-        if crate::gdt::set_kernel_stack_top(cpu_id, task_kernel_stack_top(next_task)).is_err() {
+        if crate::gdt::set_kernel_stack_top(
+            cpu_id,
+            task_kernel_stack_top(next_task),
+        )
+        .is_err()
+        {
             halt_current();
         }
 
@@ -830,7 +835,12 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
                 cpu.running.store(false, Ordering::Release);
                 return Err(SchedulerError::AddressSpaceFailure);
             }
-            if crate::gdt::set_kernel_stack_top(cpu_id, task_kernel_stack_top(next_task)).is_err() {
+            if crate::gdt::set_kernel_stack_top(
+                cpu_id,
+                task_kernel_stack_top(next_task),
+            )
+            .is_err()
+            {
                 halt_current();
             }
             // SAFETY: The selected task owns this CPU until it switches back.
