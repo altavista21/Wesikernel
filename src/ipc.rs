@@ -95,7 +95,9 @@ impl Queue {
             return Ok(None);
         }
 
-        let message = self.messages[self.head].as_ref().ok_or(IpcError::InvalidChannel)?;
+        let message = self.messages[self.head]
+            .as_ref()
+            .ok_or(IpcError::InvalidChannel)?;
         if message.length > maximum_length {
             return Err(IpcError::BufferTooSmall);
         }
@@ -169,10 +171,18 @@ impl Channel {
         // SAFETY: The guard provides exclusive access to the queue. Delivery
         // runs before dequeue, so a failed user copy leaves the message queued.
         let queue = unsafe { &mut *self.queue.get() };
-        if queue.length == 0 { return Ok(None); }
-        let message = queue.messages[queue.head].as_ref().ok_or(IpcError::InvalidChannel)?;
-        if message.length > maximum_length { return Err(IpcError::BufferTooSmall); }
-        if !deliver(message) { return Err(IpcError::DeliveryFailed); }
+        if queue.length == 0 {
+            return Ok(None);
+        }
+        let message = queue.messages[queue.head]
+            .as_ref()
+            .ok_or(IpcError::InvalidChannel)?;
+        if message.length > maximum_length {
+            return Err(IpcError::BufferTooSmall);
+        }
+        if !deliver(message) {
+            return Err(IpcError::DeliveryFailed);
+        }
         Ok(queue.pop())
     }
 }
@@ -207,17 +217,13 @@ pub fn channel(index: usize) -> Result<ChannelId, IpcError> {
 
 /// Enqueues one bounded message. The operation never blocks.
 pub fn send(channel_id: ChannelId, sender: u64, bytes: &[u8]) -> Result<(), IpcError> {
-    let channel = CHANNELS
-        .get(channel_id.0)
-        .ok_or(IpcError::InvalidChannel)?;
+    let channel = CHANNELS.get(channel_id.0).ok_or(IpcError::InvalidChannel)?;
     channel.send(Message::from_bytes(sender, bytes)?)
 }
 
 /// Receives the oldest queued message, or returns None when the channel is empty.
 pub fn receive(channel_id: ChannelId) -> Result<Option<Message>, IpcError> {
-    let channel = CHANNELS
-        .get(channel_id.0)
-        .ok_or(IpcError::InvalidChannel)?;
+    let channel = CHANNELS.get(channel_id.0).ok_or(IpcError::InvalidChannel)?;
     Ok(channel.receive())
 }
 
@@ -230,9 +236,7 @@ pub fn receive_limited(
     if maximum_length > MAX_MESSAGE_SIZE {
         return Err(IpcError::MessageTooLarge);
     }
-    let channel = CHANNELS
-        .get(channel_id.0)
-        .ok_or(IpcError::InvalidChannel)?;
+    let channel = CHANNELS.get(channel_id.0).ok_or(IpcError::InvalidChannel)?;
     channel.receive_limited(maximum_length)
 }
 
@@ -242,7 +246,9 @@ pub fn receive_with(
     maximum_length: usize,
     deliver: impl FnOnce(&Message) -> bool,
 ) -> Result<Option<Message>, IpcError> {
-    if maximum_length > MAX_MESSAGE_SIZE { return Err(IpcError::MessageTooLarge); }
+    if maximum_length > MAX_MESSAGE_SIZE {
+        return Err(IpcError::MessageTooLarge);
+    }
     let channel = CHANNELS.get(channel_id.0).ok_or(IpcError::InvalidChannel)?;
     channel.receive_with(maximum_length, deliver)
 }
