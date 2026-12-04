@@ -690,7 +690,6 @@ pub extern "C" fn _start() -> ! {
         scheduler_test_task_ap3,
     ];
     let mut ap_task_ids = [None; 3];
-    let _ = serial::write_line("[TEST] scheduler AP tasks queued");
     let premature_yield_rejected = scheduler::yield_now()
         == Err(scheduler::SchedulerError::NotRunning)
         && matches!(
@@ -774,6 +773,7 @@ pub extern "C" fn _start() -> ! {
                 };
             }
 
+            let _ = serial::write_line("[TEST] scheduler AP tasks queued");
             let mut ap_tasks_completed = true;
             for counter in SCHEDULER_AP_STEPS.iter() {
                 for _ in 0..10_000_000 {
