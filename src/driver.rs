@@ -31,18 +31,27 @@ static DRIVERS: [AtomicPtr<DriverDescriptor>; MAX_DRIVERS] =
 /// Registers a driver with a static lifetime. Drivers are probed in registration order.
 pub fn register(driver: &'static DriverDescriptor) -> Result<(), DriverError> {
     let pointer = driver as *const DriverDescriptor as *mut DriverDescriptor;
+
     for slot in DRIVERS.iter() {
-        match slot.compare_exchange(
-            ptr::null_mut(),
-            pointer,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
-            Ok(_) => return Ok(()),
-            Err(existing) if existing == pointer => return Err(DriverError::AlreadyRegistered),
-            Err(_) => {}
+        if slot.load(Ordering::Acquire) == pointer {
+            return Err(DriverError::AlreadyRegistered);
         }
     }
+
+    for slot in DRIVERS.iter() {
+        if slot
+            .compare_exchange(
+                ptr::null_mut(),
+                pointer,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+
     Err(DriverError::RegistryFull)
 }
 

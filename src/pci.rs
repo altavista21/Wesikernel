@@ -177,10 +177,9 @@ pub fn scan(mut visit: impl FnMut(PciDevice)) -> PciSummary {
                     0x06 if pci_device.subclass == 0x04 => summary.bridges += 1,
                     _ => {}
                 }
-                summary.drivers_bound += usize::from(
-                    crate::driver::probe_device(&pci_device)
-                        == crate::driver::ProbeResult::Bound,
-                );
+                if crate::driver::probe_device(&pci_device) == crate::driver::ProbeResult::Bound {
+                    summary.drivers_bound += 1;
+                }
                 visit(pci_device);
             }
         }

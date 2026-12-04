@@ -389,9 +389,7 @@ pub extern "C" fn _start() -> ! {
 
     let _ = smp_summary;
 
-    let pci_summary = pci::scan(|device| {
-        let _ = driver::probe_device(&device);
-    });
+    let pci_summary = pci::scan(|_| {});
     let _ = writeln!(
         serial::SerialWriter,
         "[OK] PCI bus discovery: {} device(s), {} storage, {} network, {} display, {} bridges; {} driver(s) bound",
