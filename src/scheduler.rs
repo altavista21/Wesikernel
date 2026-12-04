@@ -703,8 +703,24 @@ pub fn yield_now() -> Result<(), SchedulerError> {
     TASKS[task_id].yield_count.fetch_add(1, Ordering::Relaxed);
     TASKS[task_id]
         .state
-        .store(TaskState::Ready as u8, Ordering::Release);
-    RUN_QUEUES[cpu_id].push(task_id)?;
+        .compare_exchange(
+            TaskState::Running as u8,
+            TaskState::Ready as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .map_err(|_| SchedulerError::InvalidTaskState)?;
+    if let Err(error) = RUN_QUEUES[cpu_id].push(task_id) {
+        // The task was never published to the queue, so restore its running
+        // state before returning control to the still-active task context.
+        let _ = TASKS[task_id].state.compare_exchange(
+            TaskState::Ready as u8,
+            TaskState::Running as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        return Err(error);
+    }
 
     // SAFETY: The task context and scheduler context remain valid for the entire
     // run() call. This function resumes here when the scheduler selects this task.
