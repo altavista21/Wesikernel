@@ -699,6 +699,18 @@ pub extern "C" fn _start() -> ! {
         };
     }
 
+    let premature_yield_rejected = scheduler::yield_now()
+        == Err(scheduler::SchedulerError::NotRunning)
+        && matches!(
+            scheduler::task_statistics(task_a_id),
+            Some(stats) if stats.voluntary_yields == 0
+        );
+    if !premature_yield_rejected {
+        let _ = serial::write_line("ERROR: scheduler accepted yield before run");
+        halt_forever();
+    }
+    let _ = serial::write_line("[OK] scheduler rejects yield before run");
+
     let unfinished_task_rejection_valid = scheduler::reap_finished(task_a_id)
         == Err(scheduler::SchedulerError::InvalidTaskState)
         && scheduler::reap_finished(task_b_id) == Err(scheduler::SchedulerError::InvalidTaskState)
