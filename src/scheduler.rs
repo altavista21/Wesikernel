@@ -1,6 +1,5 @@
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
-use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 use crate::acpi::MAX_LOCAL_APIC_CPUS;
@@ -117,7 +116,6 @@ struct CpuSchedulerState {
     current_task: AtomicUsize,
     scheduler_context: AtomicPtr<TaskContext>,
     running: AtomicBool,
-    completed_tasks: AtomicUsize,
 }
 
 impl CpuSchedulerState {
@@ -126,7 +124,6 @@ impl CpuSchedulerState {
             current_task: AtomicUsize::new(0),
             scheduler_context: AtomicPtr::new(core::ptr::null_mut()),
             running: AtomicBool::new(false),
-            completed_tasks: AtomicUsize::new(0),
         }
     }
 }
@@ -269,15 +266,6 @@ pub fn runqueue_self_check() -> Result<usize, SchedulerError> {
 
 unsafe extern "C" {
     fn wesikernel_context_switch(old_context: *mut TaskContext, new_context: *const TaskContext);
-    fn wesikernel_switch_to_interrupt_frame(
-        old_context: *mut TaskContext,
-        new_frame: *const crate::idt::InterruptFrame,
-    );
-    fn wesikernel_yield_to_scheduler(
-        old_context: *mut TaskContext,
-        new_context: *const TaskContext,
-        frame_out: *mut *mut crate::idt::InterruptFrame,
-    );
 }
 
 fn interrupts_disabled() -> bool {
@@ -289,107 +277,79 @@ fn interrupts_disabled() -> bool {
     flags & (1 << 9) == 0
 }
 
-/// Preempts the current task from a LAPIC timer interrupt when another task is ready.
+/// Records the current task's normalized kernel interrupt frame.
 ///
-/// Interrupt gates clear IF, so this path cannot be interrupted while it holds
-/// a per-CPU run-queue lock.
-pub fn preempt_from_timer(
-    frame: *mut crate::idt::InterruptFrame,
-) -> *mut crate::idt::InterruptFrame {
+/// The frame must reside entirely inside the task-owned stack. This only
+/// records ownership; it does not switch tasks or alter the interrupt return.
+pub fn record_current_interrupt_frame(frame: *mut crate::idt::InterruptFrame) -> bool {
     if frame.is_null() {
-        return frame;
+        return false;
     }
 
     let cpu_id = match crate::smp::current_logical_id() {
         Ok(value) => value,
-        Err(_) => return frame,
+        Err(_) => return false,
     };
     let cpu = match CPU_SCHEDULERS.get(cpu_id) {
-        Some(value) if value.running.load(Ordering::Acquire) => value,
-        _ => return frame,
+        Some(value) => value,
+        None => return false,
     };
-    let current_id = cpu.current_task.load(Ordering::Acquire);
-    if current_id == 0 || current_id >= MAX_TASKS {
-        return frame;
+    let task_id = cpu.current_task.load(Ordering::Acquire);
+    if task_id == 0 || task_id >= MAX_TASKS {
+        return false;
     }
 
-    let current = &TASKS[current_id];
-    if current.state.load(Ordering::Acquire) != TaskState::Running as u8 {
-        return frame;
+    let task = &TASKS[task_id];
+    if task.state.load(Ordering::Acquire) != TaskState::Running as u8 {
+        return false;
     }
 
-    // SAFETY: Each task owns a fixed static stack allocation.
-    let stack = unsafe { &*current.stack.get() };
+    // SAFETY: The stack allocation is fixed in the static task slot.
+    let stack = unsafe { &*task.stack.get() };
     let stack_start = stack.0.as_ptr() as usize;
-    let Some(stack_end) = stack_start.checked_add(TASK_STACK_SIZE) else {
-        return frame;
+    let stack_end = match stack_start.checked_add(TASK_STACK_SIZE) {
+        Some(value) => value,
+        None => return false,
     };
     let frame_start = frame as usize;
-    let Some(frame_end) = frame_start.checked_add(size_of::<crate::idt::InterruptFrame>()) else {
-        return frame;
+    let frame_end = match frame_start.checked_add(size_of::<crate::idt::InterruptFrame>()) {
+        Some(value) => value,
+        None => return false,
     };
     if frame_start < stack_start
         || frame_end > stack_end
         || frame_start & (core::mem::align_of::<u64>() - 1) != 0
     {
-        return frame;
+        return false;
     }
 
-    // SAFETY: The frame was verified to reside inside the running task's stack.
-    if !unsafe { &*frame }.is_kernel_timer_interrupt() {
-        return frame;
+    // SAFETY: The frame address was checked against this task's live stack.
+    let saved = unsafe { &*frame };
+    if !saved.originated_in_kernel() {
+        return false;
     }
 
-    current.interrupt_frame.store(frame, Ordering::Release);
-    current
-        .timer_interrupt_count
-        .fetch_add(1, Ordering::Relaxed);
+    task.interrupt_frame.store(frame, Ordering::Release);
+    task.timer_interrupt_count.fetch_add(1, Ordering::Relaxed);
+    true
+}
 
-    let Some(next_id) = next_ready_task(cpu_id) else {
-        return frame;
-    };
-    let next_frame = TASKS[next_id].interrupt_frame.load(Ordering::Acquire);
-    if next_frame.is_null() {
-        TASKS[next_id]
-            .state
-            .store(TaskState::Ready as u8, Ordering::Release);
-        let _ = RUN_QUEUES[cpu_id].push(next_id);
-        return frame;
+/// Returns the current task's last captured interrupt frame, if any.
+pub fn current_saved_interrupt_frame() -> Option<*mut crate::idt::InterruptFrame> {
+    let cpu_id = crate::smp::current_logical_id().ok()?;
+    let cpu = CPU_SCHEDULERS.get(cpu_id)?;
+    let task_id = cpu.current_task.load(Ordering::Acquire);
+    if task_id == 0 || task_id >= MAX_TASKS {
+        return None;
     }
 
-    if current
-        .state
-        .compare_exchange(
-            TaskState::Running as u8,
-            TaskState::Ready as u8,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        )
-        .is_err()
-    {
-        TASKS[next_id]
-            .state
-            .store(TaskState::Ready as u8, Ordering::Release);
-        let _ = RUN_QUEUES[cpu_id].push(next_id);
-        return frame;
+    let task = &TASKS[task_id];
+    if task.state.load(Ordering::Acquire) != TaskState::Running as u8 {
+        return None;
     }
 
-    if RUN_QUEUES[cpu_id].push(current_id).is_err() {
-        current
-            .state
-            .store(TaskState::Running as u8, Ordering::Release);
-        TASKS[next_id]
-            .state
-            .store(TaskState::Ready as u8, Ordering::Release);
-        let _ = RUN_QUEUES[cpu_id].push(next_id);
-        return frame;
-    }
-
-    TASKS[next_id]
-        .dispatch_count
-        .fetch_add(1, Ordering::Relaxed);
-    cpu.current_task.store(next_id, Ordering::Release);
-    next_frame
+    let frame = task.interrupt_frame.load(Ordering::Acquire);
+    if frame.is_null() { None } else { Some(frame) }
 }
 
 /// Returns a stable snapshot of a task's scheduler accounting counters.
@@ -537,47 +497,27 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
                 return Err(SchedulerError::NoTaskSlots);
             }
         };
-        let frame_address =
-            match initial_stack_top.checked_sub(size_of::<crate::idt::InterruptFrame>()) {
-                Some(value) => value,
-                None => {
-                    TASKS[index]
-                        .state
-                        .store(TaskState::Empty as u8, Ordering::Release);
-                    return Err(SchedulerError::NoTaskSlots);
-                }
-            };
-        let frame = frame_address as *mut crate::idt::InterruptFrame;
+        let frame_address = match initial_stack_top.checked_sub(7 * size_of::<u64>()) {
+            Some(value) => value,
+            None => {
+                TASKS[index]
+                    .state
+                    .store(TaskState::Empty as u8, Ordering::Release);
+                return Err(SchedulerError::NoTaskSlots);
+            }
+        };
+        let frame = frame_address as *mut u64;
 
-        // iretq enters the bootstrap trampoline with the SysV function-entry
-        // stack alignment (RSP = 8 mod 16) and interrupts initially disabled.
+        // context_switch pops six callee-saved registers and RETs into bootstrap.
+        // The resulting RSP is 8 mod 16, as required by the x86-64 SysV ABI.
         unsafe {
-            frame.write(crate::idt::InterruptFrame {
-                r15: 0,
-                r14: 0,
-                r13: 0,
-                r12: 0,
-                r11: 0,
-                r10: 0,
-                r9: 0,
-                r8: 0,
-                rbp: 0,
-                rdi: 0,
-                rsi: 0,
-                rdx: 0,
-                rcx: 0,
-                rbx: 0,
-                rax: 0,
-                vector: 0,
-                error_code: 0,
-                instruction_pointer: task_bootstrap as usize as u64,
-                code_segment: 0x08,
-                rflags: 0x02,
-            });
-            (*TASKS[index].context.get()) = TaskContext::empty();
+            for register in 0..6 {
+                frame.add(register).write(0);
+            }
+            frame.add(6).write(task_bootstrap as usize as u64);
+            (*TASKS[index].context.get()).stack_pointer = frame_address as u64;
             *TASKS[index].entry.get() = Some(entry);
         }
-        TASKS[index].interrupt_frame.store(frame, Ordering::Release);
 
         TASKS[index]
             .state
@@ -618,66 +558,39 @@ pub fn run() -> Result<usize, SchedulerError> {
     cpu.scheduler_context
         .store(&mut scheduler_context, Ordering::Release);
 
-    cpu.completed_tasks.store(0, Ordering::Release);
+    let mut completed = 0_usize;
 
     while let Some(next_task) = next_ready_task(cpu_id) {
         TASKS[next_task]
             .dispatch_count
             .fetch_add(1, Ordering::Relaxed);
         cpu.current_task.store(next_task, Ordering::Release);
-        let _ = writeln!(
-            crate::serial::SerialWriter,
-            "[TEST] scheduler dispatch task {} on CPU {}",
-            next_task,
-            cpu_id
-        );
 
         // SAFETY: The selected task's context was fully initialized before its
         // Ready state was published. scheduler_context remains live until run returns.
-        let next_frame = TASKS[next_task].interrupt_frame.load(Ordering::Acquire);
-        if next_frame.is_null() {
-            return Err(SchedulerError::InvalidTaskState);
-        }
-        // SAFETY: Every Ready task owns a complete, stack-resident iret frame.
-        let frame = unsafe { &*next_frame };
-        let _ = writeln!(
-            crate::serial::SerialWriter,
-            "[TEST] task frame {}: ptr={:#x} rip={:#x} cs={:#x} flags={:#x}",
-            next_task,
-            next_frame as usize,
-            frame.instruction_pointer,
-            frame.code_segment,
-            frame.rflags
-        );
-        if !frame.originated_in_kernel() || frame.rflags & 0x02 == 0 {
-            return Err(SchedulerError::InvalidTaskState);
-        }
         unsafe {
-            wesikernel_switch_to_interrupt_frame(&mut scheduler_context, next_frame);
+            wesikernel_context_switch(
+                &mut scheduler_context,
+                TASKS[next_task].context.get().cast_const(),
+            );
+        }
+
+        if TaskState::from_raw(TASKS[next_task].state.load(Ordering::Acquire))
+            == Some(TaskState::Finished)
+        {
+            completed += 1;
         }
     }
 
-    let completed = cpu.completed_tasks.load(Ordering::Acquire);
     cpu.current_task.store(0, Ordering::Release);
     cpu.scheduler_context
         .store(core::ptr::null_mut(), Ordering::Release);
     cpu.running.store(false, Ordering::Release);
 
+    if cpu_id == 0 {
+        SCHEDULER_SHUTDOWN.store(true, Ordering::Release);
+    }
     Ok(completed)
-}
-
-/// Signals AP schedulers to stop after their published queues have drained.
-///
-/// The BSP calls this only after all AP task work has completed.
-pub fn shutdown_application_processors() -> Result<(), SchedulerError> {
-    if !interrupts_disabled() {
-        return Err(SchedulerError::InterruptsEnabled);
-    }
-    if crate::smp::current_logical_id().map_err(|_| SchedulerError::InvalidTaskState)? != 0 {
-        return Err(SchedulerError::InvalidTaskState);
-    }
-    SCHEDULER_SHUTDOWN.store(true, Ordering::Release);
-    Ok(())
 }
 
 /// Runs the application-processor scheduler until the BSP signals shutdown.
@@ -716,13 +629,11 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
                 .fetch_add(1, Ordering::Relaxed);
             cpu.current_task.store(next_task, Ordering::Release);
             // SAFETY: The selected task owns this CPU until it switches back.
-            let next_frame = TASKS[next_task].interrupt_frame.load(Ordering::Acquire);
-            if next_frame.is_null() {
-                return Err(SchedulerError::InvalidTaskState);
-            }
-            // SAFETY: The Ready task's initial or saved frame belongs to its stack.
             unsafe {
-                wesikernel_switch_to_interrupt_frame(&mut scheduler_context, next_frame);
+                wesikernel_context_switch(
+                    &mut scheduler_context,
+                    TASKS[next_task].context.get().cast_const(),
+                );
             }
             continue;
         }
@@ -730,10 +641,7 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
         if SCHEDULER_SHUTDOWN.load(Ordering::Acquire) {
             break;
         }
-        // Avoid hammering the shared run-queue lock while the BSP publishes work.
-        for _ in 0..256 {
-            core::hint::spin_loop();
-        }
+        core::hint::spin_loop();
     }
 
     cpu.current_task.store(0, Ordering::Release);
@@ -850,14 +758,10 @@ pub fn yield_now() -> Result<(), SchedulerError> {
     }
     TASKS[task_id].yield_count.fetch_add(1, Ordering::Relaxed);
 
-    // SAFETY: The assembly helper stores a complete iret frame on this task's
-    // stack before switching to the scheduler's saved context.
+    // SAFETY: The task and scheduler contexts remain valid for the run() call.
+    // The scheduler always executes with interrupts disabled.
     unsafe {
-        wesikernel_yield_to_scheduler(
-            TASKS[task_id].context.get(),
-            scheduler_context.cast_const(),
-            TASKS[task_id].interrupt_frame.as_ptr(),
-        );
+        wesikernel_context_switch(TASKS[task_id].context.get(), scheduler_context.cast_const());
     }
 
     if restore_interrupts {
@@ -871,7 +775,6 @@ pub fn yield_now() -> Result<(), SchedulerError> {
 }
 
 extern "C" fn task_bootstrap() -> ! {
-    let _ = crate::serial::write_line("[TEST] task bootstrap entry");
     let cpu_id = match crate::smp::current_logical_id() {
         Ok(value) => value,
         Err(_) => halt_current(),
@@ -884,12 +787,6 @@ extern "C" fn task_bootstrap() -> ! {
     if task_id == 0 || task_id >= MAX_TASKS {
         halt_current();
     }
-    let _ = writeln!(
-        crate::serial::SerialWriter,
-        "[TEST] task {} bootstrap on CPU {}",
-        task_id,
-        cpu_id
-    );
 
     // SAFETY: The scheduler selected this task after publishing its entry pointer.
     let entry = unsafe { (*TASKS[task_id].entry.get()).unwrap_or_else(|| halt_current()) };
@@ -900,12 +797,6 @@ extern "C" fn task_bootstrap() -> ! {
         asm!("sti", options(nomem, nostack));
     }
     entry();
-    let _ = writeln!(
-        crate::serial::SerialWriter,
-        "[TEST] task {} entry returned on CPU {}",
-        task_id,
-        cpu_id
-    );
 
     // A completed task must return to the scheduler with interrupts disabled.
     // SAFETY: The scheduler context is entered with maskable interrupts closed.
@@ -919,7 +810,6 @@ extern "C" fn task_bootstrap() -> ! {
     TASKS[task_id]
         .state
         .store(TaskState::Finished as u8, Ordering::Release);
-    cpu.completed_tasks.fetch_add(1, Ordering::AcqRel);
 
     let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
     if scheduler_context.is_null() {

@@ -27,7 +27,6 @@ use core::sync::atomic::{AtomicU64, Ordering};
 static SCHEDULER_TASK_A_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_TASK_B_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_REUSED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
-static SCHEDULER_COOPERATIVE_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_AP_STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 fn scheduler_test_task_ap1() {
@@ -49,6 +48,9 @@ fn scheduler_test_task_a() {
             core::hint::spin_loop();
         }
         SCHEDULER_TASK_A_STEPS.fetch_add(1, Ordering::Relaxed);
+        if scheduler::yield_now().is_err() {
+            scheduler::halt_current();
+        }
     }
 }
 
@@ -59,19 +61,14 @@ fn scheduler_test_task_b() {
             core::hint::spin_loop();
         }
         SCHEDULER_TASK_B_STEPS.fetch_add(1, Ordering::Relaxed);
+        if scheduler::yield_now().is_err() {
+            scheduler::halt_current();
+        }
     }
 }
 
 fn scheduler_test_task_reused() {
     SCHEDULER_REUSED_TASK_STEPS.fetch_add(1, Ordering::Release);
-}
-
-fn scheduler_test_task_cooperative() {
-    SCHEDULER_COOPERATIVE_STEPS.fetch_add(1, Ordering::Relaxed);
-    if scheduler::yield_now().is_err() {
-        scheduler::halt_current();
-    }
-    SCHEDULER_COOPERATIVE_STEPS.fetch_add(1, Ordering::Release);
 }
 
 const LIMINE_REQUESTS_START: [u64; 4] = [
@@ -658,7 +655,6 @@ pub extern "C" fn _start() -> ! {
         smp_summary.eligible_cpus
     );
 
-    let _ = serial::write_line("[TEST] scheduler BSP task A spawn begin");
     let task_a_id = match scheduler::spawn(scheduler_test_task_a) {
         Ok(task_id) => task_id,
         Err(error) => {
@@ -670,7 +666,6 @@ pub extern "C" fn _start() -> ! {
             halt_forever();
         }
     };
-    let _ = serial::write_line("[TEST] scheduler BSP task A ready");
     let task_b_id = match scheduler::spawn(scheduler_test_task_b) {
         Ok(task_id) => task_id,
         Err(error) => {
@@ -683,13 +678,35 @@ pub extern "C" fn _start() -> ! {
         }
     };
 
-    let _ = serial::write_line("[TEST] scheduler BSP task B ready");
     let ap_tasks: [fn(); 3] = [
         scheduler_test_task_ap1,
         scheduler_test_task_ap2,
         scheduler_test_task_ap3,
     ];
     let mut ap_task_ids = [None; 3];
+    for (logical_id, task) in ap_tasks.iter().enumerate() {
+        if logical_id + 1 >= online_cpus {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: scheduler task assignment missing CPU {}",
+                logical_id + 1
+            );
+            halt_forever();
+        }
+        ap_task_ids[logical_id] = match scheduler::spawn_on(logical_id + 1, *task) {
+            Ok(task_id) => Some(task_id),
+            Err(error) => {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: scheduler task assignment failed for CPU {}: {:?}",
+                    logical_id + 1,
+                    error
+                );
+                halt_forever();
+            }
+        };
+    }
+
     let premature_yield_rejected = scheduler::yield_now()
         == Err(scheduler::SchedulerError::NotRunning)
         && matches!(
@@ -745,35 +762,6 @@ pub extern "C" fn _start() -> ! {
                 );
                 halt_forever();
             }
-            for (logical_id, task) in ap_tasks.iter().enumerate() {
-                let cpu_id = logical_id + 1;
-                let _ = writeln!(
-                    serial::SerialWriter,
-                    "[TEST] scheduler AP task {} spawn begin",
-                    cpu_id
-                );
-                ap_task_ids[logical_id] = match scheduler::spawn_on(cpu_id, *task) {
-                    Ok(task_id) => {
-                        let _ = writeln!(
-                            serial::SerialWriter,
-                            "[TEST] scheduler AP task {} queued",
-                            cpu_id
-                        );
-                        Some(task_id)
-                    }
-                    Err(error) => {
-                        let _ = writeln!(
-                            serial::SerialWriter,
-                            "ERROR: scheduler task assignment failed for CPU {}: {:?}",
-                            cpu_id,
-                            error
-                        );
-                        halt_forever();
-                    }
-                };
-            }
-
-            let _ = serial::write_line("[TEST] scheduler AP tasks queued");
             let mut ap_tasks_completed = true;
             for counter in SCHEDULER_AP_STEPS.iter() {
                 for _ in 0..10_000_000 {
@@ -797,15 +785,15 @@ pub extern "C" fn _start() -> ! {
             let bsp_statistics_valid = matches!(
                 task_a_stats,
                 Some(stats)
-                    if stats.dispatches > 1
-                        && stats.voluntary_yields == 0
+                    if stats.dispatches == 4
+                        && stats.voluntary_yields == 3
                         && stats.timer_interrupts > 0
                         && stats.completed
             ) && matches!(
                 task_b_stats,
                 Some(stats)
-                    if stats.dispatches > 1
-                        && stats.voluntary_yields == 0
+                    if stats.dispatches == 4
+                        && stats.voluntary_yields == 3
                         && stats.timer_interrupts > 0
                         && stats.completed
             );
@@ -841,11 +829,6 @@ pub extern "C" fn _start() -> ! {
                 halt_forever();
             }
 
-            if scheduler::shutdown_application_processors().is_err() {
-                let _ = serial::write_line("ERROR: AP scheduler shutdown request failed");
-                halt_forever();
-            }
-
             let _ = serial::write_line(
                 "[OK] scheduler task statistics: BSP dispatch/yield/completion and AP completion verified",
             );
@@ -853,7 +836,7 @@ pub extern "C" fn _start() -> ! {
                 "[OK] scheduler interrupt accounting: both BSP tasks received LAPIC timer interrupts",
             );
             let _ = serial::write_line(
-                "[OK] scheduler preemption: LAPIC timer switched between two non-yielding tasks",
+                "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed",
             );
             let _ = serial::write_line(
                 "[OK] per-CPU scheduler dispatch: AP CPUs 1, 2, 3 each completed 1 task",
@@ -928,50 +911,6 @@ pub extern "C" fn _start() -> ! {
 
             let _ = serial::write_line(
                 "[OK] scheduler task lifecycle: finished slots reclaimed, stack cleared, slot reused with reset statistics",
-            );
-
-            let cooperative_task_id = match scheduler::spawn(scheduler_test_task_cooperative) {
-                Ok(task_id) => task_id,
-                Err(error) => {
-                    let _ = writeln!(
-                        serial::SerialWriter,
-                        "ERROR: cooperative task creation failed: {:?}",
-                        error
-                    );
-                    halt_forever();
-                }
-            };
-            match scheduler::run() {
-                Ok(1) if SCHEDULER_COOPERATIVE_STEPS.load(Ordering::Acquire) == 2 => {}
-                Ok(completed) => {
-                    let _ = writeln!(
-                        serial::SerialWriter,
-                        "ERROR: cooperative task self-check incomplete: {} tasks completed",
-                        completed
-                    );
-                    halt_forever();
-                }
-                Err(error) => {
-                    let _ = writeln!(
-                        serial::SerialWriter,
-                        "ERROR: cooperative task scheduler run failed: {:?}",
-                        error
-                    );
-                    halt_forever();
-                }
-            }
-            if !matches!(
-                scheduler::task_statistics(cooperative_task_id),
-                Some(stats)
-                    if stats.dispatches == 2
-                        && stats.voluntary_yields == 1
-                        && stats.completed
-            ) {
-                let _ = serial::write_line("ERROR: cooperative task context restoration failed");
-                halt_forever();
-            }
-            let _ = serial::write_line(
-                "[OK] scheduler cooperative yield: saved iret frame restored after voluntary yield",
             );
         }
         Ok(completed) => {
