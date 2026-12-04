@@ -1,7 +1,6 @@
 use core::arch::asm;
 use core::convert::Infallible;
 
-const USER_ADDRESS_LIMIT: u64 = 0x0000_8000_0000_0000;
 const PAGE_SIZE: u64 = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,7 +16,9 @@ pub fn validate(entry: u64, stack: u64) -> Result<(), UserModeError> {
     if entry == 0 {
         return Err(UserModeError::NullEntry);
     }
-    if entry >= USER_ADDRESS_LIMIT || stack >= USER_ADDRESS_LIMIT {
+    let user_address_limit =
+        crate::vmm::user_address_limit().map_err(|_| UserModeError::NonUserAddress)?;
+    if entry >= user_address_limit || stack >= user_address_limit {
         return Err(UserModeError::NonUserAddress);
     }
     if stack & 0xf != 0 {
