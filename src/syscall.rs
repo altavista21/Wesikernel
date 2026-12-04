@@ -139,7 +139,8 @@ pub extern "C" fn wesikernel_syscall_handler(
                 Err(crate::ipc::IpcError::QueueFull) => EAGAIN,
                 Err(crate::ipc::IpcError::MessageTooLarge) => EMSGSIZE,
                 Err(crate::ipc::IpcError::InvalidChannel)
-                | Err(crate::ipc::IpcError::BufferTooSmall) => EINVAL,
+                | Err(crate::ipc::IpcError::BufferTooSmall)
+                | Err(crate::ipc::IpcError::DeliveryFailed) => EINVAL,
             };
         }
         SYSCALL_IPC_SEND_USER => {
