@@ -340,7 +340,9 @@ pub fn preempt_from_timer(
     }
 
     current.interrupt_frame.store(frame, Ordering::Release);
-    current.timer_interrupt_count.fetch_add(1, Ordering::Relaxed);
+    current
+        .timer_interrupt_count
+        .fetch_add(1, Ordering::Relaxed);
 
     let Some(next_id) = next_ready_task(cpu_id) else {
         return frame;
@@ -534,15 +536,16 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
                 return Err(SchedulerError::NoTaskSlots);
             }
         };
-        let frame_address = match initial_stack_top.checked_sub(size_of::<crate::idt::InterruptFrame>()) {
-            Some(value) => value,
-            None => {
-                TASKS[index]
-                    .state
-                    .store(TaskState::Empty as u8, Ordering::Release);
-                return Err(SchedulerError::NoTaskSlots);
-            }
-        };
+        let frame_address =
+            match initial_stack_top.checked_sub(size_of::<crate::idt::InterruptFrame>()) {
+                Some(value) => value,
+                None => {
+                    TASKS[index]
+                        .state
+                        .store(TaskState::Empty as u8, Ordering::Release);
+                    return Err(SchedulerError::NoTaskSlots);
+                }
+            };
         let frame = frame_address as *mut crate::idt::InterruptFrame;
 
         // iretq enters the bootstrap trampoline with the SysV function-entry
@@ -573,9 +576,7 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
             (*TASKS[index].context.get()) = TaskContext::empty();
             *TASKS[index].entry.get() = Some(entry);
         }
-        TASKS[index]
-            .interrupt_frame
-            .store(frame, Ordering::Release);
+        TASKS[index].interrupt_frame.store(frame, Ordering::Release);
 
         TASKS[index]
             .state
@@ -634,7 +635,6 @@ pub fn run() -> Result<usize, SchedulerError> {
         unsafe {
             wesikernel_switch_to_interrupt_frame(&mut scheduler_context, next_frame);
         }
-
     }
 
     let completed = cpu.completed_tasks.load(Ordering::Acquire);
