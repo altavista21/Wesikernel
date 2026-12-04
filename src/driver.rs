@@ -30,17 +30,26 @@ static DRIVERS: [AtomicPtr<DriverDescriptor>; MAX_DRIVERS] =
     [const { AtomicPtr::new(ptr::null_mut()) }; MAX_DRIVERS];
 static REGISTRY_LOCKED: AtomicBool = AtomicBool::new(false);
 
-struct RegistryGuard { restore_interrupts: bool }
+struct RegistryGuard {
+    restore_interrupts: bool,
+}
 
 impl RegistryGuard {
     fn acquire() -> Self {
         let flags: u64;
         // SAFETY: Preserve IF and prevent same-CPU interrupt recursion while locking.
-        unsafe { asm!("pushfq", "pop {}", "cli", out(reg) flags); }
-        while REGISTRY_LOCKED.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        unsafe {
+            asm!("pushfq", "pop {}", "cli", out(reg) flags);
+        }
+        while REGISTRY_LOCKED
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
             core::hint::spin_loop();
         }
-        Self { restore_interrupts: flags & (1 << 9) != 0 }
+        Self {
+            restore_interrupts: flags & (1 << 9) != 0,
+        }
     }
 }
 
@@ -49,7 +58,9 @@ impl Drop for RegistryGuard {
         REGISTRY_LOCKED.store(false, Ordering::Release);
         if self.restore_interrupts {
             // SAFETY: The lock is released before restoring the prior IF state.
-            unsafe { asm!("sti", options(nomem, nostack)); }
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
         }
     }
 }
