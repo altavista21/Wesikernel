@@ -1,0 +1,82 @@
+use crate::idt::InterruptFrame;
+
+const SYSCALL_VECTOR: u64 = 0x80;
+const USER_ADDRESS_LIMIT: u64 = 0x0000_8000_0000_0000;
+const SYSCALL_PING: u64 = 0;
+const SYSCALL_ABI_VERSION: u64 = 1;
+const ENOSYS: u64 = (-38_i64) as u64;
+const PING_MAGIC: u64 = 0x5753_494b;
+
+#[repr(C)]
+struct UserSyscallFrame {
+    r15: u64,
+    r14: u64,
+    r13: u64,
+    r12: u64,
+    r11: u64,
+    r10: u64,
+    r9: u64,
+    r8: u64,
+    rbp: u64,
+    rdi: u64,
+    rsi: u64,
+    rdx: u64,
+    rcx: u64,
+    rbx: u64,
+    rax: u64,
+    vector: u64,
+    error_code: u64,
+    instruction_pointer: u64,
+    code_segment: u64,
+    rflags: u64,
+    user_stack_pointer: u64,
+    user_stack_segment: u64,
+}
+
+/// Handles the initial ring-3 software-interrupt syscall ABI.
+///
+/// RAX selects the call. RAX is also the return register. The first ABI only
+/// exposes pointer-free calls so user memory is never trusted or dereferenced.
+#[unsafe(no_mangle)]
+pub extern "C" fn wesikernel_syscall_handler(
+    frame: *mut UserSyscallFrame,
+) -> *mut UserSyscallFrame {
+    if frame.is_null() {
+        return core::ptr::null_mut();
+    }
+
+    // SAFETY: The dedicated assembly stub passes the saved frame on the
+    // current CPU's TSS RSP0 stack. The layout is asserted below.
+    let saved = unsafe { &mut *frame };
+    if saved.vector != SYSCALL_VECTOR
+        || saved.error_code != 0
+        || saved.code_segment & 0x3 != 3
+        || saved.user_stack_segment & 0x3 != 3
+        || saved.instruction_pointer == 0
+        || saved.instruction_pointer >= USER_ADDRESS_LIMIT
+        || saved.user_stack_pointer < 4096
+        || saved.user_stack_pointer >= USER_ADDRESS_LIMIT
+    {
+        return core::ptr::null_mut();
+    }
+
+    saved.rax = match saved.rax {
+        SYSCALL_PING => PING_MAGIC,
+        SYSCALL_ABI_VERSION => 1,
+        _ => ENOSYS,
+    };
+
+    frame
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(UserSyscallFrame, rax) == 112);
+    assert!(core::mem::offset_of!(UserSyscallFrame, vector) == 120);
+    assert!(core::mem::offset_of!(UserSyscallFrame, error_code) == 128);
+    assert!(core::mem::offset_of!(UserSyscallFrame, instruction_pointer) == 136);
+    assert!(core::mem::offset_of!(UserSyscallFrame, code_segment) == 144);
+    assert!(core::mem::offset_of!(UserSyscallFrame, rflags) == 152);
+    assert!(core::mem::offset_of!(UserSyscallFrame, user_stack_pointer) == 160);
+    assert!(core::mem::offset_of!(UserSyscallFrame, user_stack_segment) == 168);
+    assert!(core::mem::size_of::<UserSyscallFrame>() == 176);
+};

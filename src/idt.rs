@@ -43,7 +43,18 @@ impl IdtEntry {
             reserved: 0,
         }
     }
-}
+
+    fn user_interrupt_gate(handler: u64) -> Self {
+        Self {
+            offset_low: handler as u16,
+            selector: KERNEL_CODE_SELECTOR,
+            ist: 0,
+            attributes: 0xee,
+            offset_middle: (handler >> 16) as u16,
+            offset_high: (handler >> 32) as u32,
+            reserved: 0,
+        }
+    }}
 
 #[repr(C, packed)]
 struct IdtPointer {
@@ -220,6 +231,12 @@ global_asm!(
     "ISR_IRQ 46",
     "ISR_IRQ 47",
     "ISR_IRQ 64",
+    ".global wesikernel_syscall_stub",
+    ".type wesikernel_syscall_stub, @function",
+    "wesikernel_syscall_stub:",
+    "    push 0",
+    "    push 128",
+    "    jmp wesikernel_syscall_common",
     ".global wesikernel_exception_common",
     ".type wesikernel_exception_common, @function",
     "wesikernel_exception_common:",
@@ -299,6 +316,55 @@ global_asm!(
     "4:",
     "    hlt",
     "    jmp 4b",
+    ".global wesikernel_syscall_common",
+    ".type wesikernel_syscall_common, @function",
+    "wesikernel_syscall_common:",
+    "    cli",
+    "    cld",
+    "    push rax",
+    "    push rbx",
+    "    push rcx",
+    "    push rdx",
+    "    push rsi",
+    "    push rdi",
+    "    push rbp",
+    "    push r8",
+    "    push r9",
+    "    push r10",
+    "    push r11",
+    "    push r12",
+    "    push r13",
+    "    push r14",
+    "    push r15",
+    "    mov r12, rsp",
+    "    mov rdi, r12",
+    "    and rsp, -16",
+    "    call wesikernel_syscall_handler",
+    "    test rax, rax",
+    "    jz 5f",
+    "    mov rsp, rax",
+    "    pop r15",
+    "    pop r14",
+    "    pop r13",
+    "    pop r12",
+    "    pop r11",
+    "    pop r10",
+    "    pop r9",
+    "    pop r8",
+    "    pop rbp",
+    "    pop rdi",
+    "    pop rsi",
+    "    pop rdx",
+    "    pop rcx",
+    "    pop rbx",
+    "    pop rax",
+    "    add rsp, 16",
+    "    iretq",
+    "5:",
+    "    cli",
+    "6:",
+    "    hlt",
+    "    jmp 6b",
 );
 
 unsafe extern "C" {
@@ -353,6 +419,7 @@ unsafe extern "C" {
     fn wesikernel_isr_46();
     fn wesikernel_isr_47();
     fn wesikernel_isr_64();
+    fn wesikernel_syscall_stub();
 }
 
 /// Installs a complete IDT whose entries safely halt on unexpected events.
@@ -439,6 +506,11 @@ pub fn initialize() {
         // Local APIC timer vector 0x40 has its own interrupt stub.
         idt_ptr.add(0x40).write(IdtEntry::interrupt_gate(
             wesikernel_isr_64 as *const () as u64,
+        ));
+
+        // User-callable software interrupt used as the initial syscall ABI.
+        idt_ptr.add(0x80).write(IdtEntry::user_interrupt_gate(
+            wesikernel_syscall_stub as *const () as u64,
         ));
 
         // APIC spurious vector 0xFF must return without sending an EOI.

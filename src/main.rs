@@ -24,6 +24,7 @@ mod smp;
 mod timer;
 mod vmm;
 mod usermode;
+mod syscall;
 
 use core::arch::asm;
 use core::fmt::Write;
