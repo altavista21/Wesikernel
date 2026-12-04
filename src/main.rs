@@ -17,6 +17,7 @@ mod pic;
 mod pit;
 mod pmm;
 mod scheduler;
+mod security;
 mod serial;
 mod smp;
 mod timer;
@@ -260,6 +261,26 @@ pub extern "C" fn _start() -> ! {
         }
         Err(_) => {
             let _ = serial::write_line("ERROR: VMM initialization");
+            halt_forever();
+        }
+    }
+
+    match security::initialize() {
+        Ok(status) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] security hardening: CR0.WP {}, SMEP {}, SMAP {}",
+                status.write_protect,
+                status.smep,
+                status.smap
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: security hardening: {:?}",
+                error
+            );
             halt_forever();
         }
     }
