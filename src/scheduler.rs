@@ -367,6 +367,24 @@ pub fn current_task_id() -> Option<TaskId> {
     })
 }
 
+/// Returns a temporary handle to the current task's address space.
+/// The task must remain running while the handle is used.
+pub(crate) fn current_task_address_space() -> Option<crate::vmm::AddressSpace> {
+    let cpu_id = crate::smp::current_logical_id().ok()?;
+    let cpu = CPU_SCHEDULERS.get(cpu_id)?;
+    let index = cpu.current_task.load(Ordering::Acquire);
+    if index == 0 || index >= MAX_TASKS {
+        return None;
+    }
+
+    let task = &TASKS[index];
+    if task.state.load(Ordering::Acquire) != TaskState::Running as u8 {
+        return None;
+    }
+    let root = task.address_space_root.load(Ordering::Acquire);
+    crate::vmm::AddressSpace::from_root(root)
+}
+
 /// Returns the current task's last captured interrupt frame, if any.
 pub fn current_saved_interrupt_frame() -> Option<*mut crate::idt::InterruptFrame> {
     let cpu_id = crate::smp::current_logical_id().ok()?;
