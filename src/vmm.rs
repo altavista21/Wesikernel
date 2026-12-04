@@ -168,6 +168,35 @@ impl AddressSpace {
         Ok(())
     }
 
+    /// Validates every page touched by a non-empty user range in this address space.
+    pub fn validate_user_range(
+        &self,
+        start: u64,
+        length: u64,
+        writable: bool,
+        executable: bool,
+    ) -> Result<(), VmmError> {
+        if length == 0 {
+            return Err(VmmError::AddressOverflow);
+        }
+        let limit = user_address_limit()?;
+        let end = start.checked_add(length).ok_or(VmmError::AddressOverflow)?;
+        if start >= limit || end > limit {
+            return Err(VmmError::NonUserAddress);
+        }
+
+        let last_page = (end - 1) & !PAGE_MASK;
+        let mut page = start & !PAGE_MASK;
+        loop {
+            self.validate_user_page(page, writable, executable)?;
+            if page == last_page {
+                break;
+            }
+            page = page.checked_add(PAGE_SIZE).ok_or(VmmError::AddressOverflow)?;
+        }
+        Ok(())
+    }
+
     /// Translates a virtual address using this address space, whether active or not.
     pub fn translate(&self, virtual_address: u64) -> Result<Option<u64>, VmmError> {
         if self.root_physical == 0 {
