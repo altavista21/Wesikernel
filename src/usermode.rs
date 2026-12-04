@@ -33,7 +33,6 @@ pub fn validate(entry: u64, stack: u64) -> Result<(), UserModeError> {
     Ok(())
 }
 
-
 /// Enters ring 3 using a specific address space after checking both mappings.
 ///
 /// The instruction address must resolve through executable user pages and
