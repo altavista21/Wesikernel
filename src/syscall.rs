@@ -219,7 +219,11 @@ pub extern "C" fn wesikernel_syscall_handler(
             let result = crate::ipc::receive_with(channel, capacity, |message| {
                 // SAFETY: The task remains running with interrupts disabled.
                 // The queue retains the message until this bounded copy succeeds.
-                let copied = unsafe { crate::usercopy::copy_to_user(&address_space, saved.rsi, message.as_bytes()) };
+                let copied = if message.as_bytes().is_empty() {
+                    Ok(())
+                } else {
+                    unsafe { crate::usercopy::copy_to_user(&address_space, saved.rsi, message.as_bytes()) }
+                };
                 if copied.is_ok() {
                     sender = message.sender;
                     length = message.length as u64;
