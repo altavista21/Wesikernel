@@ -65,6 +65,56 @@ impl AddressSpace {
         map_page_in_root(self.root_physical, virtual_address, physical_address, flags, levels)
     }
 
+    /// Removes one user mapping from this address space without freeing its frame.
+    /// Returns the physical frame so the caller can manage its lifetime.
+    pub fn unmap_page(&self, virtual_address: u64) -> Result<u64, VmmError> {
+        if self.root_physical == 0 {
+            return Err(VmmError::AddressSpaceDestroyed);
+        }
+        if virtual_address & PAGE_MASK != 0 {
+            return Err(VmmError::InvalidVirtualAlignment);
+        }
+        let _guard = acquire_lock();
+        let levels = initialized_levels()?;
+        validate_canonical(virtual_address, levels)?;
+        if virtual_address >= user_address_limit()? {
+            return Err(VmmError::NonUserAddress);
+        }
+
+        let mut table_physical = self.root_physical;
+        for level in (2..=levels).rev() {
+            let index = page_table_index(virtual_address, level);
+            let table = table_pointer(table_physical)?;
+            // SAFETY: The pointer addresses a page table reached from this address-space root.
+            let entry = unsafe { ptr::read_volatile(table.add(index)) };
+            if entry & PRESENT == 0 {
+                return Err(VmmError::NotMapped);
+            }
+            if entry & HUGE_PAGE != 0 {
+                return Err(VmmError::HugePageConflict);
+            }
+            table_physical = entry & ADDRESS_MASK;
+        }
+
+        let leaf_index = page_table_index(virtual_address, 1);
+        let leaf_table = table_pointer(table_physical)?;
+        // SAFETY: The leaf table was reached through validated present entries.
+        let entry = unsafe { ptr::read_volatile(leaf_table.add(leaf_index)) };
+        if entry & PRESENT == 0 {
+            return Err(VmmError::NotMapped);
+        }
+        if entry & USER == 0 {
+            return Err(VmmError::NotUserAccessible);
+        }
+        // SAFETY: The VMM lock serializes this leaf-entry update.
+        unsafe { ptr::write_volatile(leaf_table.add(leaf_index), 0) };
+
+        if current_root_physical()? == self.root_physical {
+            invalidate_page(virtual_address);
+        }
+        Ok(entry & ADDRESS_MASK)
+    }
+
     /// Activates this address space on the current CPU.
     /// The caller must keep its instruction, stack, IDT, TSS, and kernel data mapped.
     pub fn activate(&self) -> Result<(), VmmError> {
