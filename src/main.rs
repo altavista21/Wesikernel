@@ -711,6 +711,12 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
 
+    if !scheduler::idle_task_reclamation_self_check() {
+        let _ = serial::write_line("ERROR: scheduler allowed reclamation of the reserved idle task");
+        halt_forever();
+    }
+    let _ = serial::write_line("[OK] scheduler lifecycle: reserved idle task cannot be reclaimed");
+
     match scheduler::run() {
         Ok(2)
             if SCHEDULER_TASK_A_STEPS.load(Ordering::Acquire) == 3

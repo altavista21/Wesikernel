@@ -421,6 +421,15 @@ pub fn reap_finished(task_id: TaskId) -> Result<(), SchedulerError> {
     Ok(())
 }
 
+/// Verifies that the reserved idle task slot can never be reclaimed.
+pub fn idle_task_reclamation_self_check() -> bool {
+    let idle_task_id = TaskId {
+        index: 0,
+        generation: TASKS[0].generation.load(Ordering::Acquire),
+    };
+    reap_finished(idle_task_id) == Err(SchedulerError::InvalidTaskState)
+}
+
 /// Creates a kernel thread on the bootstrap processor.
 pub fn spawn(entry: fn()) -> Result<TaskId, SchedulerError> {
     spawn_on(0, entry)
