@@ -121,24 +121,14 @@ pub fn info(device_id: usize) -> Result<BlockDeviceInfo, BlockError> {
 }
 
 /// Reads whole sectors after validating the complete LBA and buffer range.
-pub fn read(
-    device_id: usize,
-    lba: u64,
-    sectors: u32,
-    buffer: &mut [u8],
-) -> Result<(), BlockError> {
+pub fn read(device_id: usize, lba: u64, sectors: u32, buffer: &mut [u8]) -> Result<(), BlockError> {
     let device = descriptor(device_id)?;
     validate_request(device, lba, sectors, buffer.len())?;
     (device.read)(lba, sectors, buffer)
 }
 
 /// Writes whole sectors after validating geometry and read-only state.
-pub fn write(
-    device_id: usize,
-    lba: u64,
-    sectors: u32,
-    buffer: &[u8],
-) -> Result<(), BlockError> {
+pub fn write(device_id: usize, lba: u64, sectors: u32, buffer: &[u8]) -> Result<(), BlockError> {
     let device = descriptor(device_id)?;
     if device.read_only {
         return Err(BlockError::ReadOnly);
