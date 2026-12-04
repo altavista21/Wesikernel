@@ -1,5 +1,6 @@
+use core::arch::asm;
 use core::ptr;
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use crate::pci::PciDevice;
 
@@ -27,9 +28,35 @@ pub struct DriverDescriptor {
 
 static DRIVERS: [AtomicPtr<DriverDescriptor>; MAX_DRIVERS] =
     [const { AtomicPtr::new(ptr::null_mut()) }; MAX_DRIVERS];
+static REGISTRY_LOCKED: AtomicBool = AtomicBool::new(false);
+
+struct RegistryGuard { restore_interrupts: bool }
+
+impl RegistryGuard {
+    fn acquire() -> Self {
+        let flags: u64;
+        // SAFETY: Preserve IF and prevent same-CPU interrupt recursion while locking.
+        unsafe { asm!("pushfq", "pop {}", "cli", out(reg) flags); }
+        while REGISTRY_LOCKED.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            core::hint::spin_loop();
+        }
+        Self { restore_interrupts: flags & (1 << 9) != 0 }
+    }
+}
+
+impl Drop for RegistryGuard {
+    fn drop(&mut self) {
+        REGISTRY_LOCKED.store(false, Ordering::Release);
+        if self.restore_interrupts {
+            // SAFETY: The lock is released before restoring the prior IF state.
+            unsafe { asm!("sti", options(nomem, nostack)); }
+        }
+    }
+}
 
 /// Registers a driver with a static lifetime. Drivers are probed in registration order.
 pub fn register(driver: &'static DriverDescriptor) -> Result<(), DriverError> {
+    let _guard = RegistryGuard::acquire();
     let pointer = driver as *const DriverDescriptor as *mut DriverDescriptor;
 
     for slot in DRIVERS.iter() {
