@@ -773,6 +773,11 @@ pub extern "C" fn ap_kernel_entry(logical_id: u64) -> ! {
         let _ = mark_failed(logical_id);
         halt_application_processor();
     }
+
+    if crate::security::initialize().is_err() {
+        let _ = mark_failed(logical_id);
+        halt_application_processor();
+    }
     let _ = writeln!(
         crate::serial::SerialWriter,
         "[AP] logical CPU {} Local APIC ready",

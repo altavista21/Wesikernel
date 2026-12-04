@@ -1070,6 +1070,9 @@ fn halt_forever() -> ! {
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     disable_interrupts();
-    let _ = writeln!(serial::SerialWriter, "KERNEL PANIC: {}", info);
+    // EmergencyWriter avoids deadlocking if the panic interrupted code that
+    // already held the normal serial-output lock.
+    let mut writer = serial::EmergencyWriter;
+    let _ = writeln!(writer, "KERNEL PANIC: {}", info);
     halt_forever()
 }
