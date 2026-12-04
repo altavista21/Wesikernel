@@ -171,6 +171,26 @@ pub fn initialize_cpu(logical_id: usize) -> Result<(), GdtError> {
     Ok(())
 }
 
+/// Updates the current CPU's privilege-transition stack (TSS.RSP0).
+///
+/// The supplied stack must be mapped in every address space that can run on
+/// this CPU and must remain allocated while user mode can execute.
+pub fn set_kernel_stack_top(logical_id: usize, stack_top: u64) -> Result<(), GdtError> {
+    if logical_id >= MAX_LOCAL_APIC_CPUS || stack_top == 0 || stack_top % 16 != 0 {
+        return Err(GdtError::InvalidLogicalCpu);
+    }
+    if !CPU_INITIALIZED[logical_id].load(Ordering::Acquire) {
+        return Err(GdtError::NotInitialized);
+    }
+    // SAFETY: Only the owning CPU updates its private TSS. The packed RSP field
+    // is accessed with an unaligned write as required by its layout.
+    unsafe {
+        let tables = addr_of_mut!(CPU_TABLES).cast::<CpuDescriptorTables>().add(logical_id);
+        addr_of_mut!((*tables).tss.rsp).cast::<u8>().cast::<u64>().write_unaligned(stack_top);
+    }
+    Ok(())
+}
+
 /// Returns the bounds of a CPU's dedicated startup stack before its GDT is loaded.
 ///
 /// Both addresses are valid kernel virtual memory and can be used only after
