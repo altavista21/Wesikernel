@@ -622,7 +622,9 @@ fn spawn_on_root(
             .interrupt_frame
             .store(core::ptr::null_mut(), Ordering::Relaxed);
         TASKS[index].owner_cpu.store(cpu_id, Ordering::Relaxed);
-        TASKS[index].address_space_root.store(address_space_root, Ordering::Relaxed);
+        TASKS[index]
+            .address_space_root
+            .store(address_space_root, Ordering::Relaxed);
         TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
         TASKS[index].yield_count.store(0, Ordering::Relaxed);
         TASKS[index]
@@ -641,7 +643,9 @@ fn spawn_on_root(
                     .store(core::ptr::null_mut(), Ordering::Relaxed);
                 TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
                 TASKS[index].yield_count.store(0, Ordering::Relaxed);
-                TASKS[index].timer_interrupt_count.store(0, Ordering::Relaxed);
+                TASKS[index]
+                    .timer_interrupt_count
+                    .store(0, Ordering::Relaxed);
                 unsafe {
                     *TASKS[index].context.get() = TaskContext::empty();
                     *TASKS[index].entry.get() = None;
@@ -662,7 +666,9 @@ fn spawn_on_root(
                     .store(core::ptr::null_mut(), Ordering::Relaxed);
                 TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
                 TASKS[index].yield_count.store(0, Ordering::Relaxed);
-                TASKS[index].timer_interrupt_count.store(0, Ordering::Relaxed);
+                TASKS[index]
+                    .timer_interrupt_count
+                    .store(0, Ordering::Relaxed);
                 unsafe {
                     *TASKS[index].context.get() = TaskContext::empty();
                     *TASKS[index].entry.get() = None;
@@ -692,7 +698,9 @@ fn spawn_on_root(
         if let Err(error) = RUN_QUEUES[cpu_id].push(index) {
             TASKS[index].owner_cpu.store(0, Ordering::Relaxed);
             TASKS[index].address_space_root.store(0, Ordering::Relaxed);
-            TASKS[index].interrupt_frame.store(core::ptr::null_mut(), Ordering::Relaxed);
+            TASKS[index]
+                .interrupt_frame
+                .store(core::ptr::null_mut(), Ordering::Relaxed);
             unsafe {
                 *TASKS[index].context.get() = TaskContext::empty();
                 *TASKS[index].entry.get() = None;
@@ -740,19 +748,17 @@ pub fn run() -> Result<usize, SchedulerError> {
             .fetch_add(1, Ordering::Relaxed);
         cpu.current_task.store(next_task, Ordering::Release);
         if activate_task_address_space(next_task).is_err() {
-            TASKS[next_task].state.store(TaskState::Ready as u8, Ordering::Release);
+            TASKS[next_task]
+                .state
+                .store(TaskState::Ready as u8, Ordering::Release);
             let _ = RUN_QUEUES[cpu_id].push(next_task);
             cpu.current_task.store(0, Ordering::Release);
-            cpu.scheduler_context.store(core::ptr::null_mut(), Ordering::Release);
+            cpu.scheduler_context
+                .store(core::ptr::null_mut(), Ordering::Release);
             cpu.running.store(false, Ordering::Release);
             return Err(SchedulerError::AddressSpaceFailure);
         }
-        if crate::gdt::set_kernel_stack_top(
-            cpu_id,
-            task_kernel_stack_top(next_task),
-        )
-        .is_err()
-        {
+        if crate::gdt::set_kernel_stack_top(cpu_id, task_kernel_stack_top(next_task)).is_err() {
             halt_current();
         }
 
@@ -767,7 +773,9 @@ pub fn run() -> Result<usize, SchedulerError> {
         if crate::gdt::set_kernel_stack_top(
             cpu_id,
             crate::gdt::boot_stack_top(cpu_id).unwrap_or_else(|_| halt_current()),
-        ).is_err() {
+        )
+        .is_err()
+        {
             halt_current();
         }
         if crate::vmm::activate_kernel_address_space().is_err() {
@@ -828,19 +836,17 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
                 .fetch_add(1, Ordering::Relaxed);
             cpu.current_task.store(next_task, Ordering::Release);
             if activate_task_address_space(next_task).is_err() {
-                TASKS[next_task].state.store(TaskState::Ready as u8, Ordering::Release);
+                TASKS[next_task]
+                    .state
+                    .store(TaskState::Ready as u8, Ordering::Release);
                 let _ = RUN_QUEUES[cpu_id].push(next_task);
                 cpu.current_task.store(0, Ordering::Release);
-                cpu.scheduler_context.store(core::ptr::null_mut(), Ordering::Release);
+                cpu.scheduler_context
+                    .store(core::ptr::null_mut(), Ordering::Release);
                 cpu.running.store(false, Ordering::Release);
                 return Err(SchedulerError::AddressSpaceFailure);
             }
-            if crate::gdt::set_kernel_stack_top(
-                cpu_id,
-                task_kernel_stack_top(next_task),
-            )
-            .is_err()
-            {
+            if crate::gdt::set_kernel_stack_top(cpu_id, task_kernel_stack_top(next_task)).is_err() {
                 halt_current();
             }
             // SAFETY: The selected task owns this CPU until it switches back.
@@ -853,7 +859,9 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
             if crate::gdt::set_kernel_stack_top(
                 cpu_id,
                 crate::gdt::boot_stack_top(cpu_id).unwrap_or_else(|_| halt_current()),
-            ).is_err() {
+            )
+            .is_err()
+            {
                 halt_current();
             }
             if crate::vmm::activate_kernel_address_space().is_err() {
