@@ -581,6 +581,26 @@ fn spawn_on_root(
         let initial_stack_top = match aligned_top.checked_sub(8) {
             Some(value) => value,
             None => {
+                TASKS[index].owner_cpu.store(0, Ordering::Relaxed);
+                TASKS[index].address_space_root.store(0, Ordering::Relaxed);
+                TASKS[index].interrupt_frame.store(core::ptr::null_mut(), Ordering::Relaxed);
+                TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
+                TASKS[index].yield_count.store(0, Ordering::Relaxed);
+                TASKS[index].timer_interrupt_count.store(0, Ordering::Relaxed);
+                unsafe {
+                    *TASKS[index].context.get() = TaskContext::empty();
+                    *TASKS[index].entry.get() = None;
+                }
+                TASKS[index].owner_cpu.store(0, Ordering::Relaxed);
+                TASKS[index].address_space_root.store(0, Ordering::Relaxed);
+                TASKS[index].interrupt_frame.store(core::ptr::null_mut(), Ordering::Relaxed);
+                TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
+                TASKS[index].yield_count.store(0, Ordering::Relaxed);
+                TASKS[index].timer_interrupt_count.store(0, Ordering::Relaxed);
+                unsafe {
+                    *TASKS[index].context.get() = TaskContext::empty();
+                    *TASKS[index].entry.get() = None;
+                }
                 TASKS[index]
                     .state
                     .store(TaskState::Empty as u8, Ordering::Release);
@@ -614,6 +634,12 @@ fn spawn_on_root(
             .store(TaskState::Ready as u8, Ordering::Release);
         if let Err(error) = RUN_QUEUES[cpu_id].push(index) {
             TASKS[index].owner_cpu.store(0, Ordering::Relaxed);
+            TASKS[index].address_space_root.store(0, Ordering::Relaxed);
+            TASKS[index].interrupt_frame.store(core::ptr::null_mut(), Ordering::Relaxed);
+            unsafe {
+                *TASKS[index].context.get() = TaskContext::empty();
+                *TASKS[index].entry.get() = None;
+            }
             TASKS[index]
                 .state
                 .store(TaskState::Empty as u8, Ordering::Release);
