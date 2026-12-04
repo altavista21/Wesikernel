@@ -53,7 +53,9 @@ pub unsafe fn enter_in_address_space(
         .validate_user_page(entry, false, true)
         .map_err(|_| UserModeError::EntryNotExecutable)?;
 
-    let stack_byte = stack.checked_sub(1).ok_or(UserModeError::StackNotWritable)?;
+    let stack_byte = stack
+        .checked_sub(1)
+        .ok_or(UserModeError::StackNotWritable)?;
     address_space
         .validate_user_page(stack_byte, true, false)
         .map_err(|_| UserModeError::StackNotWritable)?;
