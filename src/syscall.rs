@@ -1,7 +1,6 @@
 use crate::idt::InterruptFrame;
 
 const SYSCALL_VECTOR: u64 = 0x80;
-const USER_ADDRESS_LIMIT: u64 = 0x0000_8000_0000_0000;
 const SYSCALL_PING: u64 = 0;
 const SYSCALL_ABI_VERSION: u64 = 1;
 const ENOSYS: u64 = (-38_i64) as u64;
@@ -53,9 +52,24 @@ pub extern "C" fn wesikernel_syscall_handler(
         || saved.code_segment != u64::from(crate::gdt::USER_CODE_SELECTOR)
         || saved.user_stack_segment != u64::from(crate::gdt::USER_DATA_SELECTOR)
         || saved.instruction_pointer == 0
-        || saved.instruction_pointer >= USER_ADDRESS_LIMIT
         || saved.user_stack_pointer < 4096
-        || saved.user_stack_pointer >= USER_ADDRESS_LIMIT
+    {
+        return core::ptr::null_mut();
+    }
+
+    let user_limit = match crate::vmm::user_address_limit() {
+        Ok(limit) => limit,
+        Err(_) => return core::ptr::null_mut(),
+    };
+    if saved.instruction_pointer >= user_limit || saved.user_stack_pointer >= user_limit {
+        return core::ptr::null_mut();
+    }
+    let stack_byte = match saved.user_stack_pointer.checked_sub(1) {
+        Some(address) => address,
+        None => return core::ptr::null_mut(),
+    };
+    if crate::vmm::validate_active_user_page(saved.instruction_pointer, false, true).is_err()
+        || crate::vmm::validate_active_user_page(stack_byte, true, false).is_err()
     {
         return core::ptr::null_mut();
     }
