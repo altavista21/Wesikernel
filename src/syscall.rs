@@ -5,10 +5,13 @@ const SYSCALL_PING: u64 = 0;
 const SYSCALL_ABI_VERSION: u64 = 1;
 const SYSCALL_IPC_SEND_INLINE: u64 = 2;
 const SYSCALL_IPC_RECEIVE_INLINE: u64 = 3;
+const SYSCALL_IPC_SEND_USER: u64 = 4;
+const MAX_USER_IPC_MESSAGE: usize = crate::ipc::MAX_MESSAGE_SIZE;
 const ENOSYS: u64 = (-38_i64) as u64;
 const EAGAIN: u64 = (-11_i64) as u64;
 const EINVAL: u64 = (-22_i64) as u64;
 const EMSGSIZE: u64 = (-90_i64) as u64;
+const EFAULT: u64 = (-14_i64) as u64;
 const PING_MAGIC: u64 = 0x5753_494b;
 
 #[repr(C)]
@@ -43,7 +46,8 @@ struct UserSyscallFrame {
 /// up to eight inline bytes (RDI=channel, RSI=payload, RDX=length). Call 3
 /// receives one message (RDI=channel; RAX=payload, RSI=sender, RDX=length).
 /// Receive returns EMSGSIZE without dequeuing messages longer than eight bytes.
-/// The IPC calls are pointer-free, so user memory is never dereferenced.
+/// Call 4 sends a user buffer (RDI=channel, RSI=pointer, RDX=length), up to
+/// MAX_MESSAGE_SIZE bytes, after validating and copying it into kernel memory.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_syscall_handler(
     frame: *mut UserSyscallFrame,
@@ -132,6 +136,64 @@ pub extern "C" fn wesikernel_syscall_handler(
                 Err(crate::ipc::IpcError::QueueFull) => EAGAIN,
                 Err(crate::ipc::IpcError::MessageTooLarge) => EMSGSIZE,
                 Err(crate::ipc::IpcError::InvalidChannel) => EINVAL,
+            };
+        }
+        SYSCALL_IPC_SEND_USER => {
+            let length = match usize::try_from(saved.rdx) {
+                Ok(value) if value <= MAX_USER_IPC_MESSAGE => value,
+                _ => {
+                    saved.rax = EMSGSIZE;
+                    return frame;
+                }
+            };
+            if length == 0 {
+                saved.rax = 0;
+                return frame;
+            }
+            let channel = match usize::try_from(saved.rdi)
+                .ok()
+                .and_then(|index| crate::ipc::channel(index).ok())
+            {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let sender = match crate::scheduler::current_task_id() {
+                Some(task_id) => task_id.as_u64(),
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let mut payload = [0_u8; MAX_USER_IPC_MESSAGE];
+            // SAFETY: The current task remains executing on this CPU with
+            // interrupts disabled; address-space mutation is excluded by the
+            // unsafe VMM mapping contract while this task is active.
+            let copy_result = unsafe {
+                crate::usercopy::copy_from_user(
+                    &address_space,
+                    saved.rsi,
+                    &mut payload[..length],
+                )
+            };
+            if copy_result.is_err() {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            saved.rax = match crate::ipc::send(channel, sender, &payload[..length]) {
+                Ok(()) => 0,
+                Err(crate::ipc::IpcError::QueueFull) => EAGAIN,
+                Err(crate::ipc::IpcError::MessageTooLarge) => EMSGSIZE,
+                Err(_) => EINVAL,
             };
         }
         SYSCALL_IPC_RECEIVE_INLINE => {
