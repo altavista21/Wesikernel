@@ -48,6 +48,7 @@ pub enum IpcError {
     MessageTooLarge,
     QueueFull,
     BufferTooSmall,
+    DeliveryFailed,
 }
 
 struct Queue {
@@ -158,6 +159,18 @@ impl Channel {
         // SAFETY: The guard provides exclusive access to the queue.
         unsafe { (&mut *self.queue.get()).pop_if_fits(maximum_length) }
     }
+
+    fn receive_with(&self, maximum_length: usize, deliver: impl FnOnce(&Message) -> bool) -> Result<Option<Message>, IpcError> {
+        let _guard = self.lock();
+        // SAFETY: The guard provides exclusive access to the queue. Delivery
+        // runs before dequeue, so a failed user copy leaves the message queued.
+        let queue = unsafe { &mut *self.queue.get() };
+        if queue.length == 0 { return Ok(None); }
+        let message = queue.messages[queue.head].as_ref().ok_or(IpcError::InvalidChannel)?;
+        if message.length > maximum_length { return Err(IpcError::BufferTooSmall); }
+        if !deliver(message) { return Err(IpcError::DeliveryFailed); }
+        Ok(queue.pop())
+    }
 }
 
 struct ChannelGuard<'a> {
@@ -217,4 +230,11 @@ pub fn receive_limited(
         .get(channel_id.0)
         .ok_or(IpcError::InvalidChannel)?;
     channel.receive_limited(maximum_length)
+}
+
+/// Delivers the oldest message before dequeueing it. Failed delivery preserves the message.
+pub fn receive_with(channel_id: ChannelId, maximum_length: usize, deliver: impl FnOnce(&Message) -> bool) -> Result<Option<Message>, IpcError> {
+    if maximum_length > MAX_MESSAGE_SIZE { return Err(IpcError::MessageTooLarge); }
+    let channel = CHANNELS.get(channel_id.0).ok_or(IpcError::InvalidChannel)?;
+    channel.receive_with(maximum_length, deliver)
 }
