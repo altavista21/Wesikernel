@@ -42,6 +42,9 @@ fn scheduler_test_task_ap3() {
 }
 
 fn scheduler_test_task_a() {
+    for _ in 0..100_000_000 {
+        core::hint::spin_loop();
+    }
     for _ in 0..3 {
         SCHEDULER_TASK_A_STEPS.fetch_add(1, Ordering::Relaxed);
         if scheduler::yield_now().is_err() {
@@ -51,6 +54,9 @@ fn scheduler_test_task_a() {
 }
 
 fn scheduler_test_task_b() {
+    for _ in 0..100_000_000 {
+        core::hint::spin_loop();
+    }
     for _ in 0..3 {
         SCHEDULER_TASK_B_STEPS.fetch_add(1, Ordering::Relaxed);
         if scheduler::yield_now().is_err() {
@@ -730,11 +736,31 @@ pub extern "C" fn _start() -> ! {
     }
     let _ = serial::write_line("[OK] scheduler lifecycle: reserved idle task cannot be reclaimed");
 
+    if let Err(error) = timer::start_default_periodic(calibration) {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: scheduler timer start: {:?}",
+            error
+        );
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] scheduler task execution: interrupts enabled, LAPIC timer active",
+    );
+
     match scheduler::run() {
         Ok(2)
             if SCHEDULER_TASK_A_STEPS.load(Ordering::Acquire) == 3
                 && SCHEDULER_TASK_B_STEPS.load(Ordering::Acquire) == 3 =>
         {
+            if let Err(error) = timer::stop() {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: scheduler timer stop: {:?}",
+                    error
+                );
+                halt_forever();
+            }
             let mut ap_tasks_completed = true;
             for counter in SCHEDULER_AP_STEPS.iter() {
                 for _ in 0..10_000_000 {
@@ -760,12 +786,14 @@ pub extern "C" fn _start() -> ! {
                 Some(stats)
                     if stats.dispatches == 4
                         && stats.voluntary_yields == 3
+                        && stats.timer_interrupts > 0
                         && stats.completed
             ) && matches!(
                 task_b_stats,
                 Some(stats)
                     if stats.dispatches == 4
                         && stats.voluntary_yields == 3
+                        && stats.timer_interrupts > 0
                         && stats.completed
             );
             if !bsp_statistics_valid {
@@ -802,6 +830,9 @@ pub extern "C" fn _start() -> ! {
 
             let _ = serial::write_line(
                 "[OK] scheduler task statistics: BSP dispatch/yield/completion and AP completion verified",
+            );
+            let _ = serial::write_line(
+                "[OK] scheduler interrupt accounting: both BSP tasks received LAPIC timer interrupts",
             );
             let _ = serial::write_line(
                 "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed",

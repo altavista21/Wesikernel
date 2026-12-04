@@ -675,10 +675,13 @@ fn next_ready_task(cpu_id: usize) -> Option<usize> {
 }
 
 /// Yields the current task to the scheduler and resumes when selected again.
+/// Yields the current task to the scheduler and resumes when selected again.
+///
+/// If called with interrupts enabled, the task's interrupt state is restored
+/// after it is scheduled again. Queue and task-state changes always run with
+/// maskable interrupts disabled.
 pub fn yield_now() -> Result<(), SchedulerError> {
-    if !interrupts_disabled() {
-        return Err(SchedulerError::InterruptsEnabled);
-    }
+    let restore_interrupts = !interrupts_disabled();
 
     let cpu_id = crate::smp::current_logical_id().map_err(|_| SchedulerError::InvalidTaskState)?;
     let cpu = CPU_SCHEDULERS
@@ -701,10 +704,17 @@ pub fn yield_now() -> Result<(), SchedulerError> {
         return Err(SchedulerError::NotRunning);
     }
 
+    if restore_interrupts {
+        // SAFETY: The task is about to update scheduler state and enqueue itself.
+        unsafe {
+            asm!("cli", options(nomem, nostack));
+        }
+    }
+
     TASKS[task_id]
         .interrupt_frame
         .store(core::ptr::null_mut(), Ordering::Release);
-    TASKS[task_id]
+    if TASKS[task_id]
         .state
         .compare_exchange(
             TaskState::Running as u8,
@@ -712,7 +722,17 @@ pub fn yield_now() -> Result<(), SchedulerError> {
             Ordering::AcqRel,
             Ordering::Acquire,
         )
-        .map_err(|_| SchedulerError::InvalidTaskState)?;
+        .is_err()
+    {
+        if restore_interrupts {
+            // SAFETY: Restore the caller's original interrupt-enabled state.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+        }
+        return Err(SchedulerError::InvalidTaskState);
+    }
+
     if let Err(error) = RUN_QUEUES[cpu_id].push(task_id) {
         // The task was never published to the queue, so restore its running
         // state before returning control to the still-active task context.
@@ -728,14 +748,27 @@ pub fn yield_now() -> Result<(), SchedulerError> {
         {
             return Err(SchedulerError::InvalidTaskState);
         }
+        if restore_interrupts {
+            // SAFETY: Restore the caller's original interrupt-enabled state.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+        }
         return Err(error);
     }
     TASKS[task_id].yield_count.fetch_add(1, Ordering::Relaxed);
 
-    // SAFETY: The task context and scheduler context remain valid for the entire
-    // run() call. This function resumes here when the scheduler selects this task.
+    // SAFETY: The task and scheduler contexts remain valid for the run() call.
+    // The scheduler always executes with interrupts disabled.
     unsafe {
         wesikernel_context_switch(TASKS[task_id].context.get(), scheduler_context.cast_const());
+    }
+
+    if restore_interrupts {
+        // SAFETY: This task has been selected again and may resume its prior IF state.
+        unsafe {
+            asm!("sti", options(nomem, nostack));
+        }
     }
 
     Ok(())
@@ -757,7 +790,19 @@ extern "C" fn task_bootstrap() -> ! {
 
     // SAFETY: The scheduler selected this task after publishing its entry pointer.
     let entry = unsafe { (*TASKS[task_id].entry.get()).unwrap_or_else(|| halt_current()) };
+    // New task contexts are created with interrupts disabled. Enable them only
+    // after the scheduler has published this task as the current owner.
+    // SAFETY: The IDT, APIC routing, and timer handler are initialized.
+    unsafe {
+        asm!("sti", options(nomem, nostack));
+    }
     entry();
+
+    // A completed task must return to the scheduler with interrupts disabled.
+    // SAFETY: The scheduler context is entered with maskable interrupts closed.
+    unsafe {
+        asm!("cli", options(nomem, nostack));
+    }
 
     TASKS[task_id]
         .interrupt_frame
