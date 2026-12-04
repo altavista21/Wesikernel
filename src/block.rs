@@ -1,5 +1,6 @@
+use core::arch::asm;
 use core::ptr;
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 pub const MAX_BLOCK_DEVICES: usize = 16;
 pub const MIN_SECTOR_SIZE: u32 = 512;
@@ -36,6 +37,43 @@ pub struct BlockDeviceDescriptor {
 
 static DEVICES: [AtomicPtr<BlockDeviceDescriptor>; MAX_BLOCK_DEVICES] =
     [const { AtomicPtr::new(ptr::null_mut()) }; MAX_BLOCK_DEVICES];
+static REGISTRY_LOCKED: AtomicBool = AtomicBool::new(false);
+
+struct RegistryGuard {
+    restore_interrupts: bool,
+}
+
+fn lock_registry() -> RegistryGuard {
+    let interrupt_flags: u64;
+    // SAFETY: Preserve the caller's IF state and prevent local interrupt
+    // handlers from recursively entering the registry spin lock.
+    unsafe {
+        asm!("pushfq", "pop {}", "cli", out(reg) interrupt_flags);
+    }
+
+    while REGISTRY_LOCKED
+        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        core::hint::spin_loop();
+    }
+
+    RegistryGuard {
+        restore_interrupts: interrupt_flags & (1 << 9) != 0,
+    }
+}
+
+impl Drop for RegistryGuard {
+    fn drop(&mut self) {
+        REGISTRY_LOCKED.store(false, Ordering::Release);
+        if self.restore_interrupts {
+            // SAFETY: The registry lock is released before restoring IF.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+        }
+    }
+}
 
 /// Registers a permanently allocated block-device descriptor.
 pub fn register(device: &'static BlockDeviceDescriptor) -> Result<usize, BlockError> {
@@ -46,6 +84,7 @@ pub fn register(device: &'static BlockDeviceDescriptor) -> Result<usize, BlockEr
         return Err(BlockError::InvalidGeometry);
     }
 
+    let _guard = lock_registry();
     let pointer = device as *const BlockDeviceDescriptor as *mut BlockDeviceDescriptor;
     for slot in DEVICES.iter() {
         if slot.load(Ordering::Acquire) == pointer {
