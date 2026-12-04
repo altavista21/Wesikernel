@@ -72,6 +72,7 @@ struct TaskSlot {
     context: UnsafeCell<TaskContext>,
     stack: UnsafeCell<TaskStack>,
     entry: UnsafeCell<Option<fn()>>,
+    interrupt_frame: AtomicPtr<crate::idt::InterruptFrame>,
 }
 
 impl TaskSlot {
@@ -81,6 +82,7 @@ impl TaskSlot {
             context: UnsafeCell::new(TaskContext::empty()),
             stack: UnsafeCell::new(TaskStack([0; TASK_STACK_SIZE])),
             entry: UnsafeCell::new(None),
+            interrupt_frame: AtomicPtr::new(core::ptr::null_mut()),
         }
     }
 }
@@ -255,6 +257,86 @@ fn interrupts_disabled() -> bool {
     flags & (1 << 9) == 0
 }
 
+/// Records the current task's normalized kernel interrupt frame.
+///
+/// The frame must reside entirely inside the task-owned stack. This only
+/// records ownership; it does not switch tasks or alter the interrupt return.
+pub fn record_current_interrupt_frame(
+    frame: *mut crate::idt::InterruptFrame,
+) -> bool {
+    if frame.is_null() {
+        return false;
+    }
+
+    let cpu_id = match crate::smp::current_logical_id() {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    let cpu = match CPU_SCHEDULERS.get(cpu_id) {
+        Some(value) => value,
+        None => return false,
+    };
+    let task_id = cpu.current_task.load(Ordering::Acquire);
+    if task_id == 0 || task_id >= MAX_TASKS {
+        return false;
+    }
+
+    let task = &TASKS[task_id];
+    if task.state.load(Ordering::Acquire) != TaskState::Running as u8 {
+        return false;
+    }
+
+    // SAFETY: The stack allocation is fixed in the static task slot.
+    let stack = unsafe { &*task.stack.get() };
+    let stack_start = stack.0.as_ptr() as usize;
+    let stack_end = match stack_start.checked_add(TASK_STACK_SIZE) {
+        Some(value) => value,
+        None => return false,
+    };
+    let frame_start = frame as usize;
+    let frame_end = match frame_start.checked_add(size_of::<crate::idt::InterruptFrame>()) {
+        Some(value) => value,
+        None => return false,
+    };
+    if frame_start < stack_start
+        || frame_end > stack_end
+        || frame_start & (core::mem::align_of::<u64>() - 1) != 0
+    {
+        return false;
+    }
+
+    // SAFETY: The frame address was checked against this task's live stack.
+    let saved = unsafe { &*frame };
+    if !saved.originated_in_kernel() {
+        return false;
+    }
+
+    task.interrupt_frame.store(frame, Ordering::Release);
+    true
+}
+
+/// Returns the current task's last captured interrupt frame, if any.
+pub fn current_saved_interrupt_frame() -> Option<*mut crate::idt::InterruptFrame> {
+    let cpu_id = crate::smp::current_logical_id().ok()?;
+    let cpu = CPU_SCHEDULERS.get(cpu_id)?;
+    let task_id = cpu.current_task.load(Ordering::Acquire);
+    if task_id == 0 || task_id >= MAX_TASKS {
+        return None;
+    }
+
+    let task = &TASKS[task_id];
+    if task.state.load(Ordering::Acquire) != TaskState::Running as u8 {
+        return None;
+    }
+
+    let frame = task.interrupt_frame.load(Ordering::Acquire);
+    if frame.is_null() {
+        None
+    } else {
+        Some(frame)
+    }
+}
+
 /// Creates a kernel thread on the bootstrap processor.
 pub fn spawn(entry: fn()) -> Result<TaskId, SchedulerError> {
     spawn_on(0, entry)
@@ -298,6 +380,9 @@ pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
 
         // SAFETY: The Building state gives this BSP-only caller exclusive access
         // to the selected task slot before it is published as Ready.
+        TASKS[index]
+            .interrupt_frame
+            .store(core::ptr::null_mut(), Ordering::Relaxed);
         let stack = unsafe { &mut *TASKS[index].stack.get() };
         let stack_end = stack.0.as_mut_ptr() as usize + TASK_STACK_SIZE;
         let aligned_top = stack_end & !0x0f;
@@ -505,6 +590,9 @@ pub fn yield_now() -> Result<(), SchedulerError> {
     }
 
     TASKS[task_id]
+        .interrupt_frame
+        .store(core::ptr::null_mut(), Ordering::Release);
+    TASKS[task_id]
         .state
         .store(TaskState::Ready as u8, Ordering::Release);
     RUN_QUEUES[cpu_id].push(task_id)?;
@@ -536,6 +624,9 @@ extern "C" fn task_bootstrap() -> ! {
     let entry = unsafe { (*TASKS[task_id].entry.get()).unwrap_or_else(|| halt_current()) };
     entry();
 
+    TASKS[task_id]
+        .interrupt_frame
+        .store(core::ptr::null_mut(), Ordering::Release);
     TASKS[task_id]
         .state
         .store(TaskState::Finished as u8, Ordering::Release);
