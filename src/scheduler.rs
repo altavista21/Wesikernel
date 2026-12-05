@@ -639,9 +639,15 @@ fn spawn_on_root(
         TASKS[index]
             .address_space_root
             .store(address_space_root, Ordering::Relaxed);
-        TASKS[index].user_entry.store(user.map_or(0, |value| value.0), Ordering::Relaxed);
-        TASKS[index].user_stack.store(user.map_or(0, |value| value.1), Ordering::Relaxed);
-        TASKS[index].user_mode.store(user.is_some(), Ordering::Relaxed);
+        TASKS[index]
+            .user_entry
+            .store(user.map_or(0, |value| value.0), Ordering::Relaxed);
+        TASKS[index]
+            .user_stack
+            .store(user.map_or(0, |value| value.1), Ordering::Relaxed);
+        TASKS[index]
+            .user_mode
+            .store(user.is_some(), Ordering::Relaxed);
         TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
         TASKS[index].yield_count.store(0, Ordering::Relaxed);
         TASKS[index]
@@ -761,8 +767,7 @@ pub unsafe fn spawn_user_on_in_address_space(
     if !interrupts_disabled() {
         return Err(SchedulerError::InterruptsEnabled);
     }
-    crate::usermode::validate(entry, stack)
-        .map_err(|_| SchedulerError::AddressSpaceFailure)?;
+    crate::usermode::validate(entry, stack).map_err(|_| SchedulerError::AddressSpaceFailure)?;
     address_space
         .validate_user_page(entry, false, true)
         .map_err(|_| SchedulerError::AddressSpaceFailure)?;
@@ -1278,8 +1283,8 @@ extern "C" fn task_bootstrap() -> ! {
         let entry = TASKS[task_id].user_entry.load(Ordering::Acquire);
         let stack = TASKS[task_id].user_stack.load(Ordering::Acquire);
         let root = TASKS[task_id].address_space_root.load(Ordering::Acquire);
-        let address_space = crate::vmm::AddressSpace::from_root(root)
-            .unwrap_or_else(|| halt_current());
+        let address_space =
+            crate::vmm::AddressSpace::from_root(root).unwrap_or_else(|| halt_current());
 
         // Ring 3 remains non-preemptible until user-origin interrupt return
         // handling is implemented. TSS.RSP0 already points at this task's
