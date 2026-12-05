@@ -995,6 +995,89 @@ fn next_ready_task(cpu_id: usize) -> Option<usize> {
     None
 }
 
+/// Terminates a Ring 3 task after validating its privilege-transition exception frame.
+/// The exception frame must be wholly contained in this task's dedicated TSS entry stack.
+pub fn terminate_current_user_exception(
+    frame: *const crate::idt::UserExceptionFrame,
+    vector: u64,
+    error_code: u64,
+) -> ! {
+    unsafe {
+        asm!("cli", options(nomem, nostack));
+    }
+
+    let cpu_id = crate::smp::current_logical_id().unwrap_or_else(|_| halt_current());
+    let cpu = CPU_SCHEDULERS.get(cpu_id).unwrap_or_else(|| halt_current());
+    let task_id = cpu.current_task.load(Ordering::Acquire);
+    if task_id == 0 || task_id >= MAX_TASKS || !cpu.running.load(Ordering::Acquire) {
+        halt_current();
+    }
+
+    let task = &TASKS[task_id];
+    if task.state.load(Ordering::Acquire) != TaskState::Running as u8
+        || !task.user_mode.load(Ordering::Acquire)
+        || frame.is_null()
+        || vector >= 32
+    {
+        halt_current();
+    }
+
+    let entry_stack = unsafe { &*task.entry_stack.get() };
+    let stack_start = entry_stack.0.as_ptr() as usize;
+    let stack_end = match stack_start.checked_add(TASK_STACK_SIZE) {
+        Some(value) => value,
+        None => halt_current(),
+    };
+    let frame_start = frame as usize;
+    let frame_end = match frame_start.checked_add(size_of::<crate::idt::UserExceptionFrame>()) {
+        Some(value) => value,
+        None => halt_current(),
+    };
+    if frame_start < stack_start
+        || frame_end > stack_end
+        || frame_start & (core::mem::align_of::<u64>() - 1) != 0
+    {
+        halt_current();
+    }
+
+    // SAFETY: The complete CPL3 exception frame was validated inside the
+    // current task's dedicated entry stack before reading its CPU-saved fields.
+    let saved = unsafe { &*frame };
+    if saved.common.vector != vector
+        || saved.common.error_code != error_code
+        || saved.common.code_segment != u64::from(crate::gdt::USER_CODE_SELECTOR)
+        || saved.user_stack_segment != u64::from(crate::gdt::USER_DATA_SELECTOR)
+    {
+        halt_current();
+    }
+
+    let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
+    if scheduler_context.is_null() {
+        halt_current();
+    }
+    if task
+        .state
+        .compare_exchange(
+            TaskState::Running as u8,
+            TaskState::Finished as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_err()
+    {
+        halt_current();
+    }
+    task.interrupt_frame
+        .store(core::ptr::null_mut(), Ordering::Release);
+
+    // The faulting user context is discarded. Its entry stack remains allocated
+    // until the normal finished-task reaper safely clears the slot.
+    unsafe {
+        wesikernel_context_switch(task.context.get(), scheduler_context.cast_const());
+    }
+    halt_current()
+}
+
 /// Terminates the currently running task and transfers control to its scheduler.
 ///
 /// This is the non-returning completion path used by user-mode exit syscalls.
