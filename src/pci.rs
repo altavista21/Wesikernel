@@ -280,8 +280,8 @@ pub fn visit_capabilities(
         return Ok(0);
     }
 
-    let pointer_register = read_config(device.address, 0x34)
-        .ok_or(PciCapabilityError::MalformedList)?;
+    let pointer_register =
+        read_config(device.address, 0x34).ok_or(PciCapabilityError::MalformedList)?;
     let mut offset = pointer_register as u8;
     let mut visited = [false; 64];
     let mut count = 0_usize;
@@ -301,8 +301,7 @@ pub fn visit_capabilities(
             return Err(PciCapabilityError::TooManyEntries);
         }
 
-        let raw = read_config(device.address, offset)
-            .ok_or(PciCapabilityError::MalformedList)?;
+        let raw = read_config(device.address, offset).ok_or(PciCapabilityError::MalformedList)?;
         let capability = PciCapability {
             id: raw as u8,
             offset,
