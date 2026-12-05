@@ -77,9 +77,39 @@ fn fatal_unhandled_interrupt(vector: u64, error_code: u64) -> ! {
     }
 }
 
-/// Handles a fatal processor exception and never returns.
+/// Handles processor exceptions. Faults from a validated Ring 3 task terminate
+/// only that task; exceptions in kernel mode remain fatal.
 #[unsafe(no_mangle)]
-pub extern "C" fn wesikernel_exception_handler(vector: u64, error_code: u64) -> ! {
+pub extern "C" fn wesikernel_exception_handler(
+    vector: u64,
+    error_code: u64,
+    frame: *const crate::idt::InterruptFrame,
+) -> ! {
+    if !frame.is_null() {
+        // SAFETY: The exception assembly stub passes its normalized register
+        // frame, which always contains the common 160-byte prefix.
+        let saved = unsafe { &*frame };
+        if !saved.originated_in_kernel() {
+            if vector < 32 {
+                // CPL3 exceptions additionally push the old RSP and SS. The
+                // scheduler validates the entire 176-byte frame against the
+                // current task's dedicated TSS entry stack before discarding it.
+                let user_frame = frame.cast::<crate::idt::UserExceptionFrame>();
+                let user = unsafe { &*user_frame };
+                let mut writer = serial::EmergencyWriter;
+                let _ = writeln!(
+                    writer,
+                    "USER TASK FAULT: vector={} error={:#018x} rip={:#018x} rsp={:#018x}",
+                    vector,
+                    error_code,
+                    user.common.instruction_pointer,
+                    user.user_stack_pointer
+                );
+                crate::scheduler::terminate_current_user_exception(user_frame, vector, error_code);
+            }
+        }
+    }
+
     let mut writer = serial::EmergencyWriter;
     let _ = writeln!(
         writer,
@@ -88,7 +118,7 @@ pub extern "C" fn wesikernel_exception_handler(vector: u64, error_code: u64) -> 
     );
 
     loop {
-        // SAFETY: Fatal processor exceptions are not recoverable in this early kernel.
+        // SAFETY: Kernel exceptions and invalid exception frames are fatal.
         unsafe {
             asm!("cli", "hlt", options(nomem, nostack));
         }
