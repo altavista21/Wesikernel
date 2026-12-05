@@ -1,6 +1,6 @@
 use core::arch::{asm, global_asm};
-use core::fmt::Write;
 use core::cell::UnsafeCell;
+use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 use crate::acpi::MAX_LOCAL_APIC_CPUS;
@@ -1061,10 +1061,7 @@ pub fn terminate_current_user_exception(
     let _ = writeln!(
         writer,
         "USER TASK FAULT: vector={} error={:#018x} rip={:#018x} rsp={:#018x}",
-        vector,
-        error_code,
-        saved.common.instruction_pointer,
-        saved.user_stack_pointer
+        vector, error_code, saved.common.instruction_pointer, saved.user_stack_pointer
     );
 
     let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
