@@ -87,6 +87,21 @@ pub struct InterruptFrame {
     pub rflags: u64,
 }
 
+/// Complete processor frame created when an exception crosses from Ring 3 to Ring 0.
+/// The trailing RSP and SS fields are present only for a privilege transition.
+#[repr(C)]
+pub struct UserExceptionFrame {
+    pub common: InterruptFrame,
+    pub user_stack_pointer: u64,
+    pub user_stack_segment: u64,
+}
+
+const _: () = {
+    assert!(size_of::<UserExceptionFrame>() == 176);
+    assert!(core::mem::offset_of!(UserExceptionFrame, user_stack_pointer) == 160);
+    assert!(core::mem::offset_of!(UserExceptionFrame, user_stack_segment) == 168);
+};
+
 impl InterruptFrame {
     /// Returns whether the interrupted code was running in ring 0.
     pub const fn originated_in_kernel(&self) -> bool {
@@ -263,6 +278,7 @@ global_asm!(
     "    push r15",
     "    mov rdi, qword ptr [rsp + 120]",
     "    mov rsi, qword ptr [rsp + 128]",
+    "    mov rdx, rsp",
     "    and rsp, -16",
     "    call wesikernel_exception_handler",
     "2:",
