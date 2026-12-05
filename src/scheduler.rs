@@ -515,6 +515,7 @@ pub fn reap_finished(task_id: TaskId) -> Result<(), SchedulerError> {
         *task.context.get() = TaskContext::empty();
         *task.entry.get() = None;
         (&mut *task.stack.get()).0.fill(0);
+        (&mut *task.entry_stack.get()).0.fill(0);
     }
     task.interrupt_frame
         .store(core::ptr::null_mut(), Ordering::Relaxed);
@@ -591,6 +592,9 @@ fn spawn_on_root(
     address_space_root: u64,
     user: Option<(u64, u64)>,
 ) -> Result<TaskId, SchedulerError> {
+    if entry.is_none() != user.is_some() {
+        return Err(SchedulerError::InvalidTaskState);
+    }
     if !interrupts_disabled() {
         return Err(SchedulerError::InterruptsEnabled);
     }
@@ -754,6 +758,9 @@ pub unsafe fn spawn_user_on_in_address_space(
     stack: u64,
     address_space: &crate::vmm::AddressSpace,
 ) -> Result<TaskId, SchedulerError> {
+    if !interrupts_disabled() {
+        return Err(SchedulerError::InterruptsEnabled);
+    }
     crate::usermode::validate(entry, stack)
         .map_err(|_| SchedulerError::AddressSpaceFailure)?;
     address_space
