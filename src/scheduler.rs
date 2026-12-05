@@ -1,4 +1,5 @@
 use core::arch::{asm, global_asm};
+use core::fmt::Write;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
@@ -1043,13 +1044,28 @@ pub fn terminate_current_user_exception(
     // SAFETY: The complete CPL3 exception frame was validated inside the
     // current task's dedicated entry stack before reading its CPU-saved fields.
     let saved = unsafe { &*frame };
+    let user_limit = crate::vmm::user_address_limit().unwrap_or_else(|_| halt_current());
     if saved.common.vector != vector
         || saved.common.error_code != error_code
         || saved.common.code_segment != u64::from(crate::gdt::USER_CODE_SELECTOR)
         || saved.user_stack_segment != u64::from(crate::gdt::USER_DATA_SELECTOR)
+        || saved.common.instruction_pointer == 0
+        || saved.common.instruction_pointer >= user_limit
+        || saved.user_stack_pointer == 0
+        || saved.user_stack_pointer >= user_limit
     {
         halt_current();
     }
+
+    let mut writer = crate::serial::EmergencyWriter;
+    let _ = writeln!(
+        writer,
+        "USER TASK FAULT: vector={} error={:#018x} rip={:#018x} rsp={:#018x}",
+        vector,
+        error_code,
+        saved.common.instruction_pointer,
+        saved.user_stack_pointer
+    );
 
     let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
     if scheduler_context.is_null() {
