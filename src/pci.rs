@@ -248,3 +248,70 @@ pub fn read_bar(device: &PciDevice, index: u8) -> Option<Bar> {
         _ => None,
     }
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PciCapability {
+    pub id: u8,
+    pub offset: u8,
+    pub next: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PciCapabilityError {
+    UnsupportedHeader,
+    MalformedList,
+    Cycle,
+    TooManyEntries,
+}
+
+/// Walks a conventional PCI capability list without modifying device state.
+///
+/// The callback receives each capability in linked-list order. Traversal is
+/// bounded to the 48 possible aligned capability slots in standard config
+/// space, and malformed pointers or cycles are rejected.
+pub fn visit_capabilities(
+    device: &PciDevice,
+    mut visit: impl FnMut(PciCapability),
+) -> Result<usize, PciCapabilityError> {
+    if device.header_type != 0 && device.header_type != 1 {
+        return Err(PciCapabilityError::UnsupportedHeader);
+    }
+    if device.status & (1 << 4) == 0 {
+        return Ok(0);
+    }
+
+    let pointer_register = read_config(device.address, 0x34)
+        .ok_or(PciCapabilityError::MalformedList)?;
+    let mut offset = pointer_register as u8;
+    let mut visited = [false; 64];
+    let mut count = 0_usize;
+
+    while offset != 0 {
+        if !(0x40..=0xfc).contains(&offset) || offset & 0x03 != 0 {
+            return Err(PciCapabilityError::MalformedList);
+        }
+
+        let slot = usize::from(offset / 4);
+        if visited[slot] {
+            return Err(PciCapabilityError::Cycle);
+        }
+        visited[slot] = true;
+
+        if count >= 48 {
+            return Err(PciCapabilityError::TooManyEntries);
+        }
+
+        let raw = read_config(device.address, offset)
+            .ok_or(PciCapabilityError::MalformedList)?;
+        let capability = PciCapability {
+            id: raw as u8,
+            offset,
+            next: (raw >> 8) as u8,
+        };
+        visit(capability);
+        count += 1;
+        offset = capability.next;
+    }
+
+    Ok(count)
+}
