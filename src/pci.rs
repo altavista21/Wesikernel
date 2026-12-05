@@ -131,6 +131,84 @@ pub fn read_config(address: PciAddress, offset: u8) -> Option<u32> {
     Some(value)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PciConfigError {
+    InvalidAddress,
+    ReadFailed,
+    WriteFailed,
+}
+
+/// Writes only the 16-bit PCI command register, avoiding writes to the adjacent
+/// write-one-to-clear status register.
+fn write_command(address: PciAddress, command: u16) -> Result<(), PciConfigError> {
+    if address.device >= MAX_DEVICE || address.function >= MAX_FUNCTION {
+        return Err(PciConfigError::InvalidAddress);
+    }
+
+    let _guard = ConfigGuard::acquire();
+    let config = config_address(address, 0x04);
+    // SAFETY: Mechanism #1 is serialized by CONFIG_LOCK. A 16-bit write to
+    // CFC updates only the command register and cannot clear status bits.
+    unsafe {
+        asm!(
+            "out dx, eax",
+            in("dx") CONFIG_ADDRESS,
+            in("eax") config,
+            options(nomem, nostack, preserves_flags)
+        );
+        asm!(
+            "out dx, ax",
+            in("dx") CONFIG_DATA,
+            in("ax") command,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    Ok(())
+}
+
+/// Enables the requested I/O-space and memory-space decoders and verifies
+/// that the device accepted the command-register update.
+pub fn enable_decoding(
+    address: PciAddress,
+    io_space: bool,
+    memory_space: bool,
+) -> Result<u16, PciConfigError> {
+    let current = read_config(address, 0x04).ok_or(PciConfigError::ReadFailed)? as u16;
+    let mut requested = current;
+    if io_space {
+        requested |= 1;
+    }
+    if memory_space {
+        requested |= 1 << 1;
+    }
+
+    if requested != current {
+        write_command(address, requested)?;
+    }
+
+    let verified = read_config(address, 0x04).ok_or(PciConfigError::ReadFailed)? as u16;
+    if verified & (requested ^ current) != requested & (requested ^ current) {
+        return Err(PciConfigError::WriteFailed);
+    }
+    Ok(verified)
+}
+
+/// Enables PCI bus mastering only after the caller has prepared safe DMA
+/// buffers, address constraints, and device-specific DMA descriptors.
+pub fn enable_bus_mastering(address: PciAddress) -> Result<u16, PciConfigError> {
+    let current = read_config(address, 0x04).ok_or(PciConfigError::ReadFailed)? as u16;
+    let requested = current | (1 << 2);
+    if requested != current {
+        write_command(address, requested)?;
+    }
+
+    let verified = read_config(address, 0x04).ok_or(PciConfigError::ReadFailed)? as u16;
+    if verified & (1 << 2) == 0 {
+        return Err(PciConfigError::WriteFailed);
+    }
+    Ok(verified)
+}
+
 /// Enumerates all functions on buses 0 through 255 and reports each present device.
 pub fn scan(mut visit: impl FnMut(PciDevice)) -> PciSummary {
     let mut summary = PciSummary::default();
