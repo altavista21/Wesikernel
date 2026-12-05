@@ -100,10 +100,7 @@ pub extern "C" fn wesikernel_exception_handler(
                 let _ = writeln!(
                     writer,
                     "USER TASK FAULT: vector={} error={:#018x} rip={:#018x} rsp={:#018x}",
-                    vector,
-                    error_code,
-                    user.common.instruction_pointer,
-                    user.user_stack_pointer
+                    vector, error_code, user.common.instruction_pointer, user.user_stack_pointer
                 );
                 crate::scheduler::terminate_current_user_exception(user_frame, vector, error_code);
             }
