@@ -91,18 +91,14 @@ pub extern "C" fn wesikernel_exception_handler(
         let saved = unsafe { &*frame };
         if !saved.originated_in_kernel() {
             if vector < 32 {
-                // CPL3 exceptions additionally push the old RSP and SS. The
-                // scheduler validates the entire 176-byte frame against the
-                // current task's dedicated TSS entry stack before discarding it.
-                let user_frame = frame.cast::<crate::idt::UserExceptionFrame>();
-                let user = unsafe { &*user_frame };
-                let mut writer = serial::EmergencyWriter;
-                let _ = writeln!(
-                    writer,
-                    "USER TASK FAULT: vector={} error={:#018x} rip={:#018x} rsp={:#018x}",
-                    vector, error_code, user.common.instruction_pointer, user.user_stack_pointer
+                // The scheduler validates the complete privilege-transition
+                // frame against the current task's TSS entry stack before
+                // reading its trailing user RSP and SS fields.
+                crate::scheduler::terminate_current_user_exception(
+                    frame.cast::<crate::idt::UserExceptionFrame>(),
+                    vector,
+                    error_code,
                 );
-                crate::scheduler::terminate_current_user_exception(user_frame, vector, error_code);
             }
         }
     }
