@@ -98,6 +98,9 @@ struct TaskSlot {
     interrupt_frame: AtomicPtr<crate::idt::InterruptFrame>,
     owner_cpu: AtomicUsize,
     address_space_root: AtomicU64,
+    user_entry: AtomicU64,
+    user_stack: AtomicU64,
+    user_mode: AtomicBool,
     dispatch_count: AtomicU64,
     yield_count: AtomicU64,
     timer_interrupt_count: AtomicU64,
@@ -115,6 +118,9 @@ impl TaskSlot {
             interrupt_frame: AtomicPtr::new(core::ptr::null_mut()),
             owner_cpu: AtomicUsize::new(0),
             address_space_root: AtomicU64::new(0),
+            user_entry: AtomicU64::new(0),
+            user_stack: AtomicU64::new(0),
+            user_mode: AtomicBool::new(false),
             dispatch_count: AtomicU64::new(0),
             yield_count: AtomicU64::new(0),
             timer_interrupt_count: AtomicU64::new(0),
@@ -514,6 +520,9 @@ pub fn reap_finished(task_id: TaskId) -> Result<(), SchedulerError> {
         .store(core::ptr::null_mut(), Ordering::Relaxed);
     task.owner_cpu.store(0, Ordering::Relaxed);
     task.address_space_root.store(0, Ordering::Relaxed);
+    task.user_entry.store(0, Ordering::Relaxed);
+    task.user_stack.store(0, Ordering::Relaxed);
+    task.user_mode.store(false, Ordering::Relaxed);
     task.dispatch_count.store(0, Ordering::Relaxed);
     task.yield_count.store(0, Ordering::Relaxed);
     task.timer_interrupt_count.store(0, Ordering::Relaxed);
@@ -540,7 +549,7 @@ pub fn spawn(entry: fn()) -> Result<TaskId, SchedulerError> {
 /// The target CPU must already be online. Task slots are claimed atomically so
 /// the BSP may publish work while application processors are polling queues.
 pub fn spawn_on(cpu_id: usize, entry: fn()) -> Result<TaskId, SchedulerError> {
-    spawn_on_root(cpu_id, entry, 0)
+    spawn_on_root(cpu_id, Some(entry), 0, None)
 }
 
 /// Creates a task that executes with the supplied address space.
@@ -556,7 +565,7 @@ pub unsafe fn spawn_in_address_space(
     if root == 0 {
         return Err(SchedulerError::AddressSpaceFailure);
     }
-    spawn_on_root(0, entry, root)
+    spawn_on_root(0, Some(entry), root, None)
 }
 
 /// Creates a task on a selected CPU with its own address space.
@@ -573,13 +582,14 @@ pub unsafe fn spawn_on_in_address_space(
     if root == 0 {
         return Err(SchedulerError::AddressSpaceFailure);
     }
-    spawn_on_root(cpu_id, entry, root)
+    spawn_on_root(cpu_id, Some(entry), root, None)
 }
 
 fn spawn_on_root(
     cpu_id: usize,
-    entry: fn(),
+    entry: Option<fn()>,
     address_space_root: u64,
+    user: Option<(u64, u64)>,
 ) -> Result<TaskId, SchedulerError> {
     if !interrupts_disabled() {
         return Err(SchedulerError::InterruptsEnabled);
@@ -625,6 +635,9 @@ fn spawn_on_root(
         TASKS[index]
             .address_space_root
             .store(address_space_root, Ordering::Relaxed);
+        TASKS[index].user_entry.store(user.map_or(0, |value| value.0), Ordering::Relaxed);
+        TASKS[index].user_stack.store(user.map_or(0, |value| value.1), Ordering::Relaxed);
+        TASKS[index].user_mode.store(user.is_some(), Ordering::Relaxed);
         TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
         TASKS[index].yield_count.store(0, Ordering::Relaxed);
         TASKS[index]
@@ -689,7 +702,7 @@ fn spawn_on_root(
             }
             frame.add(6).write(task_bootstrap as usize as u64);
             (*TASKS[index].context.get()).stack_pointer = frame_address as u64;
-            *TASKS[index].entry.get() = Some(entry);
+            *TASKS[index].entry.get() = entry;
         }
 
         TASKS[index]
@@ -714,6 +727,49 @@ fn spawn_on_root(
     }
 
     Err(SchedulerError::NoTaskSlots)
+}
+
+/// Creates a Ring 3 task on the bootstrap processor.
+///
+/// # Safety
+/// The address space, user code, user stack, and shared kernel mappings must
+/// remain valid until the task is reaped. User code must use the documented
+/// syscall ABI and must not rely on maskable interrupts being enabled.
+pub unsafe fn spawn_user_in_address_space(
+    entry: u64,
+    stack: u64,
+    address_space: &crate::vmm::AddressSpace,
+) -> Result<TaskId, SchedulerError> {
+    unsafe { spawn_user_on_in_address_space(0, entry, stack, address_space) }
+}
+
+/// Creates a Ring 3 task on a selected online CPU.
+///
+/// # Safety
+/// The address space, user code, user stack, and shared kernel mappings must
+/// remain valid until the task is reaped. User code must tolerate IF=0.
+pub unsafe fn spawn_user_on_in_address_space(
+    cpu_id: usize,
+    entry: u64,
+    stack: u64,
+    address_space: &crate::vmm::AddressSpace,
+) -> Result<TaskId, SchedulerError> {
+    crate::usermode::validate(entry, stack)
+        .map_err(|_| SchedulerError::AddressSpaceFailure)?;
+    address_space
+        .validate_user_page(entry, false, true)
+        .map_err(|_| SchedulerError::AddressSpaceFailure)?;
+    let stack_byte = stack
+        .checked_sub(1)
+        .ok_or(SchedulerError::AddressSpaceFailure)?;
+    address_space
+        .validate_user_page(stack_byte, true, false)
+        .map_err(|_| SchedulerError::AddressSpaceFailure)?;
+    let root = address_space.root_physical();
+    if root == 0 {
+        return Err(SchedulerError::AddressSpaceFailure);
+    }
+    spawn_on_root(cpu_id, None, root, Some((entry, stack)))
 }
 
 /// Runs ready tasks in round-robin order until all tasks have returned.
@@ -1211,7 +1267,26 @@ extern "C" fn task_bootstrap() -> ! {
         halt_current();
     }
 
-    // SAFETY: The scheduler selected this task after publishing its entry pointer.
+    if TASKS[task_id].user_mode.load(Ordering::Acquire) {
+        let entry = TASKS[task_id].user_entry.load(Ordering::Acquire);
+        let stack = TASKS[task_id].user_stack.load(Ordering::Acquire);
+        let root = TASKS[task_id].address_space_root.load(Ordering::Acquire);
+        let address_space = crate::vmm::AddressSpace::from_root(root)
+            .unwrap_or_else(|| halt_current());
+
+        // Ring 3 remains non-preemptible until user-origin interrupt return
+        // handling is implemented. TSS.RSP0 already points at this task's
+        // dedicated entry stack, installed by the scheduler before dispatch.
+        unsafe {
+            asm!("cli", options(nomem, nostack));
+            match crate::usermode::enter_in_address_space(&address_space, entry, stack) {
+                Ok(never) => match never {},
+                Err(_) => halt_current(),
+            }
+        }
+    }
+
+    // SAFETY: Kernel tasks publish an entry pointer before becoming Ready.
     let entry = unsafe { (*TASKS[task_id].entry.get()).unwrap_or_else(|| halt_current()) };
     // New task contexts are created with interrupts disabled. Enable them only
     // after the scheduler has published this task as the current owner.
