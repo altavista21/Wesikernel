@@ -7,6 +7,7 @@ const SYSCALL_IPC_SEND_INLINE: u64 = 2;
 const SYSCALL_IPC_RECEIVE_INLINE: u64 = 3;
 const SYSCALL_IPC_SEND_USER: u64 = 4;
 const SYSCALL_IPC_RECEIVE_USER: u64 = 5;
+const SYSCALL_EXIT: u64 = 6;
 const MAX_USER_IPC_MESSAGE: usize = crate::ipc::MAX_MESSAGE_SIZE;
 const ENOSYS: u64 = (-38_i64) as u64;
 const EAGAIN: u64 = (-11_i64) as u64;
@@ -50,7 +51,8 @@ struct UserSyscallFrame {
 /// Call 4 sends a user buffer (RDI=channel, RSI=pointer, RDX=length), up to
 /// MAX_MESSAGE_SIZE bytes. Call 5 receives into a user buffer (RDI=channel,
 /// RSI=destination, RDX=capacity); RAX/RDX return length and RSI returns sender.
-/// Failed delivery does not dequeue the message.
+/// Failed delivery does not dequeue the message. Call 6 exits the current task
+/// and transfers control to the scheduler without returning to user mode.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_syscall_handler(
     frame: *mut UserSyscallFrame,
@@ -196,6 +198,9 @@ pub extern "C" fn wesikernel_syscall_handler(
                 Err(crate::ipc::IpcError::MessageTooLarge) => EMSGSIZE,
                 Err(_) => EINVAL,
             };
+        }
+        SYSCALL_EXIT => {
+            crate::scheduler::exit_current();
         }
         SYSCALL_IPC_RECEIVE_USER => {
             let capacity = match usize::try_from(saved.rdx) {
