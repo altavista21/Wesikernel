@@ -927,6 +927,61 @@ fn next_ready_task(cpu_id: usize) -> Option<usize> {
     None
 }
 
+/// Terminates the currently running task and transfers control to its scheduler.
+///
+/// This is the non-returning completion path used by user-mode exit syscalls.
+/// The task is marked Finished before switching away, and its stack remains
+/// intact until reap_finished() confirms that no CPU references the slot.
+pub fn exit_current() -> ! {
+    // A task must never be allowed to return to user mode after requesting exit.
+    unsafe {
+        asm!("cli", options(nomem, nostack));
+    }
+
+    let cpu_id = match crate::smp::current_logical_id() {
+        Ok(value) => value,
+        Err(_) => halt_current(),
+    };
+    let cpu = match CPU_SCHEDULERS.get(cpu_id) {
+        Some(value) => value,
+        None => halt_current(),
+    };
+    let task_id = cpu.current_task.load(Ordering::Acquire);
+    if task_id == 0 || task_id >= MAX_TASKS || !cpu.running.load(Ordering::Acquire) {
+        halt_current();
+    }
+
+    let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
+    if scheduler_context.is_null() {
+        halt_current();
+    }
+
+    let task = &TASKS[task_id];
+    if task
+        .state
+        .compare_exchange(
+            TaskState::Running as u8,
+            TaskState::Finished as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_err()
+    {
+        halt_current();
+    }
+    task.interrupt_frame
+        .store(core::ptr::null_mut(), Ordering::Release);
+
+    // SAFETY: The scheduler context remains live for the active run() call.
+    // This task is Finished and is never enqueued again, so this call cannot
+    // legitimately resume. The task stack is retained until explicit reaping.
+    unsafe {
+        wesikernel_context_switch(task.context.get(), scheduler_context.cast_const());
+    }
+
+    halt_current()
+}
+
 /// Parks the current task until another task calls wake() with its handle.
 ///
 /// The task is removed from the run queue while blocked and resumes at this
