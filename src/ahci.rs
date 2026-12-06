@@ -762,7 +762,7 @@ fn identify_device(
 
     let mut serial = [b' '; 20];
     for index in 0..10 {
-        let word = words[10 + index].to_le_bytes();
+        let word = words[10 + index].to_be_bytes();
         serial[index * 2] = word[0];
         serial[index * 2 + 1] = word[1];
     }
