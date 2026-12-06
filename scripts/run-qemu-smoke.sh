@@ -74,6 +74,9 @@ xorriso -as mkisofs \
 
 "$limine_tool" bios-install "$iso"
 
+disk_image="$work_dir/wesikernel-sata.raw"
+truncate -s 16M "$disk_image"
+
 serial_log="$work_dir/serial.log"
 set +e
 timeout --signal=TERM 40s qemu-system-x86_64 \
@@ -82,6 +85,8 @@ timeout --signal=TERM 40s qemu-system-x86_64 \
     -smp 4 \
     -m 512M \
     -cdrom "$iso" \
+    -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \
+    -device ide-hd,drive=wesikernel-disk,bus=ide.0 \
     -boot d \
     -display none \
     -serial "file:$serial_log" \
