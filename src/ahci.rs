@@ -3,7 +3,6 @@
 //! MMIO mapping uses a dedicated uncached virtual window. Bus mastering and
 //! controller DMA remain disabled until DMA-safe structures are implemented.
 
-use core::arch::asm;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
 
@@ -504,37 +503,26 @@ static mut AHCI_BLOCK_DEVICE: crate::block::BlockDeviceDescriptor =
         write: ahci_block_write,
     };
 
-struct AhciIoGuard {
-    restore_interrupts: bool,
-}
+struct AhciIoGuard;
 
+/// Serializes the shared command slot and DMA bounce buffer.
+///
+/// This lock deliberately leaves interrupts enabled while the HBA is polled.
+/// AHCI block operations are process/boot-context operations and must not be
+/// called from interrupt handlers.
 fn acquire_io_lock() -> AhciIoGuard {
-    let flags: u64;
-    // SAFETY: Save IF and disable local interrupts to prevent re-entrant access
-    // to the single command slot and its shared DMA bounce buffer.
-    unsafe {
-        asm!("pushfq", "pop {}", "cli", out(reg) flags);
-    }
     while AHCI_IO_LOCK
         .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
         core::hint::spin_loop();
     }
-    AhciIoGuard {
-        restore_interrupts: flags & (1 << 9) != 0,
-    }
+    AhciIoGuard
 }
 
 impl Drop for AhciIoGuard {
     fn drop(&mut self) {
         AHCI_IO_LOCK.store(false, Ordering::Release);
-        if self.restore_interrupts {
-            // SAFETY: The shared AHCI command slot is unlocked before restoring IF.
-            unsafe {
-                asm!("sti", options(nomem, nostack));
-            }
-        }
     }
 }
 
@@ -605,8 +593,13 @@ fn execute_ata_command(
     if byte_count == 0 || byte_count > AHCI_MAX_TRANSFER_BYTES {
         return Err(AhciError::TransferTooLarge);
     }
-    if command != 0xec && (sectors == 0 || lba >= (1_u64 << 48)) {
-        return Err(AhciError::AddressOverflow);
+    if command != 0xec {
+        let last_lba = lba
+            .checked_add(u64::from(sectors).saturating_sub(1))
+            .ok_or(AhciError::AddressOverflow)?;
+        if sectors == 0 || last_lba >= (1_u64 << 48) {
+            return Err(AhciError::AddressOverflow);
+        }
     }
 
     let port_base = port_register_base(port)?;
