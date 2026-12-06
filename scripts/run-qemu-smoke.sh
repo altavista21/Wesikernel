@@ -117,7 +117,7 @@ required_markers=(
     "[OK] LAPIC periodic timer self-check:"
     "[OK] SMP AP startup self-check: 4/4 CPUs online"
     "[OK] per-CPU run queues: 4 queues, FIFO and capacity verified"
-    "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed",
+    "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed"
     "[OK] Ring 3 smoke test: CPL3 entry, int 0x80 ping, and exit verified"
 )
 
