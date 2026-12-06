@@ -1689,8 +1689,7 @@ fn run_ring3_ipc_process_test() {
 
     // SAFETY: Both tasks have exited, so neither private address space is active.
     let sender_status = unsafe { core::ptr::read_volatile(sender_data_virtual) };
-    let receiver_status =
-        unsafe { core::ptr::read_volatile(receiver_data_virtual.cast::<u32>()) };
+    let receiver_status = unsafe { core::ptr::read_volatile(receiver_data_virtual.cast::<u32>()) };
     let received_sender =
         unsafe { core::ptr::read_volatile(receiver_data_virtual.add(32).cast::<u64>()) };
     let received_payload = unsafe { core::ptr::read_volatile(receiver_data_virtual.add(16)) };
