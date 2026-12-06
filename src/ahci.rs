@@ -484,6 +484,475 @@ pub fn prepare_dma_resources(
     })
 }
 
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AhciSataDeviceInfo {
+    pub port: u8,
+    pub sector_count: u64,
+    pub sector_size: u32,
+    pub serial: [u8; 20],
+    pub block_device_id: usize,
+    pub dma: AhciDmaResources,
+    pub is_qemu_test_disk: bool,
+}
+
+static mut AHCI_BLOCK_DEVICE: crate::block::BlockDeviceDescriptor =
+    crate::block::BlockDeviceDescriptor {
+        name: "ahci-sata0",
+        sector_count: 0,
+        sector_size: 512,
+        read_only: false,
+        read: ahci_block_read,
+        write: ahci_block_write,
+    };
+
+struct AhciIoGuard {
+    restore_interrupts: bool,
+}
+
+fn acquire_io_lock() -> AhciIoGuard {
+    let flags: u64;
+    // SAFETY: Save IF and disable local interrupts to prevent re-entrant access
+    // to the single command slot and its shared DMA bounce buffer.
+    unsafe {
+        asm!("pushfq", "pop {}", "cli", out(reg) flags);
+    }
+    while AHCI_IO_LOCK
+        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        core::hint::spin_loop();
+    }
+    AhciIoGuard {
+        restore_interrupts: flags & (1 << 9) != 0,
+    }
+}
+
+impl Drop for AhciIoGuard {
+    fn drop(&mut self) {
+        AHCI_IO_LOCK.store(false, Ordering::Release);
+        if self.restore_interrupts {
+            // SAFETY: The shared AHCI command slot is unlocked before restoring IF.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+        }
+    }
+}
+
+fn port_register_base(port: u8) -> Result<u64, AhciError> {
+    if usize::from(port) >= MAX_AHCI_PORTS {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+    0x100_u64
+        .checked_add(u64::from(port) * 0x80)
+        .ok_or(AhciError::AddressOverflow)
+}
+
+fn write_mmio_register(
+    window: &AhciRegisterWindow,
+    offset: u64,
+    value: u32,
+) -> Result<(), AhciError> {
+    let address = window.register_address(offset)? as *mut u32;
+    // SAFETY: The register window was mapped uncached and register_address
+    // checked alignment and the complete 32-bit access range.
+    unsafe {
+        ptr::write_volatile(address, value);
+    }
+    Ok(())
+}
+
+fn wait_register(
+    window: &AhciRegisterWindow,
+    offset: u64,
+    mask: u32,
+    expected: u32,
+) -> Result<(), AhciError> {
+    for _ in 0..AHCI_COMMAND_TIMEOUT {
+        if read_mmio_register(window, offset)? & mask == expected {
+            return Ok(());
+        }
+        core::hint::spin_loop();
+    }
+    Err(AhciError::Timeout)
+}
+
+fn stop_port_engine(
+    window: &AhciRegisterWindow,
+    port_base: u64,
+) -> Result<(), AhciError> {
+    let command_issue = read_mmio_register(window, port_base + 0x38)?;
+    let sata_active = read_mmio_register(window, port_base + 0x34)?;
+    if command_issue != 0 || sata_active != 0 {
+        return Err(AhciError::PortBusy);
+    }
+
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command & !1)?;
+    wait_register(window, port_base + 0x18, 1 << 15, 0)?;
+
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command & !(1 << 4))?;
+    wait_register(window, port_base + 0x18, 1 << 14, 0)?;
+    Ok(())
+}
+
+fn execute_ata_command(
+    window: &AhciRegisterWindow,
+    port: u8,
+    command: u8,
+    lba: u64,
+    sectors: u16,
+    write: bool,
+    byte_count: usize,
+) -> Result<(), AhciError> {
+    if byte_count == 0 || byte_count > AHCI_MAX_TRANSFER_BYTES {
+        return Err(AhciError::TransferTooLarge);
+    }
+    if command != 0xec && (sectors == 0 || lba >= (1_u64 << 48)) {
+        return Err(AhciError::AddressOverflow);
+    }
+
+    let port_base = port_register_base(port)?;
+    let command_list_physical = AHCI_DMA_COMMAND_LIST.load(Ordering::Acquire);
+    let command_table_physical = AHCI_DMA_COMMAND_TABLE.load(Ordering::Acquire);
+    let data_buffer_physical = AHCI_DMA_DATA_BUFFER.load(Ordering::Acquire);
+    let command_list_virtual =
+        crate::hhdm::physical_range_to_virtual(command_list_physical, AHCI_DMA_PAGE_SIZE)
+            .map_err(AhciError::DmaHhdm)?;
+    let command_table_virtual =
+        crate::hhdm::physical_range_to_virtual(command_table_physical, AHCI_DMA_PAGE_SIZE)
+            .map_err(AhciError::DmaHhdm)?;
+    let data_buffer_virtual = AHCI_DMA_DATA_BUFFER_VIRTUAL.load(Ordering::Acquire);
+
+    if command_list_physical == 0
+        || command_table_physical == 0
+        || data_buffer_physical == 0
+        || data_buffer_virtual == 0
+    {
+        return Err(AhciError::ControllerNotReady);
+    }
+
+    wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0)?;
+    let task_file = read_mmio_register(window, port_base + 0x20)?;
+    if task_file & 1 != 0 {
+        return Err(AhciError::DeviceError);
+    }
+
+    write_mmio_register(window, port_base + 0x10, u32::MAX)?;
+    write_mmio_register(window, port_base + 0x30, u32::MAX)?;
+
+    let mut fis = [0_u8; 64];
+    fis[0] = 0x27;
+    fis[1] = 1 << 7;
+    fis[2] = command;
+    if command != 0xec {
+        fis[4] = lba as u8;
+        fis[5] = (lba >> 8) as u8;
+        fis[6] = (lba >> 16) as u8;
+        fis[7] = (1 << 6) | ((lba >> 24) as u8 & 0x0f);
+        fis[8] = (lba >> 32) as u8;
+        fis[9] = (lba >> 40) as u8;
+        fis[12] = sectors as u8;
+        fis[13] = (sectors >> 8) as u8;
+    }
+
+    let table = AhciCommandTable {
+        command_fis: fis,
+        atapi_command: [0; 16],
+        reserved: [0; 48],
+        prdt: [AhciPrdtEntry {
+            data_base: data_buffer_physical as u32,
+            data_base_upper: (data_buffer_physical >> 32) as u32,
+            reserved: 0,
+            byte_count_and_interrupt: ((byte_count as u32 - 1) & 0x003f_ffff) | (1 << 31),
+        }],
+    };
+    let command_header = AhciCommandHeader {
+        flags: 5 | if write { 1 << 6 } else { 0 },
+        prdt_length: 1,
+        transferred_bytes: 0,
+        command_table_base: command_table_physical as u32,
+        command_table_base_upper: (command_table_physical >> 32) as u32,
+        reserved: [0; 4],
+    };
+
+    // SAFETY: These are page-aligned HHDM aliases of four distinct, pinned
+    // PMM frames. The command table and command list meet AHCI alignment rules.
+    unsafe {
+        ptr::write(command_table_virtual as *mut AhciCommandTable, table);
+        let command_list = command_list_virtual as *mut AhciCommandList;
+        ptr::write_volatile(&mut (*command_list).headers[0], command_header);
+    }
+    fence(Ordering::SeqCst);
+
+    write_mmio_register(window, port_base + 0x38, 1)?;
+    let mut completed = false;
+    for _ in 0..AHCI_COMMAND_TIMEOUT {
+        let interrupt_status = read_mmio_register(window, port_base + 0x10)?;
+        let task_file = read_mmio_register(window, port_base + 0x20)?;
+        let command_issue = read_mmio_register(window, port_base + 0x38)?;
+
+        if interrupt_status & (1 << 30) != 0 || task_file & 1 != 0 {
+            write_mmio_register(window, port_base + 0x10, u32::MAX)?;
+            return Err(AhciError::DeviceError);
+        }
+        if command_issue & 1 == 0 {
+            completed = true;
+            break;
+        }
+        core::hint::spin_loop();
+    }
+
+    if !completed {
+        return Err(AhciError::Timeout);
+    }
+    fence(Ordering::SeqCst);
+
+    let transferred = unsafe {
+        let command_list = command_list_virtual as *const AhciCommandList;
+        ptr::read_volatile(&(*command_list).headers[0].transferred_bytes)
+    };
+    write_mmio_register(window, port_base + 0x10, u32::MAX)?;
+    if transferred < byte_count as u32 {
+        return Err(AhciError::DeviceError);
+    }
+    Ok(())
+}
+
+fn identify_device(
+    window: &AhciRegisterWindow,
+    port: u8,
+) -> Result<(u64, u32, [u8; 20]), AhciError> {
+    let data_buffer = AHCI_DMA_DATA_BUFFER_VIRTUAL.load(Ordering::Acquire);
+    if data_buffer == 0 {
+        return Err(AhciError::ControllerNotReady);
+    }
+    // SAFETY: The buffer is a dedicated zeroed DMA page owned by the AHCI driver.
+    unsafe {
+        ptr::write_bytes(data_buffer as *mut u8, 0, AHCI_DMA_PAGE_SIZE as usize);
+    }
+    execute_ata_command(window, port, 0xec, 0, 1, false, 512)?;
+
+    let mut words = [0_u16; 256];
+    for (index, word) in words.iter_mut().enumerate() {
+        // SAFETY: IDENTIFY DEVICE filled the first 512 bytes of the DMA page.
+        *word = unsafe { ptr::read_volatile((data_buffer as *const u16).add(index)) };
+    }
+
+    let sector_count = if words[83] & (1 << 10) != 0 {
+        u64::from(words[100])
+            | (u64::from(words[101]) << 16)
+            | (u64::from(words[102]) << 32)
+            | (u64::from(words[103]) << 48)
+    } else {
+        u64::from(words[60]) | (u64::from(words[61]) << 16)
+    };
+    if sector_count == 0 {
+        return Err(AhciError::InvalidIdentifyData);
+    }
+
+    let mut sector_size = 512_u32;
+    let logical_sector_info = words[106];
+    if logical_sector_info & 0xc000 == 0x4000 && logical_sector_info & (1 << 12) != 0 {
+        let logical_words = u32::from(words[117]) | (u32::from(words[118]) << 16);
+        sector_size = logical_words
+            .checked_mul(2)
+            .ok_or(AhciError::InvalidIdentifyData)?;
+    }
+    if !(512..=4096).contains(&sector_size) || !sector_size.is_power_of_two() {
+        return Err(AhciError::UnsupportedSectorSize);
+    }
+
+    let mut serial = [b' '; 20];
+    for index in 0..10 {
+        let word = words[10 + index].to_be_bytes();
+        serial[index * 2] = word[0];
+        serial[index * 2 + 1] = word[1];
+    }
+
+    Ok((sector_count, sector_size, serial))
+}
+
+/// Stops a port, installs DMA structures, starts its command engine, identifies
+/// the attached SATA disk, and publishes it through the block-device registry.
+pub fn initialize_sata_device(
+    controller: &AhciController,
+    window: &AhciRegisterWindow,
+    registers: &AhciRegisters,
+    port: &AhciPortInfo,
+) -> Result<AhciSataDeviceInfo, AhciError> {
+    if !registers.ahci_enabled
+        || registers.bios_owned
+        || port.device_type != AhciDeviceType::Sata
+        || !is_ahci_device(&PciDevice {
+            address: controller.pci_address,
+            vendor_id: 0,
+            device_id: 0,
+            command: 0,
+            status: 0,
+            revision: 0,
+            programming_interface: AHCI_PROGRAMMING_INTERFACE,
+            subclass: AHCI_SUBCLASS,
+            class_code: AHCI_CLASS,
+            header_type: 0,
+            interrupt_line: 0,
+            interrupt_pin: 0,
+        })
+        || window.physical_base != controller.register_base
+    {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+    if AHCI_BLOCK_DEVICE_REGISTERED.load(Ordering::Acquire) {
+        return Err(AhciError::DmaAlreadyPrepared);
+    }
+
+    let _guard = acquire_io_lock();
+    let dma = prepare_dma_resources(registers, port)?;
+    let port_base = port_register_base(port.port)?;
+    let sata_status = read_mmio_register(window, port_base + 0x28)?;
+    if sata_status & 0x0f != 3 || (sata_status >> 8) & 0x0f != 1 {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+
+    stop_port_engine(window, port_base)?;
+    write_mmio_register(window, port_base, dma.command_list_physical as u32)?;
+    write_mmio_register(window, port_base + 0x04, (dma.command_list_physical >> 32) as u32)?;
+    write_mmio_register(window, port_base + 0x08, dma.received_fis_physical as u32)?;
+    write_mmio_register(window, port_base + 0x0c, (dma.received_fis_physical >> 32) as u32)?;
+    write_mmio_register(window, port_base + 0x10, u32::MAX)?;
+    write_mmio_register(window, port_base + 0x30, u32::MAX)?;
+
+    pci::enable_bus_mastering(controller.pci_address).map_err(AhciError::Pci)?;
+
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command | (1 << 4))?;
+    wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)?;
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command | 1)?;
+    wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)?;
+
+    AHCI_PORT_INDEX.store(u64::from(port.port), Ordering::Relaxed);
+    let encoded_pci = (u64::from(controller.pci_address.bus) << 16)
+        | (u64::from(controller.pci_address.device) << 8)
+        | u64::from(controller.pci_address.function);
+    AHCI_PCI_ADDRESS.store(encoded_pci, Ordering::Relaxed);
+
+    let (sector_count, sector_size, serial) = identify_device(window, port.port)?;
+    AHCI_SECTOR_SIZE.store(u64::from(sector_size), Ordering::Release);
+
+    // SAFETY: This descriptor is written once during single-threaded boot,
+    // before it is registered and before any reader can obtain its pointer.
+    unsafe {
+        let descriptor = ptr::addr_of_mut!(AHCI_BLOCK_DEVICE);
+        (*descriptor).sector_count = sector_count;
+        (*descriptor).sector_size = sector_size;
+        (*descriptor).read_only = false;
+    }
+    let descriptor = unsafe { &*ptr::addr_of!(AHCI_BLOCK_DEVICE) };
+    let block_device_id = crate::block::register(descriptor).map_err(AhciError::Block)?;
+    AHCI_IO_READY.store(true, Ordering::Release);
+    AHCI_BLOCK_DEVICE_REGISTERED.store(true, Ordering::Release);
+
+    let is_qemu_test_disk = serial == *b"WESIKERNEL-TEST-DISK";
+    Ok(AhciSataDeviceInfo {
+        port: port.port,
+        sector_count,
+        sector_size,
+        serial,
+        block_device_id,
+        dma,
+        is_qemu_test_disk,
+    })
+}
+
+fn transfer_block(
+    lba: u64,
+    sectors: u32,
+    buffer: *mut u8,
+    write: bool,
+) -> Result<(), crate::block::BlockError> {
+    if !AHCI_IO_READY.load(Ordering::Acquire) {
+        return Err(crate::block::BlockError::IoFailure);
+    }
+    let _guard = acquire_io_lock();
+    let sector_size = AHCI_SECTOR_SIZE.load(Ordering::Acquire) as usize;
+    let data_buffer = AHCI_DMA_DATA_BUFFER_VIRTUAL.load(Ordering::Acquire) as *mut u8;
+    let port = AHCI_PORT_INDEX.load(Ordering::Acquire);
+    if data_buffer.is_null() || port >= MAX_AHCI_PORTS as u64 {
+        return Err(crate::block::BlockError::IoFailure);
+    }
+    let sectors_per_command = (AHCI_MAX_TRANSFER_BYTES / sector_size).max(1);
+    let mut completed_sectors = 0_u32;
+
+    while completed_sectors < sectors {
+        let remaining = sectors - completed_sectors;
+        let chunk = remaining.min(sectors_per_command as u32);
+        let byte_count = chunk as usize * sector_size;
+        let buffer_offset = completed_sectors as usize * sector_size;
+        let current_lba = lba
+            .checked_add(u64::from(completed_sectors))
+            .ok_or(crate::block::BlockError::OutOfRange)?;
+
+        // SAFETY: The block layer validated the exact buffer length. The DMA
+        // bounce buffer is a separate pinned 4 KiB page and each chunk fits it.
+        unsafe {
+            if write {
+                ptr::copy_nonoverlapping(buffer.add(buffer_offset), data_buffer, byte_count);
+            } else {
+                ptr::write_bytes(data_buffer, 0, byte_count);
+            }
+        }
+
+        let window = AhciRegisterWindow {
+            physical_base: AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire),
+            virtual_base: AHCI_MMIO_VIRTUAL_BASE
+                + (AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Relaxed) & PAGE_MASK),
+            length: AHCI_REGISTER_WINDOW_SIZE,
+        };
+        if window.physical_base == 0 {
+            return Err(crate::block::BlockError::IoFailure);
+        }
+
+        execute_ata_command(
+            &window,
+            port as u8,
+            if write { 0x35 } else { 0x25 },
+            current_lba,
+            chunk as u16,
+            write,
+            byte_count,
+        )
+        .map_err(|_| crate::block::BlockError::IoFailure)?;
+
+        if !write {
+            // SAFETY: The HBA completed the command and PRDBC covers this chunk.
+            unsafe {
+                ptr::copy_nonoverlapping(data_buffer, buffer.add(buffer_offset), byte_count);
+            }
+        }
+        completed_sectors += chunk;
+    }
+    Ok(())
+}
+
+fn ahci_block_read(
+    lba: u64,
+    sectors: u32,
+    buffer: &mut [u8],
+) -> Result<(), crate::block::BlockError> {
+    transfer_block(lba, sectors, buffer.as_mut_ptr(), false)
+}
+
+fn ahci_block_write(
+    lba: u64,
+    sectors: u32,
+    buffer: &[u8],
+) -> Result<(), crate::block::BlockError> {
+    transfer_block(lba, sectors, buffer.as_ptr() as *mut u8, true)
+}
+
 fn release_dma_frames(frames: &[u64; AHCI_DMA_FRAME_COUNT], count: usize) {
     for physical in frames.iter().take(count).rev() {
         let _ = crate::pmm::free_frame(*physical);
