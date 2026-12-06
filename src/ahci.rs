@@ -883,7 +883,6 @@ pub fn initialize_sata_device(
     })
 }
 
-
 fn transfer_block(
     lba: u64,
     sectors: u32,
