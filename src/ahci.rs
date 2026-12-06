@@ -3,8 +3,9 @@
 //! MMIO mapping uses a dedicated uncached virtual window. Bus mastering and
 //! controller DMA remain disabled until DMA-safe structures are implemented.
 
+use core::arch::asm;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
 
 use crate::driver::{self, DriverDescriptor, DriverError, ProbeResult};
 use crate::memory::{self, MemoryMapError};
@@ -58,6 +59,14 @@ pub enum AhciError {
     DmaAlignment,
     DmaPmm(crate::pmm::PmmError),
     DmaHhdm(crate::hhdm::HhdmError),
+    PortBusy,
+    Timeout,
+    DeviceError,
+    InvalidIdentifyData,
+    UnsupportedSectorSize,
+    TransferTooLarge,
+    ControllerNotReady,
+    Block(crate::block::BlockError),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -258,7 +267,7 @@ pub fn read_registers(window: &AhciRegisterWindow) -> Result<AhciRegisters, Ahci
 }
 
 const AHCI_DMA_PAGE_SIZE: u64 = 4096;
-const AHCI_DMA_FRAME_COUNT: usize = 3;
+const AHCI_DMA_FRAME_COUNT: usize = 4;
 const AHCI_DMA_ADDRESS_LIMIT_32: u64 = 0x1_0000_0000;
 
 static AHCI_DMA_PREPARED: AtomicBool = AtomicBool::new(false);
@@ -266,6 +275,16 @@ static AHCI_DMA_PORT: AtomicU64 = AtomicU64::new(u64::MAX);
 static AHCI_DMA_COMMAND_LIST: AtomicU64 = AtomicU64::new(0);
 static AHCI_DMA_RECEIVED_FIS: AtomicU64 = AtomicU64::new(0);
 static AHCI_DMA_COMMAND_TABLE: AtomicU64 = AtomicU64::new(0);
+static AHCI_DMA_DATA_BUFFER: AtomicU64 = AtomicU64::new(0);
+static AHCI_DMA_DATA_BUFFER_VIRTUAL: AtomicU64 = AtomicU64::new(0);
+static AHCI_PORT_INDEX: AtomicU64 = AtomicU64::new(u64::MAX);
+static AHCI_PCI_ADDRESS: AtomicU64 = AtomicU64::new(0);
+static AHCI_SECTOR_SIZE: AtomicU64 = AtomicU64::new(512);
+static AHCI_IO_READY: AtomicBool = AtomicBool::new(false);
+static AHCI_IO_LOCK: AtomicBool = AtomicBool::new(false);
+static AHCI_BLOCK_DEVICE_REGISTERED: AtomicBool = AtomicBool::new(false);
+const AHCI_COMMAND_TIMEOUT: usize = 10_000_000;
+const AHCI_MAX_TRANSFER_BYTES: usize = AHCI_DMA_PAGE_SIZE as usize;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -324,6 +343,7 @@ pub struct AhciDmaResources {
     pub command_list_physical: u64,
     pub received_fis_physical: u64,
     pub command_table_physical: u64,
+    pub data_buffer_physical: u64,
 }
 
 /// Allocates and lays out DMA structures without programming the HBA.
@@ -348,6 +368,7 @@ pub fn prepare_dma_resources(
                 command_list_physical: AHCI_DMA_COMMAND_LIST.load(Ordering::Relaxed),
                 received_fis_physical: AHCI_DMA_RECEIVED_FIS.load(Ordering::Relaxed),
                 command_table_physical: AHCI_DMA_COMMAND_TABLE.load(Ordering::Relaxed),
+                data_buffer_physical: AHCI_DMA_DATA_BUFFER.load(Ordering::Relaxed),
             });
         }
         return Err(AhciError::DmaAlreadyPrepared);
@@ -449,6 +470,8 @@ pub fn prepare_dma_resources(
     AHCI_DMA_COMMAND_LIST.store(frames[0], Ordering::Relaxed);
     AHCI_DMA_RECEIVED_FIS.store(frames[1], Ordering::Relaxed);
     AHCI_DMA_COMMAND_TABLE.store(frames[2], Ordering::Relaxed);
+    AHCI_DMA_DATA_BUFFER.store(frames[3], Ordering::Relaxed);
+    AHCI_DMA_DATA_BUFFER_VIRTUAL.store(virtual_frames[3], Ordering::Relaxed);
     AHCI_DMA_PORT.store(u64::from(port.port), Ordering::Relaxed);
     AHCI_DMA_PREPARED.store(true, Ordering::Release);
 
@@ -457,6 +480,7 @@ pub fn prepare_dma_resources(
         command_list_physical: frames[0],
         received_fis_physical: frames[1],
         command_table_physical: frames[2],
+        data_buffer_physical: frames[3],
     })
 }
 
