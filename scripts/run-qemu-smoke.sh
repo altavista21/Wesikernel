@@ -86,7 +86,7 @@ timeout --signal=TERM 40s qemu-system-x86_64 \
     -m 512M \
     -cdrom "$iso" \
     -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \
-    -device ide-hd,drive=wesikernel-disk,bus=ide.0 \
+    -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
     -boot d \
     -display none \
     -serial "file:$serial_log" \
@@ -123,6 +123,11 @@ required_markers=(
     "USER TASK FAULT: vector=6"
     "[OK] Ring 3 exception isolation: UD2 task terminated, survivor completed, memory reclaimed"
     "[OK] Ring 3 blocking IPC: receiver blocked, sender woke it, payload and identity verified"
+    "[OK] AHCI command engine:"
+    "[OK] AHCI IDENTIFY DEVICE:"
+    "[OK] AHCI block device registered:"
+    "[OK] AHCI block read: LBA 0"
+    "[OK] AHCI block write/readback:"
 )
 
 for marker in "${required_markers[@]}"; do
