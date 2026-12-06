@@ -581,6 +581,47 @@ fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), A
     Ok(())
 }
 
+/// Restarts a quiescent AHCI port after an ATA command error.
+///
+/// DMA memory is not reused unless the command and active masks are clear,
+/// and both command-engine running bits have been observed clear.
+fn recover_port_engine(
+    window: &AhciRegisterWindow,
+    port: u8,
+) -> Result<(), AhciError> {
+    let port_base = port_register_base(port)?;
+    stop_port_engine(window, port_base)?;
+
+    if read_mmio_register(window, port_base + 0x38)? != 0
+        || read_mmio_register(window, port_base + 0x34)? != 0
+    {
+        return Err(AhciError::PortBusy);
+    }
+
+    let sata_status = read_mmio_register(window, port_base + 0x28)?;
+    if sata_status & 0x0f != 3 || (sata_status >> 8) & 0x0f != 1 {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+
+    write_mmio_register(window, port_base + 0x10, u32::MAX)?;
+    write_mmio_register(window, port_base + 0x30, u32::MAX)?;
+
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command | (1 << 4))?;
+    wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)?;
+
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command | 1)?;
+    wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)?;
+    wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0)?;
+
+    let task_file = read_mmio_register(window, port_base + 0x20)?;
+    if task_file & 1 != 0 {
+        return Err(AhciError::DeviceError);
+    }
+    Ok(())
+}
+
 fn execute_ata_command(
     window: &AhciRegisterWindow,
     port: u8,
@@ -906,9 +947,13 @@ fn transfer_block(
         )
         .is_err()
         {
-            // A timeout or task-file error can leave the command engine state
-            // uncertain. Quarantine this shared DMA slot instead of reusing it.
+            // Block new I/O while recovery proves that DMA has stopped.
             AHCI_IO_READY.store(false, Ordering::Release);
+            if recover_port_engine(&window, port as u8).is_err() {
+                // Never reuse the DMA slot if the engine cannot be proven idle.
+                return Err(crate::block::BlockError::IoFailure);
+            }
+            AHCI_IO_READY.store(true, Ordering::Release);
             return Err(crate::block::BlockError::IoFailure);
         }
 
