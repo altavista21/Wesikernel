@@ -458,7 +458,7 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
     let _ =
-        serial::write_line("[OK] AHCI PCI matcher registered (controller I/O remains disabled)");
+        serial::write_line("[OK] AHCI PCI matcher registered; SATA command I/O is enabled only after DMA validation");
 
     let pci_summary = pci::scan(|device| {
         if ahci::is_ahci_device(&device) {
