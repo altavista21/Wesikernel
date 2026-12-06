@@ -142,7 +142,7 @@ pub extern "C" fn wesikernel_syscall_handler(
                 Err(crate::ipc::IpcError::InvalidChannel)
                 | Err(crate::ipc::IpcError::BufferTooSmall)
                 | Err(crate::ipc::IpcError::DeliveryFailed) => EINVAL,
-                | Err(crate::ipc::IpcError::NoCurrentTask)
+                Err(crate::ipc::IpcError::NoCurrentTask)
                 | Err(crate::ipc::IpcError::WaiterBusy)
                 | Err(crate::ipc::IpcError::WakeFailed) => EAGAIN,
             };
