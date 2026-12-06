@@ -1213,7 +1213,11 @@ fn run_ring3_smoke_test() {
     let mut address_space = match vmm::create_address_space() {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 address-space creation: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 address-space creation: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1225,7 +1229,11 @@ fn run_ring3_smoke_test() {
             halt_forever();
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 code frame allocation: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 code frame allocation: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1236,7 +1244,11 @@ fn run_ring3_smoke_test() {
             halt_forever();
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 status frame allocation: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 status frame allocation: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1247,7 +1259,11 @@ fn run_ring3_smoke_test() {
             halt_forever();
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 stack frame allocation: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 stack frame allocation: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1256,34 +1272,51 @@ fn run_ring3_smoke_test() {
     // success word to its writable data page, then exits through syscall 6.
     let user_program: [u8; 35] = [
         0xb8, 0x00, 0x00, 0x00, 0x00, // mov eax, 0
-        0xcd, 0x80,                   // int 0x80
+        0xcd, 0x80, // int 0x80
         0x48, 0x3d, 0x4b, 0x49, 0x53, 0x57, // cmp rax, 0x5753494b
-        0x75, 0x12,                   // jne failure
+        0x75, 0x12, // jne failure
         0xc7, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00, // status = 1
         0xb8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6
         0xcd, 0x80,                   // int 0x80
-        0x0f, 0x0b,                   // ud2 on failed Ping
+        0x0f, 0x0b, // ud2 on failed Ping
     ];
 
     let code_virtual = match hhdm::physical_range_to_virtual(code_frame, 4096) {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 code HHDM mapping: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 code HHDM mapping: {:?}",
+                error
+            );
             halt_forever();
         }
     };
     // SAFETY: PMM owns this zeroed frame exclusively until it is mapped below.
     unsafe {
-        core::ptr::copy_nonoverlapping(user_program.as_ptr(), code_virtual as *mut u8, user_program.len());
+        core::ptr::copy_nonoverlapping(
+            user_program.as_ptr(),
+            code_virtual as *mut u8,
+            user_program.len(),
+        );
     }
 
     let map_result = unsafe {
-        address_space.map_page(USER_CODE, code_frame, vmm::PageFlags::USER_CODE)
-            .and_then(|()| address_space.map_page(USER_STATUS, status_frame, vmm::PageFlags::USER_DATA))
-            .and_then(|()| address_space.map_page(USER_STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA))
+        address_space
+            .map_page(USER_CODE, code_frame, vmm::PageFlags::USER_CODE)
+            .and_then(|()| {
+                address_space.map_page(USER_STATUS, status_frame, vmm::PageFlags::USER_DATA)
+            })
+            .and_then(|()| {
+                address_space.map_page(USER_STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA)
+            })
     };
     if let Err(error) = map_result {
-        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 user-page mapping: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 user-page mapping: {:?}",
+            error
+        );
         halt_forever();
     }
 
@@ -1292,7 +1325,11 @@ fn run_ring3_smoke_test() {
     } {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 task creation: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 task creation: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1300,11 +1337,19 @@ fn run_ring3_smoke_test() {
     match scheduler::run() {
         Ok(1) => {}
         Ok(completed) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 scheduler completed {} tasks, expected 1", completed);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 scheduler completed {} tasks, expected 1",
+                completed
+            );
             halt_forever();
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 scheduler run: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 scheduler run: {:?}",
+                error
+            );
             halt_forever();
         }
     }
@@ -1312,14 +1357,25 @@ fn run_ring3_smoke_test() {
     let status_virtual = match hhdm::physical_range_to_virtual(status_frame, 4096) {
         Ok(value) => value as *const u32,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 status HHDM mapping: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 status HHDM mapping: {:?}",
+                error
+            );
             halt_forever();
         }
     };
     // SAFETY: The task has exited and the scheduler returned to the kernel address space.
     let status = unsafe { core::ptr::read_volatile(status_virtual) };
-    if status != 1 || !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed) {
-        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 Ping/exit verification failed: status={}, task={:?}", status, scheduler::task_statistics(task_id));
+    if status != 1
+        || !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed)
+    {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 Ping/exit verification failed: status={}, task={:?}",
+            status,
+            scheduler::task_statistics(task_id)
+        );
         halt_forever();
     }
     if scheduler::reap_finished(task_id).is_err() {
@@ -1329,15 +1385,38 @@ fn run_ring3_smoke_test() {
 
     // The task is finished and no CPU is using this private address space.
     let unmap_result = unsafe {
-        address_space.unmap_page(USER_CODE)
-            .and_then(|frame| if frame == code_frame { Ok(()) } else { Err(vmm::VmmError::PhysicalAddressOutOfRange) })
+        address_space
+            .unmap_page(USER_CODE)
+            .and_then(|frame| {
+                if frame == code_frame {
+                    Ok(())
+                } else {
+                    Err(vmm::VmmError::PhysicalAddressOutOfRange)
+                }
+            })
             .and_then(|()| address_space.unmap_page(USER_STATUS))
-            .and_then(|frame| if frame == status_frame { Ok(()) } else { Err(vmm::VmmError::PhysicalAddressOutOfRange) })
+            .and_then(|frame| {
+                if frame == status_frame {
+                    Ok(())
+                } else {
+                    Err(vmm::VmmError::PhysicalAddressOutOfRange)
+                }
+            })
             .and_then(|()| address_space.unmap_page(USER_STACK_PAGE))
-            .and_then(|frame| if frame == stack_frame { Ok(()) } else { Err(vmm::VmmError::PhysicalAddressOutOfRange) })
+            .and_then(|frame| {
+                if frame == stack_frame {
+                    Ok(())
+                } else {
+                    Err(vmm::VmmError::PhysicalAddressOutOfRange)
+                }
+            })
     };
     if let Err(error) = unmap_result {
-        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 user-page cleanup: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 user-page cleanup: {:?}",
+            error
+        );
         halt_forever();
     }
     if unsafe { address_space.destroy() }.is_err()
@@ -1349,9 +1428,8 @@ fn run_ring3_smoke_test() {
         halt_forever();
     }
 
-    let _ = serial::write_line(
-        "[OK] Ring 3 smoke test: CPL3 entry, int 0x80 ping, and exit verified",
-    );
+    let _ =
+        serial::write_line("[OK] Ring 3 smoke test: CPL3 entry, int 0x80 ping, and exit verified");
 }
 
 #[inline]
