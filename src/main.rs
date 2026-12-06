@@ -495,7 +495,8 @@ pub extern "C" fn _start() -> ! {
                                                 && port.device_type == ahci::AhciDeviceType::Sata
                                             {
                                                 dma_preparation_attempted = true;
-                                                match ahci::prepare_dma_resources(&registers, &port) {
+                                                match ahci::prepare_dma_resources(&registers, &port)
+                                                {
                                                     Ok(resources) => {
                                                         let _ = writeln!(
                                                             serial::SerialWriter,
