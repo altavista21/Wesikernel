@@ -443,11 +443,54 @@ pub extern "C" fn _start() -> ! {
                         Ok(window) => {
                             let _ = writeln!(
                                 serial::SerialWriter,
-                                "[OK] AHCI MMIO mapped uncached: physical {:#x}, virtual {:#x}, {} bytes; register access/DMA still disabled",
+                                "[OK] AHCI MMIO mapped uncached: physical {:#x}, virtual {:#x}, {} bytes",
                                 window.physical_base,
                                 window.virtual_base,
                                 window.length
                             );
+                            match ahci::read_registers(&window) {
+                                Ok(registers) => {
+                                    let _ = writeln!(
+                                        serial::SerialWriter,
+                                        "[OK] AHCI HBA: version {}.{}, ports {}, slots {}, 64-bit DMA {}, AHCI enabled {}, PI={:#010x}, connected {}",
+                                        registers.version_major,
+                                        registers.version_minor,
+                                        registers.port_count,
+                                        registers.command_slots,
+                                        registers.supports_64bit_dma,
+                                        registers.ahci_enabled,
+                                        registers.implemented_ports,
+                                        registers.connected_port_count
+                                    );
+                                    if registers.ahci_enabled {
+                                        for port_index in 0..usize::from(registers.port_count) {
+                                            if registers.implemented_ports & (1_u32 << port_index) == 0 {
+                                                continue;
+                                            }
+                                            let port = registers.ports[port_index];
+                                            let _ = writeln!(
+                                                serial::SerialWriter,
+                                                "[AHCI] port {}: DET={}, IPM={}, signature={:#010x}",
+                                                port.port,
+                                                port.sata_status & 0x0f,
+                                                (port.sata_status >> 8) & 0x0f,
+                                                port.signature
+                                            );
+                                        }
+                                    } else {
+                                        let _ = serial::write_line(
+                                            "[WARN] AHCI mode is disabled; port registers were not read",
+                                        );
+                                    }
+                                }
+                                Err(error) => {
+                                    let _ = writeln!(
+                                        serial::SerialWriter,
+                                        "[WARN] AHCI register inspection deferred: {:?}",
+                                        error
+                                    );
+                                }
+                            }
                         }
                         Err(error) => {
                             let _ = writeln!(
