@@ -889,9 +889,7 @@ pub fn initialize_sata_device(
  * test disk. The command cannot write sectors; recovery must complete before
  * the shared DMA buffer is made available again.
  */
-pub fn run_qemu_error_recovery_self_test(
-    device: &AhciSataDeviceInfo,
-) -> Result<(), AhciError> {
+pub fn run_qemu_error_recovery_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
     if !device.is_qemu_test_disk || device.serial != *b"WESIKERNEL-TEST-DISK" {
         return Err(AhciError::UnsupportedDmaDevice);
     }
@@ -912,15 +910,7 @@ pub fn run_qemu_error_recovery_self_test(
         return Err(AhciError::NotMapped);
     }
 
-    let command_result = execute_ata_command(
-        &window,
-        device.port,
-        0xff,
-        0,
-        1,
-        false,
-        512,
-    );
+    let command_result = execute_ata_command(&window, device.port, 0xff, 0, 1, false, 512);
     let expected_device_error = matches!(command_result, Err(AhciError::DeviceError));
 
     if let Err(recovery_error) = recover_port_engine(&window, device.port) {
