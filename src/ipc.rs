@@ -49,6 +49,9 @@ pub enum IpcError {
     QueueFull,
     BufferTooSmall,
     DeliveryFailed,
+    NoCurrentTask,
+    WaiterBusy,
+    WakeFailed,
 }
 
 struct Queue {
@@ -56,6 +59,7 @@ struct Queue {
     head: usize,
     tail: usize,
     length: usize,
+    waiter: Option<crate::scheduler::TaskId>,
 }
 
 impl Queue {
@@ -65,6 +69,7 @@ impl Queue {
             head: 0,
             tail: 0,
             length: 0,
+            waiter: None,
         }
     }
 
@@ -145,9 +150,18 @@ impl Channel {
     }
 
     fn send(&self, message: Message) -> Result<(), IpcError> {
-        let _guard = self.lock();
-        // SAFETY: The guard provides exclusive access to the queue.
-        unsafe { (&mut *self.queue.get()).push(message) }
+        let waiter = {
+            let _guard = self.lock();
+            // SAFETY: The guard provides exclusive access to the queue.
+            let queue = unsafe { &mut *self.queue.get() };
+            queue.push(message)?;
+            queue.waiter.take()
+        };
+
+        if let Some(task_id) = waiter {
+            crate::scheduler::wake(task_id).map_err(|_| IpcError::WakeFailed)?;
+        }
+        Ok(())
     }
 
     fn receive(&self) -> Option<Message> {
@@ -238,6 +252,53 @@ pub fn receive_limited(
     }
     let channel = CHANNELS.get(channel_id.0).ok_or(IpcError::InvalidChannel)?;
     channel.receive_limited(maximum_length)
+}
+
+/// Waits for a message without losing a wakeup between checking the queue
+/// and blocking. Only one blocked receiver per channel is supported.
+pub fn receive_blocking_with(
+    channel_id: ChannelId,
+    maximum_length: usize,
+    deliver: impl Fn(&Message) -> bool,
+) -> Result<Message, IpcError> {
+    if maximum_length > MAX_MESSAGE_SIZE {
+        return Err(IpcError::MessageTooLarge);
+    }
+    let channel = CHANNELS.get(channel_id.0).ok_or(IpcError::InvalidChannel)?;
+
+    loop {
+        let guard = channel.lock();
+        // SAFETY: The guard provides exclusive access to the queue.
+        let queue = unsafe { &mut *channel.queue.get() };
+        if queue.length != 0 {
+            let message = queue.messages[queue.head]
+                .as_ref()
+                .ok_or(IpcError::InvalidChannel)?;
+            if message.length > maximum_length {
+                return Err(IpcError::BufferTooSmall);
+            }
+            if !deliver(message) {
+                return Err(IpcError::DeliveryFailed);
+            }
+            return queue.pop().ok_or(IpcError::InvalidChannel);
+        }
+
+        let task_id = crate::scheduler::current_task_id().ok_or(IpcError::NoCurrentTask)?;
+        if queue.waiter.is_some() {
+            return Err(IpcError::WaiterBusy);
+        }
+        queue.waiter = Some(task_id);
+
+        if crate::scheduler::block_current_with(|| drop(guard)).is_err() {
+            let _guard = channel.lock();
+            // SAFETY: The guard provides exclusive access to the queue.
+            let queue = unsafe { &mut *channel.queue.get() };
+            if queue.waiter == Some(task_id) {
+                queue.waiter = None;
+            }
+            return Err(IpcError::NoCurrentTask);
+        }
+    }
 }
 
 /// Delivers the oldest message before dequeueing it. Failed delivery preserves the message.
