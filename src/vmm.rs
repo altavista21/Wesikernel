@@ -275,6 +275,7 @@ impl AddressSpace {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct PageFlags {
     pub writable: bool,
     pub user_accessible: bool,
