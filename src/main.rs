@@ -477,11 +477,17 @@ pub extern "C" fn _start() -> ! {
                                             let port = registers.ports[port_index];
                                             let _ = writeln!(
                                                 serial::SerialWriter,
-                                                "[AHCI] port {}: DET={}, IPM={}, signature={:#010x}",
+                                                "[AHCI] port {}: DET={}, IPM={}, device={:?}, CMD={:#010x}, TFD={:#010x}, IS={:#010x}, SERR={:#010x}, SACT={:#010x}, CI={:#010x}",
                                                 port.port,
                                                 port.sata_status & 0x0f,
                                                 (port.sata_status >> 8) & 0x0f,
-                                                port.signature
+                                                port.device_type,
+                                                port.command,
+                                                port.task_file_data,
+                                                port.interrupt_status,
+                                                port.sata_error,
+                                                port.sata_active,
+                                                port.command_issue
                                             );
                                         }
                                     } else {
