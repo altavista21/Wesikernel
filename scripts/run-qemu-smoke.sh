@@ -121,7 +121,8 @@ required_markers=(
     "[OK] Ring 3 syscall suite: ABI, errno, inline IPC, user-copy IPC, and exit verified"
     "[OK] Ring 3 IPC process test: separate address spaces, payload, sender identity verified"
     "USER TASK FAULT: vector=6"
-    "[OK] Ring 3 exception isolation: UD2 task terminated, survivor completed, memory reclaimed"
+    "[OK] Ring 3 exception isolation: UD2 task terminated, survivor completed, memory reclaimed",
+    "[OK] Ring 3 blocking IPC: receiver blocked, sender woke it, payload and identity verified"
 )
 
 for marker in "${required_markers[@]}"; do
