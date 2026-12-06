@@ -1753,21 +1753,29 @@ fn run_ring3_exception_isolation_test() {
 
     const FAULT_PROGRAM: [u8; 2] = [0x0f, 0x0b];
     const SURVIVOR_PROGRAM: [u8; 18] = [
-        0xc7, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x01, 0x00,
-        0x00, 0x00, 0xb8, 0x06, 0x00, 0x00, 0x00, 0xcd, 0x80,
+        0xc7, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00, 0xb8, 0x06, 0x00, 0x00,
+        0x00, 0xcd, 0x80,
     ];
 
     let mut fault_space = match vmm::create_address_space() {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 fault address space: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 fault address space: {:?}",
+                error
+            );
             halt_forever();
         }
     };
     let mut survivor_space = match vmm::create_address_space() {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 survivor address space: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 survivor address space: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1784,21 +1792,35 @@ fn run_ring3_exception_isolation_test() {
     let fault_map = unsafe {
         fault_space
             .map_page(USER_CODE, fault_code, vmm::PageFlags::USER_CODE)
-            .and_then(|()| fault_space.map_page(USER_STACK_PAGE, fault_stack, vmm::PageFlags::USER_DATA))
+            .and_then(|()| {
+                fault_space.map_page(USER_STACK_PAGE, fault_stack, vmm::PageFlags::USER_DATA)
+            })
     };
     if let Err(error) = fault_map {
-        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 fault mappings: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 fault mappings: {:?}",
+            error
+        );
         halt_forever();
     }
 
     let survivor_map = unsafe {
         survivor_space
             .map_page(USER_CODE, survivor_code, vmm::PageFlags::USER_CODE)
-            .and_then(|()| survivor_space.map_page(USER_STATUS, survivor_data, vmm::PageFlags::USER_DATA))
-            .and_then(|()| survivor_space.map_page(USER_STACK_PAGE, survivor_stack, vmm::PageFlags::USER_DATA))
+            .and_then(|()| {
+                survivor_space.map_page(USER_STATUS, survivor_data, vmm::PageFlags::USER_DATA)
+            })
+            .and_then(|()| {
+                survivor_space.map_page(USER_STACK_PAGE, survivor_stack, vmm::PageFlags::USER_DATA)
+            })
     };
     if let Err(error) = survivor_map {
-        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 survivor mappings: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 survivor mappings: {:?}",
+            error
+        );
         halt_forever();
     }
 
@@ -1808,7 +1830,11 @@ fn run_ring3_exception_isolation_test() {
     } {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 fault task: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 fault task: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1817,7 +1843,11 @@ fn run_ring3_exception_isolation_test() {
     } {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 survivor task: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 survivor task: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1833,7 +1863,11 @@ fn run_ring3_exception_isolation_test() {
             halt_forever();
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 exception scheduler: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 exception scheduler: {:?}",
+                error
+            );
             halt_forever();
         }
     }
@@ -1841,7 +1875,11 @@ fn run_ring3_exception_isolation_test() {
     let survivor_status_virtual = match hhdm::physical_range_to_virtual(survivor_data, 4096) {
         Ok(value) => value as *const u32,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 survivor status HHDM: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 survivor status HHDM: {:?}",
+                error
+            );
             halt_forever();
         }
     };
