@@ -112,6 +112,7 @@ pub struct AhciRegisters {
     pub command_slots: u8,
     pub supports_64bit_dma: bool,
     pub ahci_enabled: bool,
+    pub bios_owned: bool,
     pub implemented_port_count: u8,
     pub connected_port_count: u8,
     pub ports: [AhciPortInfo; MAX_AHCI_PORTS],
@@ -164,8 +165,9 @@ pub fn read_registers(window: &AhciRegisterWindow) -> Result<AhciRegisters, Ahci
     let mut implemented_port_count = 0_u8;
     let mut connected_port_count = 0_u8;
     let ahci_enabled = global_control & (1 << 31) != 0;
+    let bios_owned = bios_handoff.is_some_and(|value| value & 1 != 0);
 
-    if ahci_enabled {
+    if ahci_enabled && !bios_owned {
         for port_index in 0..port_count {
             let port_bit = 1_u32 << port_index;
             if implemented_ports & port_bit == 0 {
@@ -203,6 +205,7 @@ pub fn read_registers(window: &AhciRegisterWindow) -> Result<AhciRegisters, Ahci
         command_slots,
         supports_64bit_dma: capability & (1 << 31) != 0,
         ahci_enabled,
+        bios_owned,
         implemented_port_count,
         connected_port_count,
         ports,
