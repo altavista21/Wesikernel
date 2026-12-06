@@ -392,7 +392,7 @@ pub fn prepare_dma_resources(
 
     if !registers.supports_64bit_dma
         && frames.iter().any(|physical| {
-            physical >= AHCI_DMA_ADDRESS_LIMIT_32
+            *physical >= AHCI_DMA_ADDRESS_LIMIT_32
                 || physical
                     .checked_add(AHCI_DMA_PAGE_SIZE)
                     .is_none_or(|end| end > AHCI_DMA_ADDRESS_LIMIT_32)
