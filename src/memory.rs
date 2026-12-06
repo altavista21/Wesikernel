@@ -144,7 +144,6 @@ pub fn validate_physical_range(physical_base: u64, length: u64) -> Result<(), Me
     Ok(())
 }
 
-
 /// Validates that a physical range is suitable for device MMIO mapping.
 ///
 /// A fully described range must be reserved or reserved-mapped memory. A range
