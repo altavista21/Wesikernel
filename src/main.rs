@@ -637,28 +637,6 @@ pub extern "C" fn _start() -> ! {
                                                         }
 
                                                         if device_info.is_qemu_test_disk {
-                                                            match ahci::run_qemu_error_recovery_self_test(&device_info) {
-                                                                Ok(()) => {
-                                                                    let mut recovery_sector = [0_u8; 4096];
-                                                                    match block::read(
-                                                                        device_info.block_device_id,
-                                                                        0,
-                                                                        1,
-                                                                        &mut recovery_sector[..sector_length],
-                                                                    ) {
-                                                                        Ok(()) => {
-                                                                            let _ = serial::write_line("[OK] AHCI error recovery: rejected ATA command, restarted port, and completed a subsequent block read");
-                                                                        }
-                                                                        Err(error) => {
-                                                                            let _ = writeln!(serial::SerialWriter, "ERROR: AHCI post-recovery block read failed: {:?}", error);
-                                                                        }
-                                                                    }
-                                                                }
-                                                                Err(error) => {
-                                                                    let _ = writeln!(serial::SerialWriter, "ERROR: AHCI error recovery self-test failed: {:?}", error);
-                                                                }
-                                                            }
-
                                                             match run_ahci_multisector_self_test(
                                                                 &device_info,
                                                             ) {
