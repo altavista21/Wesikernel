@@ -1222,7 +1222,7 @@ fn run_ring3_smoke_test() {
         }
     };
 
-    let code_frame = match pmm::allocate_zeroed_frame() {
+    let code_frame = match pmm::allocate_zeroed_frame_below(u64::MAX) {
         Ok(Some(frame)) => frame,
         Ok(None) => {
             let _ = serial::write_line("ERROR: Ring 3 code frame allocation failed");
@@ -1237,7 +1237,7 @@ fn run_ring3_smoke_test() {
             halt_forever();
         }
     };
-    let status_frame = match pmm::allocate_zeroed_frame() {
+    let status_frame = match pmm::allocate_zeroed_frame_below(u64::MAX) {
         Ok(Some(frame)) => frame,
         Ok(None) => {
             let _ = serial::write_line("ERROR: Ring 3 status frame allocation failed");
@@ -1252,7 +1252,7 @@ fn run_ring3_smoke_test() {
             halt_forever();
         }
     };
-    let stack_frame = match pmm::allocate_zeroed_frame() {
+    let stack_frame = match pmm::allocate_zeroed_frame_below(u64::MAX) {
         Ok(Some(frame)) => frame,
         Ok(None) => {
             let _ = serial::write_line("ERROR: Ring 3 stack frame allocation failed");
