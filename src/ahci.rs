@@ -66,7 +66,8 @@ pub struct AhciRegisterWindow {
 impl AhciRegisterWindow {
     /// Returns the virtual address of one 32-bit register within the mapped aperture.
     pub fn register_address(&self, offset: u64) -> Result<u64, AhciError> {
-        if offset & 3 != 0 || offset.checked_add(4).ok_or(AhciError::AddressOverflow)? > self.length {
+        if offset & 3 != 0 || offset.checked_add(4).ok_or(AhciError::AddressOverflow)? > self.length
+        {
             return Err(AhciError::AddressOverflow);
         }
         self.virtual_base
@@ -184,7 +185,10 @@ pub fn map_registers(
         let virtual_page = AHCI_MMIO_VIRTUAL_BASE
             .checked_add(page_index * PAGE_SIZE)
             .ok_or(AhciError::AddressOverflow)?;
-        if vmm::translate(virtual_page).map_err(AhciError::Vmm)?.is_some() {
+        if vmm::translate(virtual_page)
+            .map_err(AhciError::Vmm)?
+            .is_some()
+        {
             return Err(AhciError::VirtualAddressConflict);
         }
     }
