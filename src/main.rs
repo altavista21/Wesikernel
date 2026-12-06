@@ -41,6 +41,66 @@ static SCHEDULER_WAKER_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
 static mut SCHEDULER_BLOCKED_TASK_ID: Option<scheduler::TaskId> = None;
 static SCHEDULER_AP_STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
+fn run_ahci_block_rw_self_test(
+    device: &ahci::AhciSataDeviceInfo,
+) -> Result<u64, block::BlockError> {
+    if !device.is_qemu_test_disk || device.sector_count == 0 {
+        return Err(block::BlockError::InvalidDevice);
+    }
+
+    let lba = device.sector_count - 1;
+    let length = device.sector_size as usize;
+    let mut original = [0_u8; 4096];
+    block::read(
+        device.block_device_id,
+        lba,
+        1,
+        &mut original[..length],
+    )?;
+
+    let mut pattern = [0_u8; 4096];
+    for (index, byte) in pattern[..length].iter_mut().enumerate() {
+        *byte = (index as u8).wrapping_mul(37).wrapping_add(0x5a);
+    }
+
+    let write_result = block::write(
+        device.block_device_id,
+        lba,
+        1,
+        &pattern[..length],
+    );
+    let mut readback = [0_u8; 4096];
+    let readback_result = block::read(
+        device.block_device_id,
+        lba,
+        1,
+        &mut readback[..length],
+    );
+    let data_matches = write_result.is_ok()
+        && readback_result.is_ok()
+        && readback[..length] == pattern[..length];
+
+    // Always attempt restoration after the test write, even if verification fails.
+    block::write(
+        device.block_device_id,
+        lba,
+        1,
+        &original[..length],
+    )?;
+    let mut restored = [0_u8; 4096];
+    block::read(
+        device.block_device_id,
+        lba,
+        1,
+        &mut restored[..length],
+    )?;
+    if !data_matches || restored[..length] != original[..length] {
+        return Err(block::BlockError::IoFailure);
+    }
+
+    Ok(lba)
+}
+
 fn scheduler_test_task_ap1() {
     SCHEDULER_AP_STEPS[0].fetch_add(1, Ordering::Release);
 }
@@ -495,22 +555,81 @@ pub extern "C" fn _start() -> ! {
                                                 && port.device_type == ahci::AhciDeviceType::Sata
                                             {
                                                 dma_preparation_attempted = true;
-                                                match ahci::prepare_dma_resources(&registers, &port)
-                                                {
-                                                    Ok(resources) => {
+                                                match ahci::initialize_sata_device(
+                                                    &controller,
+                                                    &window,
+                                                    &registers,
+                                                    &port,
+                                                ) {
+                                                    Ok(device_info) => {
                                                         let _ = writeln!(
                                                             serial::SerialWriter,
-                                                            "[OK] AHCI DMA memory prepared for port {}: CLB={:#x}, FB={:#x}, CTBA={:#x}; controller DMA remains disabled",
-                                                            resources.port,
-                                                            resources.command_list_physical,
-                                                            resources.received_fis_physical,
-                                                            resources.command_table_physical
+                                                            "[OK] AHCI command engine: port {}, CLB={:#x}, FB={:#x}, CTBA={:#x}, DMA buffer={:#x}",
+                                                            device_info.port,
+                                                            device_info.dma.command_list_physical,
+                                                            device_info.dma.received_fis_physical,
+                                                            device_info.dma.command_table_physical,
+                                                            device_info.dma.data_buffer_physical
                                                         );
+                                                        let _ = writeln!(
+                                                            serial::SerialWriter,
+                                                            "[OK] AHCI IDENTIFY DEVICE: {} sectors, {} bytes/sector, serial={:?}",
+                                                            device_info.sector_count,
+                                                            device_info.sector_size,
+                                                            device_info.serial
+                                                        );
+                                                        let _ = writeln!(
+                                                            serial::SerialWriter,
+                                                            "[OK] AHCI block device registered: id {}, {} sectors",
+                                                            device_info.block_device_id,
+                                                            device_info.sector_count
+                                                        );
+
+                                                        let mut sector = [0_u8; 4096];
+                                                        let sector_length = device_info.sector_size as usize;
+                                                        match block::read(
+                                                            device_info.block_device_id,
+                                                            0,
+                                                            1,
+                                                            &mut sector[..sector_length],
+                                                        ) {
+                                                            Ok(()) => {
+                                                                let _ = serial::write_line(
+                                                                    "[OK] AHCI block read: LBA 0, one sector transferred",
+                                                                );
+                                                            }
+                                                            Err(error) => {
+                                                                let _ = writeln!(
+                                                                    serial::SerialWriter,
+                                                                    "[WARN] AHCI block read self-check failed: {:?}",
+                                                                    error
+                                                                );
+                                                            }
+                                                        }
+
+                                                        if device_info.is_qemu_test_disk {
+                                                            match run_ahci_block_rw_self_test(&device_info) {
+                                                                Ok(lba) => {
+                                                                    let _ = writeln!(
+                                                                        serial::SerialWriter,
+                                                                        "[OK] AHCI block write/readback: LBA {}, data verified and original sector restored",
+                                                                        lba
+                                                                    );
+                                                                }
+                                                                Err(error) => {
+                                                                    let _ = writeln!(
+                                                                        serial::SerialWriter,
+                                                                        "[WARN] AHCI block write/readback self-check failed: {:?}",
+                                                                        error
+                                                                    );
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                     Err(error) => {
                                                         let _ = writeln!(
                                                             serial::SerialWriter,
-                                                            "[WARN] AHCI DMA memory preparation deferred safely: {:?}",
+                                                            "[WARN] AHCI command engine or SATA initialization deferred safely: {:?}",
                                                             error
                                                         );
                                                     }
