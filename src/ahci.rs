@@ -84,10 +84,27 @@ impl AhciRegisterWindow {
 pub const MAX_AHCI_PORTS: usize = 32;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AhciDeviceType {
+    None,
+    Sata,
+    Satapi,
+    EnclosureManagement,
+    PortMultiplier,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AhciPortInfo {
     pub port: u8,
     pub sata_status: u32,
     pub signature: u32,
+    pub command: u32,
+    pub task_file_data: u32,
+    pub interrupt_status: u32,
+    pub sata_error: u32,
+    pub sata_active: u32,
+    pub command_issue: u32,
+    pub device_type: AhciDeviceType,
 }
 
 impl AhciPortInfo {
@@ -95,6 +112,13 @@ impl AhciPortInfo {
         port: 0,
         sata_status: 0,
         signature: 0,
+        command: 0,
+        task_file_data: 0,
+        interrupt_status: 0,
+        sata_error: 0,
+        sata_active: 0,
+        command_issue: 0,
+        device_type: AhciDeviceType::None,
     };
 }
 
@@ -177,8 +201,15 @@ pub fn read_registers(window: &AhciRegisterWindow) -> Result<AhciRegisters, Ahci
             let port_base = 0x100_u64
                 .checked_add(u64::from(port_index) * 0x80)
                 .ok_or(AhciError::AddressOverflow)?;
+            let command = read_mmio_register(window, port_base + 0x18)?;
+            let task_file_data = read_mmio_register(window, port_base + 0x20)?;
             let signature = read_mmio_register(window, port_base + 0x24)?;
             let sata_status = read_mmio_register(window, port_base + 0x28)?;
+            let interrupt_status = read_mmio_register(window, port_base + 0x10)?;
+            let sata_error = read_mmio_register(window, port_base + 0x30)?;
+            let sata_active = read_mmio_register(window, port_base + 0x34)?;
+            let command_issue = read_mmio_register(window, port_base + 0x38)?;
+            let device_type = classify_device(signature, sata_status);
 
             if sata_status & 0x0f == 3 {
                 connected_port_count += 1;
@@ -187,6 +218,13 @@ pub fn read_registers(window: &AhciRegisterWindow) -> Result<AhciRegisters, Ahci
                 port: port_index,
                 sata_status,
                 signature,
+                command,
+                task_file_data,
+                interrupt_status,
+                sata_error,
+                sata_active,
+                command_issue,
+                device_type,
             };
             implemented_port_count += 1;
         }
@@ -210,6 +248,21 @@ pub fn read_registers(window: &AhciRegisterWindow) -> Result<AhciRegisters, Ahci
         connected_port_count,
         ports,
     })
+}
+
+/// Classifies a port using its signature and current SATA link state.
+fn classify_device(signature: u32, sata_status: u32) -> AhciDeviceType {
+    if sata_status & 0x0f != 3 {
+        return AhciDeviceType::None;
+    }
+
+    match signature {
+        0x0000_0101 => AhciDeviceType::Sata,
+        0xeb14_0101 => AhciDeviceType::Satapi,
+        0xc33c_0101 => AhciDeviceType::EnclosureManagement,
+        0x9669_0101 => AhciDeviceType::PortMultiplier,
+        _ => AhciDeviceType::Unknown,
+    }
 }
 
 fn read_mmio_register(window: &AhciRegisterWindow, offset: u64) -> Result<u32, AhciError> {
