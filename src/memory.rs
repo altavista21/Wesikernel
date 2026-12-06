@@ -8,6 +8,7 @@ const LIMINE_MEMORY_MAP_REQUEST_ID: [u64; 4] = [
 ];
 
 const LIMINE_MEMMAP_USABLE: u64 = 0;
+const LIMINE_MEMMAP_RESERVED: u64 = 1;
 const LIMINE_MEMMAP_ACPI_RECLAIMABLE: u64 = 2;
 const LIMINE_MEMMAP_ACPI_NVS: u64 = 3;
 const LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE: u64 = 5;
@@ -140,6 +141,55 @@ pub fn validate_physical_range(physical_base: u64, length: u64) -> Result<(), Me
         return Err(MemoryMapError::EmptyRegion);
     }
 
+    Ok(())
+}
+
+
+/// Validates that a physical range is suitable for device MMIO mapping.
+///
+/// A fully described range must be reserved or reserved-mapped memory. A range
+/// not described by the firmware map is accepted as an external MMIO aperture,
+/// but any partial overlap or overlap with RAM/ACPI/bad memory is rejected.
+pub fn validate_mmio_range(physical_base: u64, length: u64) -> Result<(), MemoryMapError> {
+    if length == 0 {
+        return Err(MemoryMapError::EmptyRange);
+    }
+
+    let range_end = physical_base
+        .checked_add(length)
+        .ok_or(MemoryMapError::RangeOverflow)?;
+    let count = entry_count()?;
+    let mut contained = false;
+
+    for index in 0..count {
+        let region = entry(index)?;
+        if region.length == 0 {
+            return Err(MemoryMapError::EmptyRegion);
+        }
+        let region_end = region
+            .base
+            .checked_add(region.length)
+            .ok_or(MemoryMapError::AddressOverflow)?;
+
+        let overlaps = physical_base < region_end && range_end > region.base;
+        if !overlaps {
+            continue;
+        }
+
+        if physical_base >= region.base && range_end <= region_end {
+            if region.entry_type == LIMINE_MEMMAP_RESERVED
+                || region.entry_type == LIMINE_MEMMAP_RESERVED_MAPPED
+            {
+                contained = true;
+                continue;
+            }
+            return Err(MemoryMapError::RangeNotMapped);
+        }
+
+        return Err(MemoryMapError::RangeNotDescribed);
+    }
+
+    let _ = contained;
     Ok(())
 }
 
