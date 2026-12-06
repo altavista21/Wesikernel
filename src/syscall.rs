@@ -142,6 +142,9 @@ pub extern "C" fn wesikernel_syscall_handler(
                 Err(crate::ipc::IpcError::InvalidChannel)
                 | Err(crate::ipc::IpcError::BufferTooSmall)
                 | Err(crate::ipc::IpcError::DeliveryFailed) => EINVAL,
+                | Err(crate::ipc::IpcError::NoCurrentTask)
+                | Err(crate::ipc::IpcError::WaiterBusy)
+                | Err(crate::ipc::IpcError::WakeFailed) => EAGAIN,
             };
         }
         SYSCALL_IPC_SEND_USER => {
@@ -193,7 +196,10 @@ pub extern "C" fn wesikernel_syscall_handler(
             }
             saved.rax = match crate::ipc::send(channel, sender, &payload[..length]) {
                 Ok(()) => 0,
-                Err(crate::ipc::IpcError::QueueFull) => EAGAIN,
+                Err(crate::ipc::IpcError::QueueFull)
+                | Err(crate::ipc::IpcError::NoCurrentTask)
+                | Err(crate::ipc::IpcError::WaiterBusy)
+                | Err(crate::ipc::IpcError::WakeFailed) => EAGAIN,
                 Err(crate::ipc::IpcError::MessageTooLarge) => EMSGSIZE,
                 Err(_) => EINVAL,
             };
