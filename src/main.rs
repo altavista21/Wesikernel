@@ -468,6 +468,7 @@ pub extern "C" fn _start() -> ! {
                                             "[WARN] AHCI BIOS ownership is active; port registers were not read",
                                         );
                                     } else if registers.ahci_enabled {
+                                        let mut dma_preparation_attempted = false;
                                         for port_index in 0..usize::from(registers.port_count) {
                                             if registers.implemented_ports & (1_u32 << port_index)
                                                 == 0
@@ -489,6 +490,31 @@ pub extern "C" fn _start() -> ! {
                                                 port.sata_active,
                                                 port.command_issue
                                             );
+
+                                            if !dma_preparation_attempted
+                                                && port.device_type == ahci::AhciDeviceType::Sata
+                                            {
+                                                dma_preparation_attempted = true;
+                                                match ahci::prepare_dma_resources(&registers, &port) {
+                                                    Ok(resources) => {
+                                                        let _ = writeln!(
+                                                            serial::SerialWriter,
+                                                            "[OK] AHCI DMA memory prepared for port {}: CLB={:#x}, FB={:#x}, CTBA={:#x}; controller DMA remains disabled",
+                                                            resources.port,
+                                                            resources.command_list_physical,
+                                                            resources.received_fis_physical,
+                                                            resources.command_table_physical
+                                                        );
+                                                    }
+                                                    Err(error) => {
+                                                        let _ = writeln!(
+                                                            serial::SerialWriter,
+                                                            "[WARN] AHCI DMA memory preparation deferred safely: {:?}",
+                                                            error
+                                                        );
+                                                    }
+                                                }
+                                            }
                                         }
                                     } else {
                                         let _ = serial::write_line(
