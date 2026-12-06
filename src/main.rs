@@ -1277,7 +1277,7 @@ fn run_ring3_smoke_test() {
         0x75, 0x12, // jne failure
         0xc7, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00, // status = 1
         0xb8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6
-        0xcd, 0x80,                   // int 0x80
+        0xcd, 0x80, // int 0x80
         0x0f, 0x0b, // ud2 on failed Ping
     ];
 
@@ -1367,8 +1367,7 @@ fn run_ring3_smoke_test() {
     };
     // SAFETY: The task has exited and the scheduler returned to the kernel address space.
     let status = unsafe { core::ptr::read_volatile(status_virtual) };
-    if status != 1
-        || !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed)
+    if status != 1 || !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed)
     {
         let _ = writeln!(
             serial::SerialWriter,
