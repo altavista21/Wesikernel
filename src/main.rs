@@ -1201,6 +1201,7 @@ pub extern "C" fn _start() -> ! {
     }
 
     run_ring3_smoke_test();
+    run_ring3_ipc_process_test();
     halt_forever()
 }
 
@@ -1451,6 +1452,261 @@ fn run_ring3_smoke_test() {
 
     let _ = serial::write_line(
         "[OK] Ring 3 syscall suite: ABI, errno, inline IPC, user-copy IPC, and exit verified",
+    );
+}
+
+
+fn allocate_ring3_test_frame(label: &str) -> u64 {
+    match pmm::allocate_zeroed_frame_below(u64::MAX) {
+        Ok(Some(frame)) => frame,
+        Ok(None) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 {} frame allocation failed", label);
+            halt_forever();
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 {} frame allocation: {:?}",
+                label,
+                error
+            );
+            halt_forever();
+        }
+    }
+}
+
+fn write_ring3_test_program(frame: u64, program: &[u8], label: &str) {
+    let virtual_address = match hhdm::physical_range_to_virtual(frame, 4096) {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 {} HHDM mapping: {:?}",
+                label,
+                error
+            );
+            halt_forever();
+        }
+    };
+    // SAFETY: The frame is exclusively allocated and remains owned by this test.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            program.as_ptr(),
+            virtual_address as *mut u8,
+            program.len(),
+        );
+    }
+}
+
+fn unmap_ring3_test_page(
+    address_space: &vmm::AddressSpace,
+    virtual_address: u64,
+    expected_frame: u64,
+) {
+    let actual_frame = match unsafe { address_space.unmap_page(virtual_address) } {
+        Ok(frame) => frame,
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 IPC unmap at {:#x}: {:?}",
+                virtual_address,
+                error
+            );
+            halt_forever();
+        }
+    };
+    if actual_frame != expected_frame {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 IPC frame mismatch at {:#x}",
+            virtual_address
+        );
+        halt_forever();
+    }
+}
+
+fn run_ring3_ipc_process_test() {
+    const USER_CODE: u64 = 0x0040_0000;
+    const USER_DATA: u64 = 0x0050_0000;
+    const USER_STACK_PAGE: u64 = 0x007f_f000;
+    const USER_STACK_TOP: u64 = 0x0080_0000;
+
+    const SENDER_PROGRAM: [u8; 61] = [
+        0xc6, 0x04, 0x25, 0x10, 0x00, 0x50, 0x00, 0xa7, 0xb8, 0x04, 0x00, 0x00, 0x00, 0xbf, 0x01,
+        0x00, 0x00, 0x00, 0xbe, 0x10, 0x00, 0x50, 0x00, 0xba, 0x01, 0x00, 0x00, 0x00, 0xcd, 0x80,
+        0x3d, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x85, 0x12, 0x00, 0x00, 0x00, 0xc7, 0x04, 0x25, 0x00,
+        0x00, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00, 0xb8, 0x06, 0x00, 0x00, 0x00, 0xcd, 0x80, 0x0f,
+        0x0b,
+    ];
+    const RECEIVER_PROGRAM: [u8; 85] = [
+        0xb8, 0x05, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00, 0xbe, 0x10, 0x00, 0x50, 0x00,
+        0xba, 0x40, 0x00, 0x00, 0x00, 0xcd, 0x80, 0x3d, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x85, 0x32,
+        0x00, 0x00, 0x00, 0x48, 0x83, 0xfa, 0x01, 0x0f, 0x85, 0x28, 0x00, 0x00, 0x00, 0x80, 0x3c,
+        0x25, 0x10, 0x00, 0x50, 0x00, 0xa7, 0x0f, 0x85, 0x1a, 0x00, 0x00, 0x00, 0x48, 0x89, 0x34,
+        0x25, 0x20, 0x00, 0x50, 0x00, 0xc7, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0xb8, 0x06, 0x00, 0x00, 0x00, 0xcd, 0x80, 0x0f, 0x0b,
+    ];
+
+    let mut sender_space = match vmm::create_address_space() {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC sender address space: {:?}", error);
+            halt_forever();
+        }
+    };
+    let mut receiver_space = match vmm::create_address_space() {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC receiver address space: {:?}", error);
+            halt_forever();
+        }
+    };
+
+    let sender_code = allocate_ring3_test_frame("sender code");
+    let sender_data = allocate_ring3_test_frame("sender data");
+    let sender_stack = allocate_ring3_test_frame("sender stack");
+    let receiver_code = allocate_ring3_test_frame("receiver code");
+    let receiver_data = allocate_ring3_test_frame("receiver data");
+    let receiver_stack = allocate_ring3_test_frame("receiver stack");
+
+    write_ring3_test_program(sender_code, &SENDER_PROGRAM, "sender code");
+    write_ring3_test_program(receiver_code, &RECEIVER_PROGRAM, "receiver code");
+
+    let sender_map = unsafe {
+        sender_space
+            .map_page(USER_CODE, sender_code, vmm::PageFlags::USER_CODE)
+            .and_then(|()| sender_space.map_page(USER_DATA, sender_data, vmm::PageFlags::USER_DATA))
+            .and_then(|()| {
+                sender_space.map_page(USER_STACK_PAGE, sender_stack, vmm::PageFlags::USER_DATA)
+            })
+    };
+    if let Err(error) = sender_map {
+        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC sender mappings: {:?}", error);
+        halt_forever();
+    }
+
+    let receiver_map = unsafe {
+        receiver_space
+            .map_page(USER_CODE, receiver_code, vmm::PageFlags::USER_CODE)
+            .and_then(|()| {
+                receiver_space.map_page(USER_DATA, receiver_data, vmm::PageFlags::USER_DATA)
+            })
+            .and_then(|()| {
+                receiver_space.map_page(USER_STACK_PAGE, receiver_stack, vmm::PageFlags::USER_DATA)
+            })
+    };
+    if let Err(error) = receiver_map {
+        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC receiver mappings: {:?}", error);
+        halt_forever();
+    }
+
+    // FIFO dispatch is deliberate: the sender queues a message and exits
+    // before the receiver runs in its separate address space.
+    let sender_task = match unsafe {
+        scheduler::spawn_user_in_address_space(USER_CODE, USER_STACK_TOP, &sender_space)
+    } {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC sender task: {:?}", error);
+            halt_forever();
+        }
+    };
+    let receiver_task = match unsafe {
+        scheduler::spawn_user_in_address_space(USER_CODE, USER_STACK_TOP, &receiver_space)
+    } {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC receiver task: {:?}", error);
+            halt_forever();
+        }
+    };
+
+    match scheduler::run() {
+        Ok(2) => {}
+        Ok(completed) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 IPC completed {} tasks, expected 2",
+                completed
+            );
+            halt_forever();
+        }
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC scheduler: {:?}", error);
+            halt_forever();
+        }
+    }
+
+    let sender_data_virtual = match hhdm::physical_range_to_virtual(sender_data, 4096) {
+        Ok(value) => value as *const u32,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC sender data HHDM: {:?}", error);
+            halt_forever();
+        }
+    };
+    let receiver_data_virtual = match hhdm::physical_range_to_virtual(receiver_data, 4096) {
+        Ok(value) => value as *const u8,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC receiver data HHDM: {:?}", error);
+            halt_forever();
+        }
+    };
+
+    // SAFETY: Both tasks have exited, so neither private address space is active.
+    let sender_status = unsafe { core::ptr::read_volatile(sender_data_virtual) };
+    let receiver_status = unsafe { core::ptr::read_volatile(receiver_data_virtual.cast::<u32>()) };
+    let received_sender = unsafe {
+        core::ptr::read_volatile(receiver_data_virtual.add(32).cast::<u64>())
+    };
+    let received_payload = unsafe { core::ptr::read_volatile(receiver_data_virtual.add(16)) };
+    if sender_status != 1
+        || receiver_status != 1
+        || received_sender != sender_task.as_u64()
+        || received_payload != 0xa7
+        || !matches!(scheduler::task_statistics(sender_task), Some(stats) if stats.completed)
+        || !matches!(scheduler::task_statistics(receiver_task), Some(stats) if stats.completed)
+    {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 IPC verification failed: sender={}, receiver={}, sender_id={:#x}, expected={:#x}, payload={:#x}",
+            sender_status,
+            receiver_status,
+            received_sender,
+            sender_task.as_u64(),
+            received_payload
+        );
+        halt_forever();
+    }
+
+    if scheduler::reap_finished(sender_task).is_err()
+        || scheduler::reap_finished(receiver_task).is_err()
+    {
+        let _ = serial::write_line("ERROR: Ring 3 IPC task reaping failed");
+        halt_forever();
+    }
+
+    unmap_ring3_test_page(&sender_space, USER_CODE, sender_code);
+    unmap_ring3_test_page(&sender_space, USER_DATA, sender_data);
+    unmap_ring3_test_page(&sender_space, USER_STACK_PAGE, sender_stack);
+    unmap_ring3_test_page(&receiver_space, USER_CODE, receiver_code);
+    unmap_ring3_test_page(&receiver_space, USER_DATA, receiver_data);
+    unmap_ring3_test_page(&receiver_space, USER_STACK_PAGE, receiver_stack);
+
+    if unsafe { sender_space.destroy() }.is_err()
+        || unsafe { receiver_space.destroy() }.is_err()
+        || pmm::free_frame(sender_code).is_err()
+        || pmm::free_frame(sender_data).is_err()
+        || pmm::free_frame(sender_stack).is_err()
+        || pmm::free_frame(receiver_code).is_err()
+        || pmm::free_frame(receiver_data).is_err()
+        || pmm::free_frame(receiver_stack).is_err()
+    {
+        let _ = serial::write_line("ERROR: Ring 3 IPC address-space cleanup failed");
+        halt_forever();
+    }
+
+    let _ = serial::write_line(
+        "[OK] Ring 3 IPC process test: separate address spaces, payload, sender identity verified",
     );
 }
 
