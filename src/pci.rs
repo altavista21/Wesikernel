@@ -393,7 +393,6 @@ pub fn visit_capabilities(
     Ok(count)
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PciMsiCapability {
     pub offset: u8,
@@ -436,8 +435,7 @@ pub fn read_msi_capability(
         return Err(PciMsiError::InvalidOffset);
     }
 
-    let header = read_config(device.address, capability.offset)
-        .ok_or(PciMsiError::ReadFailed)?;
+    let header = read_config(device.address, capability.offset).ok_or(PciMsiError::ReadFailed)?;
     if header as u8 != 0x05 || (header >> 8) as u8 != capability.next {
         return Err(PciMsiError::MalformedCapability);
     }
@@ -445,12 +443,16 @@ pub fn read_msi_capability(
     let control = (header >> 16) as u16;
     let is_64_bit = control & (1 << 7) != 0;
     let per_vector_masking = control & (1 << 8) != 0;
-    let address_low_offset = capability.offset.checked_add(4)
+    let address_low_offset = capability
+        .offset
+        .checked_add(4)
         .ok_or(PciMsiError::MalformedCapability)?;
     let address_low = read_config(device.address, address_low_offset)
         .ok_or(PciMsiError::ReadFailed)?;
     let address = if is_64_bit {
-        let high_offset = capability.offset.checked_add(8)
+        let high_offset = capability
+            .offset
+            .checked_add(8)
             .ok_or(PciMsiError::MalformedCapability)?;
         let high = read_config(device.address, high_offset)
             .ok_or(PciMsiError::ReadFailed)?;
@@ -459,12 +461,15 @@ pub fn read_msi_capability(
         u64::from(address_low)
     };
 
-    let data_offset = capability.offset.checked_add(if is_64_bit { 12 } else { 8 })
+    let data_offset = capability
+        .offset
+        .checked_add(if is_64_bit { 12 } else { 8 })
         .ok_or(PciMsiError::MalformedCapability)?;
     let data_register = read_config(device.address, data_offset)
         .ok_or(PciMsiError::ReadFailed)?;
     let mask_bits = if per_vector_masking {
-        let mask_offset = data_offset.checked_add(4)
+        let mask_offset = data_offset
+            .checked_add(4)
             .ok_or(PciMsiError::MalformedCapability)?;
         Some(read_config(device.address, mask_offset)
             .ok_or(PciMsiError::ReadFailed)?)
@@ -472,7 +477,8 @@ pub fn read_msi_capability(
         None
     };
     let pending_bits = if per_vector_masking {
-        let pending_offset = data_offset.checked_add(8)
+        let pending_offset = data_offset
+            .checked_add(8)
             .ok_or(PciMsiError::MalformedCapability)?;
         Some(read_config(device.address, pending_offset)
             .ok_or(PciMsiError::ReadFailed)?)
