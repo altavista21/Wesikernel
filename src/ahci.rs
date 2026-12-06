@@ -278,7 +278,6 @@ static AHCI_DMA_COMMAND_TABLE: AtomicU64 = AtomicU64::new(0);
 static AHCI_DMA_DATA_BUFFER: AtomicU64 = AtomicU64::new(0);
 static AHCI_DMA_DATA_BUFFER_VIRTUAL: AtomicU64 = AtomicU64::new(0);
 static AHCI_PORT_INDEX: AtomicU64 = AtomicU64::new(u64::MAX);
-static AHCI_PCI_ADDRESS: AtomicU64 = AtomicU64::new(0);
 static AHCI_SECTOR_SIZE: AtomicU64 = AtomicU64::new(512);
 static AHCI_IO_READY: AtomicBool = AtomicBool::new(false);
 static AHCI_IO_LOCK: AtomicBool = AtomicBool::new(false);
@@ -484,7 +483,6 @@ pub fn prepare_dma_resources(
     })
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AhciSataDeviceInfo {
     pub port: u8,
@@ -578,10 +576,7 @@ fn wait_register(
     Err(AhciError::Timeout)
 }
 
-fn stop_port_engine(
-    window: &AhciRegisterWindow,
-    port_base: u64,
-) -> Result<(), AhciError> {
+fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), AhciError> {
     let command_issue = read_mmio_register(window, port_base + 0x38)?;
     let sata_active = read_mmio_register(window, port_base + 0x34)?;
     if command_issue != 0 || sata_active != 0 {
@@ -767,7 +762,7 @@ fn identify_device(
 
     let mut serial = [b' '; 20];
     for index in 0..10 {
-        let word = words[10 + index].to_be_bytes();
+        let word = words[10 + index].to_le_bytes();
         serial[index * 2] = word[0];
         serial[index * 2 + 1] = word[1];
     }
@@ -786,20 +781,7 @@ pub fn initialize_sata_device(
     if !registers.ahci_enabled
         || registers.bios_owned
         || port.device_type != AhciDeviceType::Sata
-        || !is_ahci_device(&PciDevice {
-            address: controller.pci_address,
-            vendor_id: 0,
-            device_id: 0,
-            command: 0,
-            status: 0,
-            revision: 0,
-            programming_interface: AHCI_PROGRAMMING_INTERFACE,
-            subclass: AHCI_SUBCLASS,
-            class_code: AHCI_CLASS,
-            header_type: 0,
-            interrupt_line: 0,
-            interrupt_pin: 0,
-        })
+        || controller.register_bar != AHCI_REGISTER_BAR
         || window.physical_base != controller.register_base
     {
         return Err(AhciError::UnsupportedDmaDevice);
@@ -818,9 +800,17 @@ pub fn initialize_sata_device(
 
     stop_port_engine(window, port_base)?;
     write_mmio_register(window, port_base, dma.command_list_physical as u32)?;
-    write_mmio_register(window, port_base + 0x04, (dma.command_list_physical >> 32) as u32)?;
+    write_mmio_register(
+        window,
+        port_base + 0x04,
+        (dma.command_list_physical >> 32) as u32,
+    )?;
     write_mmio_register(window, port_base + 0x08, dma.received_fis_physical as u32)?;
-    write_mmio_register(window, port_base + 0x0c, (dma.received_fis_physical >> 32) as u32)?;
+    write_mmio_register(
+        window,
+        port_base + 0x0c,
+        (dma.received_fis_physical >> 32) as u32,
+    )?;
     write_mmio_register(window, port_base + 0x10, u32::MAX)?;
     write_mmio_register(window, port_base + 0x30, u32::MAX)?;
 
@@ -834,11 +824,6 @@ pub fn initialize_sata_device(
     wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)?;
 
     AHCI_PORT_INDEX.store(u64::from(port.port), Ordering::Relaxed);
-    let encoded_pci = (u64::from(controller.pci_address.bus) << 16)
-        | (u64::from(controller.pci_address.device) << 8)
-        | u64::from(controller.pci_address.function);
-    AHCI_PCI_ADDRESS.store(encoded_pci, Ordering::Relaxed);
-
     let (sector_count, sector_size, serial) = identify_device(window, port.port)?;
     AHCI_SECTOR_SIZE.store(u64::from(sector_size), Ordering::Release);
 
@@ -945,11 +930,7 @@ fn ahci_block_read(
     transfer_block(lba, sectors, buffer.as_mut_ptr(), false)
 }
 
-fn ahci_block_write(
-    lba: u64,
-    sectors: u32,
-    buffer: &[u8],
-) -> Result<(), crate::block::BlockError> {
+fn ahci_block_write(lba: u64, sectors: u32, buffer: &[u8]) -> Result<(), crate::block::BlockError> {
     transfer_block(lba, sectors, buffer.as_ptr() as *mut u8, true)
 }
 
