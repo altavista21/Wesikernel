@@ -118,7 +118,7 @@ required_markers=(
     "[OK] SMP AP startup self-check: 4/4 CPUs online"
     "[OK] per-CPU run queues: 4 queues, FIFO and capacity verified"
     "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed"
-    "[OK] Ring 3 smoke test: CPL3 entry, int 0x80 ping, and exit verified"
+    "[OK] Ring 3 syscall suite: ABI, errno, inline IPC, user-copy IPC, and exit verified"
 )
 
 for marker in "${required_markers[@]}"; do
