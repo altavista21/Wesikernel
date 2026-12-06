@@ -1202,6 +1202,7 @@ pub extern "C" fn _start() -> ! {
 
     run_ring3_smoke_test();
     run_ring3_ipc_process_test();
+    run_ring3_exception_isolation_test();
     halt_forever()
 }
 
@@ -1741,6 +1742,152 @@ fn run_ring3_ipc_process_test() {
 
     let _ = serial::write_line(
         "[OK] Ring 3 IPC process test: separate address spaces, payload, sender identity verified",
+    );
+}
+
+fn run_ring3_exception_isolation_test() {
+    const USER_CODE: u64 = 0x0040_0000;
+    const USER_STATUS: u64 = 0x0050_0000;
+    const USER_STACK_PAGE: u64 = 0x007f_f000;
+    const USER_STACK_TOP: u64 = 0x0080_0000;
+
+    const FAULT_PROGRAM: [u8; 2] = [0x0f, 0x0b];
+    const SURVIVOR_PROGRAM: [u8; 18] = [
+        0xc7, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x01, 0x00,
+        0x00, 0x00, 0xb8, 0x06, 0x00, 0x00, 0x00, 0xcd, 0x80,
+    ];
+
+    let mut fault_space = match vmm::create_address_space() {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 fault address space: {:?}", error);
+            halt_forever();
+        }
+    };
+    let mut survivor_space = match vmm::create_address_space() {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 survivor address space: {:?}", error);
+            halt_forever();
+        }
+    };
+
+    let fault_code = allocate_ring3_test_frame("fault code");
+    let fault_stack = allocate_ring3_test_frame("fault stack");
+    let survivor_code = allocate_ring3_test_frame("survivor code");
+    let survivor_data = allocate_ring3_test_frame("survivor data");
+    let survivor_stack = allocate_ring3_test_frame("survivor stack");
+
+    write_ring3_test_program(fault_code, &FAULT_PROGRAM, "fault code");
+    write_ring3_test_program(survivor_code, &SURVIVOR_PROGRAM, "survivor code");
+
+    let fault_map = unsafe {
+        fault_space
+            .map_page(USER_CODE, fault_code, vmm::PageFlags::USER_CODE)
+            .and_then(|()| fault_space.map_page(USER_STACK_PAGE, fault_stack, vmm::PageFlags::USER_DATA))
+    };
+    if let Err(error) = fault_map {
+        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 fault mappings: {:?}", error);
+        halt_forever();
+    }
+
+    let survivor_map = unsafe {
+        survivor_space
+            .map_page(USER_CODE, survivor_code, vmm::PageFlags::USER_CODE)
+            .and_then(|()| survivor_space.map_page(USER_STATUS, survivor_data, vmm::PageFlags::USER_DATA))
+            .and_then(|()| survivor_space.map_page(USER_STACK_PAGE, survivor_stack, vmm::PageFlags::USER_DATA))
+    };
+    if let Err(error) = survivor_map {
+        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 survivor mappings: {:?}", error);
+        halt_forever();
+    }
+
+    // FIFO dispatch makes the faulting task run first; the survivor must still run afterward.
+    let fault_task = match unsafe {
+        scheduler::spawn_user_in_address_space(USER_CODE, USER_STACK_TOP, &fault_space)
+    } {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 fault task: {:?}", error);
+            halt_forever();
+        }
+    };
+    let survivor_task = match unsafe {
+        scheduler::spawn_user_in_address_space(USER_CODE, USER_STACK_TOP, &survivor_space)
+    } {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 survivor task: {:?}", error);
+            halt_forever();
+        }
+    };
+
+    match scheduler::run() {
+        Ok(2) => {}
+        Ok(completed) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 exception test completed {} tasks, expected 2",
+                completed
+            );
+            halt_forever();
+        }
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 exception scheduler: {:?}", error);
+            halt_forever();
+        }
+    }
+
+    let survivor_status_virtual = match hhdm::physical_range_to_virtual(survivor_data, 4096) {
+        Ok(value) => value as *const u32,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 survivor status HHDM: {:?}", error);
+            halt_forever();
+        }
+    };
+    // SAFETY: Both tasks have left the scheduler and neither address space is active.
+    let survivor_status = unsafe { core::ptr::read_volatile(survivor_status_virtual) };
+    if survivor_status != 1
+        || !matches!(scheduler::task_statistics(fault_task), Some(stats) if stats.completed)
+        || !matches!(scheduler::task_statistics(survivor_task), Some(stats) if stats.completed)
+    {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 exception isolation failed: survivor_status={}, fault={:?}, survivor={:?}",
+            survivor_status,
+            scheduler::task_statistics(fault_task),
+            scheduler::task_statistics(survivor_task)
+        );
+        halt_forever();
+    }
+
+    if scheduler::reap_finished(fault_task).is_err()
+        || scheduler::reap_finished(survivor_task).is_err()
+    {
+        let _ = serial::write_line("ERROR: Ring 3 exception task reaping failed");
+        halt_forever();
+    }
+
+    unmap_ring3_test_page(&fault_space, USER_CODE, fault_code);
+    unmap_ring3_test_page(&fault_space, USER_STACK_PAGE, fault_stack);
+    unmap_ring3_test_page(&survivor_space, USER_CODE, survivor_code);
+    unmap_ring3_test_page(&survivor_space, USER_STATUS, survivor_data);
+    unmap_ring3_test_page(&survivor_space, USER_STACK_PAGE, survivor_stack);
+
+    if unsafe { fault_space.destroy() }.is_err()
+        || unsafe { survivor_space.destroy() }.is_err()
+        || pmm::free_frame(fault_code).is_err()
+        || pmm::free_frame(fault_stack).is_err()
+        || pmm::free_frame(survivor_code).is_err()
+        || pmm::free_frame(survivor_data).is_err()
+        || pmm::free_frame(survivor_stack).is_err()
+    {
+        let _ = serial::write_line("ERROR: Ring 3 exception address-space cleanup failed");
+        halt_forever();
+    }
+
+    let _ = serial::write_line(
+        "[OK] Ring 3 exception isolation: UD2 task terminated, survivor completed, memory reclaimed",
     );
 }
 
