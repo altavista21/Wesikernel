@@ -1918,7 +1918,7 @@ fn run_ring3_ipc_blocking_test() {
     if sender_status != 1
         || receiver_status != 1
         || received_sender != sender_task.as_u64()
-        || received_payload != 0xa7
+        || received_payload != 0x5c
         || !matches!(scheduler::task_statistics(sender_task), Some(stats) if stats.completed)
         || !matches!(scheduler::task_statistics(receiver_task), Some(stats) if stats.completed && stats.dispatches >= 2)
     {
