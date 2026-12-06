@@ -432,13 +432,31 @@ pub extern "C" fn _start() -> ! {
                 Ok(controller) => {
                     let _ = writeln!(
                         serial::SerialWriter,
-                        "[AHCI] controller matched at {:02x}:{:02x}.{} ABAR=0x{:016x} BAR{}; MMIO/DMA not enabled",
+                        "[AHCI] controller matched at {:02x}:{:02x}.{} ABAR=0x{:016x} BAR{}",
                         controller.pci_address.bus,
                         controller.pci_address.device,
                         controller.pci_address.function,
                         controller.register_base,
                         controller.register_bar
                     );
+                    match ahci::map_registers(&controller, &pat_info) {
+                        Ok(window) => {
+                            let _ = writeln!(
+                                serial::SerialWriter,
+                                "[OK] AHCI MMIO mapped uncached: physical {:#x}, virtual {:#x}, {} bytes; register access/DMA still disabled",
+                                window.physical_base,
+                                window.virtual_base,
+                                window.length
+                            );
+                        }
+                        Err(error) => {
+                            let _ = writeln!(
+                                serial::SerialWriter,
+                                "[WARN] AHCI MMIO mapping deferred safely: {:?}",
+                                error
+                            );
+                        }
+                    }
                 }
                 Err(error) => {
                     let _ = writeln!(
