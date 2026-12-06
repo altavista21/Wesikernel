@@ -452,17 +452,22 @@ pub extern "C" fn _start() -> ! {
                                 Ok(registers) => {
                                     let _ = writeln!(
                                         serial::SerialWriter,
-                                        "[OK] AHCI HBA: version {}.{}, ports {}, slots {}, 64-bit DMA {}, AHCI enabled {}, PI={:#010x}, connected {}",
+                                        "[OK] AHCI HBA: version {}.{}, ports {}, slots {}, 64-bit DMA {}, AHCI enabled {}, BIOS owned {}, PI={:#010x}, connected {}",
                                         registers.version_major,
                                         registers.version_minor,
                                         registers.port_count,
                                         registers.command_slots,
                                         registers.supports_64bit_dma,
                                         registers.ahci_enabled,
+                                        registers.bios_owned,
                                         registers.implemented_ports,
                                         registers.connected_port_count
                                     );
-                                    if registers.ahci_enabled {
+                                    if registers.bios_owned {
+                                        let _ = serial::write_line(
+                                            "[WARN] AHCI BIOS ownership is active; port registers were not read",
+                                        );
+                                    } else if registers.ahci_enabled {
                                         for port_index in 0..usize::from(registers.port_count) {
                                             if registers.implemented_ports & (1_u32 << port_index) == 0 {
                                                 continue;
