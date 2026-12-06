@@ -3,6 +3,7 @@
 //! MMIO mapping uses a dedicated uncached virtual window. Bus mastering and
 //! controller DMA remain disabled until DMA-safe structures are implemented.
 
+use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::driver::{self, DriverDescriptor, DriverError, ProbeResult};
@@ -46,6 +47,10 @@ pub enum AhciError {
     AddressOverflow,
     AlreadyMappedToDifferentController,
     MappingRollbackFailed,
+    NotMapped,
+    HbaResetInProgress,
+    InvalidVersion,
+    InvalidPortMask,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -74,6 +79,142 @@ impl AhciRegisterWindow {
             .checked_add(offset)
             .ok_or(AhciError::AddressOverflow)
     }
+}
+
+pub const MAX_AHCI_PORTS: usize = 32;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AhciPortInfo {
+    pub port: u8,
+    pub sata_status: u32,
+    pub signature: u32,
+}
+
+impl AhciPortInfo {
+    const EMPTY: Self = Self {
+        port: 0,
+        sata_status: 0,
+        signature: 0,
+    };
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AhciRegisters {
+    pub capability: u32,
+    pub global_control: u32,
+    pub interrupt_status: u32,
+    pub implemented_ports: u32,
+    pub version_major: u16,
+    pub version_minor: u16,
+    pub capability2: u32,
+    pub bios_handoff: Option<u32>,
+    pub port_count: u8,
+    pub command_slots: u8,
+    pub supports_64bit_dma: bool,
+    pub ahci_enabled: bool,
+    pub implemented_port_count: u8,
+    pub connected_port_count: u8,
+    pub ports: [AhciPortInfo; MAX_AHCI_PORTS],
+}
+
+/// Reads HBA capabilities and implemented-port link state without writing registers.
+///
+/// Port registers are read only when GHC.AE is already set. This routine never
+/// requests a controller reset, performs BIOS handoff, enables interrupts, or
+/// enables DMA.
+pub fn read_registers(window: &AhciRegisterWindow) -> Result<AhciRegisters, AhciError> {
+    if AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire) != window.physical_base {
+        return Err(AhciError::NotMapped);
+    }
+
+    let capability = read_mmio_register(window, 0x00)?;
+    let global_control = read_mmio_register(window, 0x04)?;
+    let interrupt_status = read_mmio_register(window, 0x08)?;
+    let implemented_ports = read_mmio_register(window, 0x0c)?;
+    let version = read_mmio_register(window, 0x10)?;
+    let capability2 = read_mmio_register(window, 0x24)?;
+    let bios_handoff = if capability2 & 1 != 0 {
+        Some(read_mmio_register(window, 0x28)?)
+    } else {
+        None
+    };
+
+    if global_control & 1 != 0 {
+        return Err(AhciError::HbaResetInProgress);
+    }
+
+    let version_major = (version >> 16) as u16;
+    let version_minor = version as u16;
+    if version_major == 0 {
+        return Err(AhciError::InvalidVersion);
+    }
+
+    let port_count = ((capability & 0x1f) + 1) as u8;
+    let command_slots = (((capability >> 8) & 0x1f) + 1) as u8;
+    let valid_port_mask = if port_count as usize == MAX_AHCI_PORTS {
+        u32::MAX
+    } else {
+        (1_u32 << port_count) - 1
+    };
+    if implemented_ports & !valid_port_mask != 0 {
+        return Err(AhciError::InvalidPortMask);
+    }
+
+    let mut ports = [AhciPortInfo::EMPTY; MAX_AHCI_PORTS];
+    let mut implemented_port_count = 0_u8;
+    let mut connected_port_count = 0_u8;
+    let ahci_enabled = global_control & (1 << 31) != 0;
+
+    if ahci_enabled {
+        for port_index in 0..port_count {
+            let port_bit = 1_u32 << port_index;
+            if implemented_ports & port_bit == 0 {
+                continue;
+            }
+
+            let port_base = 0x100_u64
+                .checked_add(u64::from(port_index) * 0x80)
+                .ok_or(AhciError::AddressOverflow)?;
+            let signature = read_mmio_register(window, port_base + 0x24)?;
+            let sata_status = read_mmio_register(window, port_base + 0x28)?;
+
+            if sata_status & 0x0f == 3 {
+                connected_port_count += 1;
+            }
+            ports[port_index as usize] = AhciPortInfo {
+                port: port_index,
+                sata_status,
+                signature,
+            };
+            implemented_port_count += 1;
+        }
+    }
+
+    Ok(AhciRegisters {
+        capability,
+        global_control,
+        interrupt_status,
+        implemented_ports,
+        version_major,
+        version_minor,
+        capability2,
+        bios_handoff,
+        port_count,
+        command_slots,
+        supports_64bit_dma: capability & (1 << 31) != 0,
+        ahci_enabled,
+        implemented_port_count,
+        connected_port_count,
+        ports,
+    })
+}
+
+fn read_mmio_register(window: &AhciRegisterWindow, offset: u64) -> Result<u32, AhciError> {
+    let address = window.register_address(offset)? as *const u32;
+
+    // SAFETY: The caller verified the AHCI mapping is active, the address is
+    // aligned and within the validated HBA aperture, and the mapping is uncached.
+    Ok(unsafe { ptr::read_volatile(address) })
 }
 
 /// Registers the AHCI matcher. It does not initialize the controller.
