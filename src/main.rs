@@ -1455,12 +1455,15 @@ fn run_ring3_smoke_test() {
     );
 }
 
-
 fn allocate_ring3_test_frame(label: &str) -> u64 {
     match pmm::allocate_zeroed_frame_below(u64::MAX) {
         Ok(Some(frame)) => frame,
         Ok(None) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 {} frame allocation failed", label);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 {} frame allocation failed",
+                label
+            );
             halt_forever();
         }
         Err(error) => {
@@ -1490,11 +1493,7 @@ fn write_ring3_test_program(frame: u64, program: &[u8], label: &str) {
     };
     // SAFETY: The frame is exclusively allocated and remains owned by this test.
     unsafe {
-        core::ptr::copy_nonoverlapping(
-            program.as_ptr(),
-            virtual_address as *mut u8,
-            program.len(),
-        );
+        core::ptr::copy_nonoverlapping(program.as_ptr(), virtual_address as *mut u8, program.len());
     }
 }
 
@@ -1550,14 +1549,22 @@ fn run_ring3_ipc_process_test() {
     let mut sender_space = match vmm::create_address_space() {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC sender address space: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 IPC sender address space: {:?}",
+                error
+            );
             halt_forever();
         }
     };
     let mut receiver_space = match vmm::create_address_space() {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC receiver address space: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 IPC receiver address space: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1581,7 +1588,11 @@ fn run_ring3_ipc_process_test() {
             })
     };
     if let Err(error) = sender_map {
-        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC sender mappings: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 IPC sender mappings: {:?}",
+            error
+        );
         halt_forever();
     }
 
@@ -1596,7 +1607,11 @@ fn run_ring3_ipc_process_test() {
             })
     };
     if let Err(error) = receiver_map {
-        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC receiver mappings: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 IPC receiver mappings: {:?}",
+            error
+        );
         halt_forever();
     }
 
@@ -1607,7 +1622,11 @@ fn run_ring3_ipc_process_test() {
     } {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC sender task: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 IPC sender task: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1616,7 +1635,11 @@ fn run_ring3_ipc_process_test() {
     } {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC receiver task: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 IPC receiver task: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -1632,7 +1655,11 @@ fn run_ring3_ipc_process_test() {
             halt_forever();
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC scheduler: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 IPC scheduler: {:?}",
+                error
+            );
             halt_forever();
         }
     }
@@ -1640,24 +1667,32 @@ fn run_ring3_ipc_process_test() {
     let sender_data_virtual = match hhdm::physical_range_to_virtual(sender_data, 4096) {
         Ok(value) => value as *const u32,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC sender data HHDM: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 IPC sender data HHDM: {:?}",
+                error
+            );
             halt_forever();
         }
     };
     let receiver_data_virtual = match hhdm::physical_range_to_virtual(receiver_data, 4096) {
         Ok(value) => value as *const u8,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 IPC receiver data HHDM: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 IPC receiver data HHDM: {:?}",
+                error
+            );
             halt_forever();
         }
     };
 
     // SAFETY: Both tasks have exited, so neither private address space is active.
     let sender_status = unsafe { core::ptr::read_volatile(sender_data_virtual) };
-    let receiver_status = unsafe { core::ptr::read_volatile(receiver_data_virtual.cast::<u32>()) };
-    let received_sender = unsafe {
-        core::ptr::read_volatile(receiver_data_virtual.add(32).cast::<u64>())
-    };
+    let receiver_status =
+        unsafe { core::ptr::read_volatile(receiver_data_virtual.cast::<u32>()) };
+    let received_sender =
+        unsafe { core::ptr::read_volatile(receiver_data_virtual.add(32).cast::<u64>()) };
     let received_payload = unsafe { core::ptr::read_volatile(receiver_data_virtual.add(16)) };
     if sender_status != 1
         || receiver_status != 1
