@@ -4,7 +4,7 @@
 //! controller DMA remain disabled until DMA-safe structures are implemented.
 
 use core::ptr;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::driver::{self, DriverDescriptor, DriverError, ProbeResult};
 use crate::memory::{self, MemoryMapError};
@@ -51,6 +51,13 @@ pub enum AhciError {
     HbaResetInProgress,
     InvalidVersion,
     InvalidPortMask,
+    UnsupportedDmaDevice,
+    DmaAlreadyPrepared,
+    DmaAllocationFailed,
+    DmaAddressWidth,
+    DmaAlignment,
+    DmaPmm(crate::pmm::PmmError),
+    DmaHhdm(crate::hhdm::HhdmError),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -248,6 +255,214 @@ pub fn read_registers(window: &AhciRegisterWindow) -> Result<AhciRegisters, Ahci
         connected_port_count,
         ports,
     })
+}
+
+const AHCI_DMA_PAGE_SIZE: u64 = 4096;
+const AHCI_DMA_FRAME_COUNT: usize = 3;
+const AHCI_DMA_ADDRESS_LIMIT_32: u64 = 0x1_0000_0000;
+
+static AHCI_DMA_PREPARED: AtomicBool = AtomicBool::new(false);
+static AHCI_DMA_PORT: AtomicU64 = AtomicU64::new(u64::MAX);
+static AHCI_DMA_COMMAND_LIST: AtomicU64 = AtomicU64::new(0);
+static AHCI_DMA_RECEIVED_FIS: AtomicU64 = AtomicU64::new(0);
+static AHCI_DMA_COMMAND_TABLE: AtomicU64 = AtomicU64::new(0);
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AhciCommandHeader {
+    flags: u16,
+    prdt_length: u16,
+    transferred_bytes: u32,
+    command_table_base: u32,
+    command_table_base_upper: u32,
+    reserved: [u32; 4],
+}
+
+impl AhciCommandHeader {
+    const EMPTY: Self = Self {
+        flags: 0,
+        prdt_length: 0,
+        transferred_bytes: 0,
+        command_table_base: 0,
+        command_table_base_upper: 0,
+        reserved: [0; 4],
+    };
+}
+
+#[repr(C, align(1024))]
+struct AhciCommandList {
+    headers: [AhciCommandHeader; 32],
+}
+
+#[repr(C, align(256))]
+struct AhciReceivedFis {
+    bytes: [u8; 256],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AhciPrdtEntry {
+    data_base: u32,
+    data_base_upper: u32,
+    reserved: u32,
+    byte_count_and_interrupt: u32,
+}
+
+#[repr(C, align(128))]
+struct AhciCommandTable {
+    command_fis: [u8; 64],
+    atapi_command: [u8; 16],
+    reserved: [u8; 48],
+    prdt: [AhciPrdtEntry; 1],
+}
+
+/// Physical addresses of pinned, zeroed AHCI DMA structures.
+/// These pages remain allocated for the controller lifetime.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AhciDmaResources {
+    pub port: u8,
+    pub command_list_physical: u64,
+    pub received_fis_physical: u64,
+    pub command_table_physical: u64,
+}
+
+/// Allocates and lays out DMA structures without programming the HBA.
+/// Bus mastering, port engines, and command issue remain untouched.
+pub fn prepare_dma_resources(
+    registers: &AhciRegisters,
+    port: &AhciPortInfo,
+) -> Result<AhciDmaResources, AhciError> {
+    if !registers.ahci_enabled
+        || registers.bios_owned
+        || port.device_type != AhciDeviceType::Sata
+        || port.port >= registers.port_count
+        || registers.implemented_ports & (1_u32 << port.port) == 0
+    {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+
+    if AHCI_DMA_PREPARED.load(Ordering::Acquire) {
+        if AHCI_DMA_PORT.load(Ordering::Relaxed) == u64::from(port.port) {
+            return Ok(AhciDmaResources {
+                port: port.port,
+                command_list_physical: AHCI_DMA_COMMAND_LIST.load(Ordering::Relaxed),
+                received_fis_physical: AHCI_DMA_RECEIVED_FIS.load(Ordering::Relaxed),
+                command_table_physical: AHCI_DMA_COMMAND_TABLE.load(Ordering::Relaxed),
+            });
+        }
+        return Err(AhciError::DmaAlreadyPrepared);
+    }
+
+    AHCI_DMA_PREPARED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map_err(|_| AhciError::DmaAlreadyPrepared)?;
+
+    let address_limit = if registers.supports_64bit_dma {
+        u64::MAX
+    } else {
+        AHCI_DMA_ADDRESS_LIMIT_32
+    };
+    let mut frames = [0_u64; AHCI_DMA_FRAME_COUNT];
+    let mut allocated = 0_usize;
+
+    while allocated < AHCI_DMA_FRAME_COUNT {
+        match crate::pmm::allocate_zeroed_frame_below(address_limit) {
+            Ok(Some(physical)) => {
+                if physical & (AHCI_DMA_PAGE_SIZE - 1) != 0 {
+                    let _ = crate::pmm::free_frame(physical);
+                    release_dma_frames(&frames, allocated);
+                    AHCI_DMA_PREPARED.store(false, Ordering::Release);
+                    return Err(AhciError::DmaAlignment);
+                }
+                frames[allocated] = physical;
+                allocated += 1;
+            }
+            Ok(None) => {
+                release_dma_frames(&frames, allocated);
+                AHCI_DMA_PREPARED.store(false, Ordering::Release);
+                return Err(AhciError::DmaAllocationFailed);
+            }
+            Err(error) => {
+                release_dma_frames(&frames, allocated);
+                AHCI_DMA_PREPARED.store(false, Ordering::Release);
+                return Err(AhciError::DmaPmm(error));
+            }
+        }
+    }
+
+    if !registers.supports_64bit_dma
+        && frames
+            .iter()
+            .any(|physical| physical >= AHCI_DMA_ADDRESS_LIMIT_32
+                || physical.checked_add(AHCI_DMA_PAGE_SIZE)
+                    .is_none_or(|end| end > AHCI_DMA_ADDRESS_LIMIT_32))
+    {
+        release_dma_frames(&frames, allocated);
+        AHCI_DMA_PREPARED.store(false, Ordering::Release);
+        return Err(AhciError::DmaAddressWidth);
+    }
+
+    let mut virtual_frames = [0_u64; AHCI_DMA_FRAME_COUNT];
+    for index in 0..AHCI_DMA_FRAME_COUNT {
+        match crate::hhdm::physical_range_to_virtual(frames[index], AHCI_DMA_PAGE_SIZE) {
+            Ok(virtual_address) => virtual_frames[index] = virtual_address,
+            Err(error) => {
+                release_dma_frames(&frames, allocated);
+                AHCI_DMA_PREPARED.store(false, Ordering::Release);
+                return Err(AhciError::DmaHhdm(error));
+            }
+        }
+    }
+
+    let mut command_list = AhciCommandList {
+        headers: [AhciCommandHeader::EMPTY; 32],
+    };
+    command_list.headers[0].command_table_base = frames[2] as u32;
+    command_list.headers[0].command_table_base_upper = (frames[2] >> 32) as u32;
+
+    // SAFETY: Each virtual address is a validated HHDM mapping of a distinct,
+    // PMM-owned, zeroed 4 KiB frame. The structure alignments are satisfied by
+    // the page-aligned physical and virtual frame addresses.
+    unsafe {
+        ptr::write(virtual_frames[0] as *mut AhciCommandList, command_list);
+        ptr::write(
+            virtual_frames[1] as *mut AhciReceivedFis,
+            AhciReceivedFis { bytes: [0; 256] },
+        );
+        ptr::write(
+            virtual_frames[2] as *mut AhciCommandTable,
+            AhciCommandTable {
+                command_fis: [0; 64],
+                atapi_command: [0; 16],
+                reserved: [0; 48],
+                prdt: [AhciPrdtEntry {
+                    data_base: 0,
+                    data_base_upper: 0,
+                    reserved: 0,
+                    byte_count_and_interrupt: 0,
+                }; 1],
+            },
+        );
+    }
+
+    AHCI_DMA_COMMAND_LIST.store(frames[0], Ordering::Relaxed);
+    AHCI_DMA_RECEIVED_FIS.store(frames[1], Ordering::Relaxed);
+    AHCI_DMA_COMMAND_TABLE.store(frames[2], Ordering::Relaxed);
+    AHCI_DMA_PORT.store(u64::from(port.port), Ordering::Relaxed);
+    AHCI_DMA_PREPARED.store(true, Ordering::Release);
+
+    Ok(AhciDmaResources {
+        port: port.port,
+        command_list_physical: frames[0],
+        received_fis_physical: frames[1],
+        command_table_physical: frames[2],
+    })
+}
+
+fn release_dma_frames(frames: &[u64; AHCI_DMA_FRAME_COUNT], count: usize) {
+    for physical in frames.iter().take(count).rev() {
+        let _ = crate::pmm::free_frame(*physical);
+    }
 }
 
 /// Classifies a port using its signature and current SATA link state.
