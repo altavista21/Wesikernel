@@ -5,7 +5,7 @@
 
 use core::arch::asm;
 use core::ptr;
-use core::sync::atomic::{fence, AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
 
 use crate::driver::{self, DriverDescriptor, DriverError, ProbeResult};
 use crate::memory::{self, MemoryMapError};
