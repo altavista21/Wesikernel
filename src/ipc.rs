@@ -259,7 +259,7 @@ pub fn receive_limited(
 pub fn receive_blocking_with(
     channel_id: ChannelId,
     maximum_length: usize,
-    deliver: impl Fn(&Message) -> bool,
+    mut deliver: impl FnMut(&Message) -> bool,
 ) -> Result<Message, IpcError> {
     if maximum_length > MAX_MESSAGE_SIZE {
         return Err(IpcError::MessageTooLarge);
