@@ -127,7 +127,7 @@ required_markers=(
     "[OK] AHCI IDENTIFY DEVICE:"
     "[OK] AHCI block device registered:"
     "[OK] AHCI block read: LBA 0"
-    "[OK] AHCI block write/readback:"
+    "[OK] AHCI multi-sector block I/O: LBA"
 )
 
 for marker in "${required_markers[@]}"; do
