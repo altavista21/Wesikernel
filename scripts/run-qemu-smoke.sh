@@ -120,6 +120,8 @@ required_markers=(
     "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed"
     "[OK] Ring 3 syscall suite: ABI, errno, inline IPC, user-copy IPC, and exit verified"
     "[OK] Ring 3 IPC process test: separate address spaces, payload, sender identity verified"
+    "USER TASK FAULT: vector=6"
+    "[OK] Ring 3 exception isolation: UD2 task terminated, survivor completed, memory reclaimed"
 )
 
 for marker in "${required_markers[@]}"; do
