@@ -1449,8 +1449,9 @@ fn run_ring3_smoke_test() {
         halt_forever();
     }
 
-    let _ =
-        serial::write_line("[OK] Ring 3 syscall suite: ABI, errno, inline IPC, user-copy IPC, and exit verified");
+    let _ = serial::write_line(
+        "[OK] Ring 3 syscall suite: ABI, errno, inline IPC, user-copy IPC, and exit verified",
+    );
 }
 
 #[inline]
