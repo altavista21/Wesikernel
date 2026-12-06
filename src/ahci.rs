@@ -18,7 +18,7 @@ const AHCI_REGISTER_BAR: u8 = 5;
 const AHCI_REGISTER_WINDOW_SIZE: u64 = 0x1100;
 const PAGE_SIZE: u64 = 4096;
 const PAGE_MASK: u64 = PAGE_SIZE - 1;
-const AHCI_MMIO_VIRTUAL_BASE: u64 = 0xffff_fe00_0001_0000;
+const AHCI_MMIO_VIRTUAL_BASE: u64 = 0xffff_fe00_0002_0000;
 
 static AHCI_MMIO_PHYSICAL_BASE: AtomicU64 = AtomicU64::new(0);
 
