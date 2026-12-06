@@ -392,3 +392,104 @@ pub fn visit_capabilities(
 
     Ok(count)
 }
+
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PciMsiCapability {
+    pub offset: u8,
+    pub enabled: bool,
+    pub multiple_message_capable: u8,
+    pub multiple_message_enable: u8,
+    pub address: u64,
+    pub data: u16,
+    pub is_64_bit: bool,
+    pub per_vector_masking: bool,
+    pub mask_bits: Option<u32>,
+    pub pending_bits: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PciMsiError {
+    NotMsiCapability,
+    InvalidOffset,
+    MalformedCapability,
+    ReadFailed,
+}
+
+/// Decodes a conventional MSI capability without changing device configuration.
+///
+/// The capability must come from `visit_capabilities`. This routine validates
+/// the capability header and bounds-checks every register before reading it.
+/// Enabling MSI and programming message addresses are deliberately separate
+/// operations and are not performed here.
+pub fn read_msi_capability(
+    device: &PciDevice,
+    capability: PciCapability,
+) -> Result<PciMsiCapability, PciMsiError> {
+    if capability.id != 0x05 {
+        return Err(PciMsiError::NotMsiCapability);
+    }
+    if (device.header_type != 0 && device.header_type != 1)
+        || !(0x40..=0xfc).contains(&capability.offset)
+        || capability.offset & 0x03 != 0
+    {
+        return Err(PciMsiError::InvalidOffset);
+    }
+
+    let header = read_config(device.address, capability.offset)
+        .ok_or(PciMsiError::ReadFailed)?;
+    if header as u8 != 0x05 || (header >> 8) as u8 != capability.next {
+        return Err(PciMsiError::MalformedCapability);
+    }
+
+    let control = (header >> 16) as u16;
+    let is_64_bit = control & (1 << 7) != 0;
+    let per_vector_masking = control & (1 << 8) != 0;
+    let address_low_offset = capability.offset.checked_add(4)
+        .ok_or(PciMsiError::MalformedCapability)?;
+    let address_low = read_config(device.address, address_low_offset)
+        .ok_or(PciMsiError::ReadFailed)?;
+    let address = if is_64_bit {
+        let high_offset = capability.offset.checked_add(8)
+            .ok_or(PciMsiError::MalformedCapability)?;
+        let high = read_config(device.address, high_offset)
+            .ok_or(PciMsiError::ReadFailed)?;
+        (u64::from(high) << 32) | u64::from(address_low)
+    } else {
+        u64::from(address_low)
+    };
+
+    let data_offset = capability.offset.checked_add(if is_64_bit { 12 } else { 8 })
+        .ok_or(PciMsiError::MalformedCapability)?;
+    let data_register = read_config(device.address, data_offset)
+        .ok_or(PciMsiError::ReadFailed)?;
+    let mask_bits = if per_vector_masking {
+        let mask_offset = data_offset.checked_add(4)
+            .ok_or(PciMsiError::MalformedCapability)?;
+        Some(read_config(device.address, mask_offset)
+            .ok_or(PciMsiError::ReadFailed)?)
+    } else {
+        None
+    };
+    let pending_bits = if per_vector_masking {
+        let pending_offset = data_offset.checked_add(8)
+            .ok_or(PciMsiError::MalformedCapability)?;
+        Some(read_config(device.address, pending_offset)
+            .ok_or(PciMsiError::ReadFailed)?)
+    } else {
+        None
+    };
+
+    Ok(PciMsiCapability {
+        offset: capability.offset,
+        enabled: control & 1 != 0,
+        multiple_message_capable: ((control >> 1) & 0x07) as u8,
+        multiple_message_enable: ((control >> 4) & 0x07) as u8,
+        address,
+        data: data_register as u16,
+        is_64_bit,
+        per_vector_masking,
+        mask_bits,
+        pending_bits,
+    })
+}
