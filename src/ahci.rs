@@ -61,6 +61,7 @@ pub enum AhciError {
     PortBusy,
     Timeout,
     DeviceError,
+    SelfTestFailed,
     InvalidIdentifyData,
     UnsupportedSectorSize,
     TransferTooLarge,
@@ -881,6 +882,57 @@ pub fn initialize_sata_device(
         dma,
         is_qemu_test_disk,
     })
+}
+
+/**
+ * Exercises the ATA error path using a reserved command on the isolated QEMU
+ * test disk. The command cannot write sectors; recovery must complete before
+ * the shared DMA buffer is made available again.
+ */
+pub fn run_qemu_error_recovery_self_test(
+    device: &AhciSataDeviceInfo,
+) -> Result<(), AhciError> {
+    if !device.is_qemu_test_disk || device.serial != *b"WESIKERNEL-TEST-DISK" {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+
+    let _guard = acquire_io_lock();
+    if !AHCI_IO_READY.load(Ordering::Acquire) {
+        return Err(AhciError::ControllerNotReady);
+    }
+    AHCI_IO_READY.store(false, Ordering::Release);
+
+    let window = AhciRegisterWindow {
+        physical_base: AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire),
+        virtual_base: AHCI_MMIO_VIRTUAL_BASE
+            + (AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Relaxed) & PAGE_MASK),
+        length: AHCI_REGISTER_WINDOW_SIZE,
+    };
+    if window.physical_base == 0 {
+        return Err(AhciError::NotMapped);
+    }
+
+    let command_result = execute_ata_command(
+        &window,
+        device.port,
+        0xff,
+        0,
+        1,
+        false,
+        512,
+    );
+    let expected_device_error = matches!(command_result, Err(AhciError::DeviceError));
+
+    if let Err(recovery_error) = recover_port_engine(&window, device.port) {
+        return Err(recovery_error);
+    }
+
+    AHCI_IO_READY.store(true, Ordering::Release);
+    if expected_device_error {
+        Ok(())
+    } else {
+        Err(AhciError::SelfTestFailed)
+    }
 }
 
 fn transfer_block(
