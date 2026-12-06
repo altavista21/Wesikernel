@@ -159,8 +159,6 @@ pub fn validate_mmio_range(physical_base: u64, length: u64) -> Result<(), Memory
         .checked_add(length)
         .ok_or(MemoryMapError::RangeOverflow)?;
     let count = entry_count()?;
-    let mut contained = false;
-
     for index in 0..count {
         let region = entry(index)?;
         if region.length == 0 {
@@ -180,7 +178,6 @@ pub fn validate_mmio_range(physical_base: u64, length: u64) -> Result<(), Memory
             if region.entry_type == LIMINE_MEMMAP_RESERVED
                 || region.entry_type == LIMINE_MEMMAP_RESERVED_MAPPED
             {
-                contained = true;
                 continue;
             }
             return Err(MemoryMapError::RangeNotMapped);
@@ -189,7 +186,6 @@ pub fn validate_mmio_range(physical_base: u64, length: u64) -> Result<(), Memory
         return Err(MemoryMapError::RangeNotDescribed);
     }
 
-    let _ = contained;
     Ok(())
 }
 
