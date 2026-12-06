@@ -851,10 +851,12 @@ fn transfer_block(
     buffer: *mut u8,
     write: bool,
 ) -> Result<(), crate::block::BlockError> {
+    let _guard = acquire_io_lock();
+    // Recheck after taking the lock so a concurrent failed command cannot
+    // leave a waiter issuing I/O against a potentially active DMA slot.
     if !AHCI_IO_READY.load(Ordering::Acquire) {
         return Err(crate::block::BlockError::IoFailure);
     }
-    let _guard = acquire_io_lock();
     let sector_size = AHCI_SECTOR_SIZE.load(Ordering::Acquire) as usize;
     let data_buffer = AHCI_DMA_DATA_BUFFER_VIRTUAL.load(Ordering::Acquire) as *mut u8;
     let port = AHCI_PORT_INDEX.load(Ordering::Acquire);
@@ -893,7 +895,7 @@ fn transfer_block(
             return Err(crate::block::BlockError::IoFailure);
         }
 
-        execute_ata_command(
+        if execute_ata_command(
             &window,
             port as u8,
             if write { 0x35 } else { 0x25 },
@@ -902,7 +904,13 @@ fn transfer_block(
             write,
             byte_count,
         )
-        .map_err(|_| crate::block::BlockError::IoFailure)?;
+        .is_err()
+        {
+            // A timeout or task-file error can leave the command engine state
+            // uncertain. Quarantine this shared DMA slot instead of reusing it.
+            AHCI_IO_READY.store(false, Ordering::Release);
+            return Err(crate::block::BlockError::IoFailure);
+        }
 
         if !write {
             // SAFETY: The HBA completed the command and PRDBC covers this chunk.
