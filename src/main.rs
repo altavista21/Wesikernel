@@ -93,19 +93,34 @@ fn run_ahci_multisector_self_test(
     let mut pattern = [0_u8; TEST_BYTES];
     let mut readback = [0_u8; TEST_BYTES];
 
-    block::read(device.block_device_id, start_lba, TEST_SECTORS, &mut original)?;
+    block::read(
+        device.block_device_id,
+        start_lba,
+        TEST_SECTORS,
+        &mut original,
+    )?;
     for (index, byte) in pattern.iter_mut().enumerate() {
         *byte = (index as u8).wrapping_mul(29).wrapping_add(0xc3);
     }
 
     let write_result = block::write(device.block_device_id, start_lba, TEST_SECTORS, &pattern);
-    let read_result = block::read(device.block_device_id, start_lba, TEST_SECTORS, &mut readback);
+    let read_result = block::read(
+        device.block_device_id,
+        start_lba,
+        TEST_SECTORS,
+        &mut readback,
+    );
     let data_matches = write_result.is_ok() && read_result.is_ok() && readback == pattern;
 
     // Restore the original sectors even when the write/readback check fails.
     block::write(device.block_device_id, start_lba, TEST_SECTORS, &original)?;
     readback.fill(0);
-    block::read(device.block_device_id, start_lba, TEST_SECTORS, &mut readback)?;
+    block::read(
+        device.block_device_id,
+        start_lba,
+        TEST_SECTORS,
+        &mut readback,
+    )?;
     if !data_matches || readback != original {
         return Err(block::BlockError::IoFailure);
     }
@@ -622,13 +637,17 @@ pub extern "C" fn _start() -> ! {
                                                         }
 
                                                         if device_info.is_qemu_test_disk {
-                                                            match run_ahci_multisector_self_test(&device_info) {
+                                                            match run_ahci_multisector_self_test(
+                                                                &device_info,
+                                                            ) {
                                                                 Ok((start_lba, sectors)) => {
                                                                     let _ = writeln!(
                                                                         serial::SerialWriter,
                                                                         "[OK] AHCI multi-sector block I/O: LBA {}..{}, {} sectors verified across DMA chunks and restored",
                                                                         start_lba,
-                                                                        start_lba + u64::from(sectors) - 1,
+                                                                        start_lba
+                                                                            + u64::from(sectors)
+                                                                            - 1,
                                                                         sectors
                                                                     );
                                                                 }
