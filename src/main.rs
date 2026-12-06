@@ -1,31 +1,31 @@
 #![no_std]
 #![no_main]
 
-mod acpi;
-mod apic;
-mod block;
-mod driver;
+pub mod acpi;
+pub mod apic;
+pub mod block;
+pub mod driver;
 mod exception;
-mod gdt;
+pub mod gdt;
 mod hhdm;
-mod idt;
+pub mod idt;
 mod ioapic;
-mod ipc;
-mod memory;
+pub mod ipc;
+pub mod memory;
 mod pat;
-mod pci;
-mod pic;
+pub mod pci;
+pub mod pic;
 mod pit;
-mod pmm;
-mod scheduler;
-mod security;
+pub mod pmm;
+pub mod scheduler;
+pub mod security;
 mod serial;
-mod smp;
-mod syscall;
+pub mod smp;
+pub mod syscall;
 mod timer;
 mod usercopy;
 mod usermode;
-mod vmm;
+pub mod vmm;
 
 use core::arch::asm;
 use core::fmt::Write;

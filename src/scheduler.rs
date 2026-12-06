@@ -711,7 +711,7 @@ fn spawn_on_root(
             for register in 0..6 {
                 frame.add(register).write(0);
             }
-            frame.add(6).write(task_bootstrap as usize as u64);
+            frame.add(6).write(task_bootstrap as *const () as usize as u64);
             (*TASKS[index].context.get()).stack_pointer = frame_address as u64;
             *TASKS[index].entry.get() = entry;
         }

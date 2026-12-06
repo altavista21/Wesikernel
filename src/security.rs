@@ -40,7 +40,7 @@ pub fn initialize() -> Result<SecurityStatus, SecurityError> {
     }
 
     // SAFETY: CPUID leaf 7 subleaf 0 reports architectural supervisor protections.
-    let features = unsafe { __cpuid_count(7, 0) };
+    let features = __cpuid_count(7, 0);
     let supports_smep = features.ebx & CPUID_SMEP != 0;
     let supports_smap = features.ebx & CPUID_SMAP != 0;
 

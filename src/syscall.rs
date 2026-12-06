@@ -1,5 +1,3 @@
-use crate::idt::InterruptFrame;
-
 const SYSCALL_VECTOR: u64 = 0x80;
 const SYSCALL_PING: u64 = 0;
 const SYSCALL_ABI_VERSION: u64 = 1;
@@ -17,7 +15,7 @@ const EFAULT: u64 = (-14_i64) as u64;
 const PING_MAGIC: u64 = 0x5753_494b;
 
 #[repr(C)]
-struct UserSyscallFrame {
+pub struct UserSyscallFrame {
     r15: u64,
     r14: u64,
     r13: u64,

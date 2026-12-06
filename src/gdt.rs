@@ -44,7 +44,9 @@ struct DescriptorTablePointer {
 }
 
 #[repr(align(16))]
-struct KernelStack([u8; KERNEL_STACK_SIZE]);
+struct KernelStack {
+    _storage: [u8; KERNEL_STACK_SIZE],
+}
 
 struct CpuDescriptorTables {
     gdt: [u64; 7],
@@ -65,7 +67,9 @@ impl CpuDescriptorTables {
                 0x00af_fa00_0000_ffff,
             ],
             tss: TaskStateSegment::new(),
-            stack: KernelStack([0; KERNEL_STACK_SIZE]),
+            stack: KernelStack {
+                _storage: [0; KERNEL_STACK_SIZE],
+            },
         }
     }
 }

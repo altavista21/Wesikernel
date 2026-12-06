@@ -1,4 +1,3 @@
-.intel_syntax noprefix
 .section .rodata.ap_trampoline,"a",@progbits
 .balign 16
 .global ap_trampoline_start

@@ -1,4 +1,3 @@
-.intel_syntax noprefix
 .section .text.context_switch,"ax",@progbits
 .global wesikernel_context_switch
 .type wesikernel_context_switch,@function

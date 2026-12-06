@@ -260,13 +260,11 @@ pub fn cpu_info(logical_id: usize) -> Result<CpuDescriptor, SmpError> {
 /// The template contains the real-mode, protected-mode, and long-mode startup
 /// path. Its size must leave the parameter block at the fixed low-page offset.
 fn validate_trampoline_template_bounds() -> Result<usize, SmpError> {
-    // SAFETY: These symbols delimit a linker-retained assembly object.
-    let (start, end) = unsafe {
-        (
-            core::ptr::addr_of!(ap_trampoline_start) as usize,
-            core::ptr::addr_of!(ap_trampoline_end) as usize,
-        )
-    };
+    // These symbols delimit a linker-retained assembly object.
+    let (start, end) = (
+        core::ptr::addr_of!(ap_trampoline_start) as usize,
+        core::ptr::addr_of!(ap_trampoline_end) as usize,
+    );
     let size = end
         .checked_sub(start)
         .ok_or(SmpError::TrampolineTemplateInvalid)?;
@@ -295,7 +293,7 @@ pub fn install_trampoline_template(page: ApTrampolinePage) -> Result<usize, SmpE
     let size = validate_trampoline_template_bounds()?;
     let destination =
         crate::hhdm::physical_range_to_virtual(reserved, 4096).map_err(SmpError::Hhdm)? as *mut u8;
-    let source = unsafe { core::ptr::addr_of!(ap_trampoline_start) };
+    let source = core::ptr::addr_of!(ap_trampoline_start);
 
     // SAFETY: The source symbols delimit the retained template. The destination
     // is one exclusively reserved, page-aligned PMM frame mapped through HHDM.
