@@ -2,6 +2,7 @@
 #![no_main]
 
 pub mod acpi;
+pub mod ahci;
 pub mod apic;
 pub mod block;
 pub mod driver;
@@ -414,7 +415,39 @@ pub extern "C" fn _start() -> ! {
 
     let _ = smp_summary;
 
+    if let Err(error) = ahci::register_driver() {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: AHCI driver registration: {:?}",
+            error
+        );
+        halt_forever();
+    }
+    let _ = serial::write_line("[OK] AHCI PCI matcher registered (controller I/O remains disabled)");
+
     let pci_summary = pci::scan(|device| {
+        if ahci::is_ahci_device(&device) {
+            match ahci::discover(&device) {
+                Ok(controller) => {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "[AHCI] controller matched at {:02x}:{:02x}.{} ABAR=0x{:016x} BAR{}; MMIO/DMA not enabled",
+                        controller.pci_address.bus,
+                        controller.pci_address.device,
+                        controller.pci_address.function,
+                        controller.register_base,
+                        controller.register_bar
+                    );
+                }
+                Err(error) => {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "[AHCI] controller discovery rejected: {:?}",
+                        error
+                    );
+                }
+            }
+        }
         let _ = writeln!(
             serial::SerialWriter,
             "[PCI] {:02x}:{:02x}.{} vendor={:04x} device={:04x} class={:02x}:{:02x}:{:02x} command={:04x} irq={}",
