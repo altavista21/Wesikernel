@@ -585,10 +585,7 @@ fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), A
 ///
 /// DMA memory is not reused unless the command and active masks are clear,
 /// and both command-engine running bits have been observed clear.
-fn recover_port_engine(
-    window: &AhciRegisterWindow,
-    port: u8,
-) -> Result<(), AhciError> {
+fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), AhciError> {
     let port_base = port_register_base(port)?;
     stop_port_engine(window, port_base)?;
 
