@@ -1154,6 +1154,13 @@ pub fn exit_current() -> ! {
 /// call site after a successful wake. This primitive is cooperative: callers
 /// must not hold scheduler-internal locks while blocking.
 pub fn block_current() -> Result<(), SchedulerError> {
+    block_current_with(|| {})
+}
+
+/// Blocks the current task, releases an external guard after publishing the
+/// Blocked state, and only then switches to the scheduler. This closes the
+/// check-to-sleep race for wait queues protected by that guard.
+pub(crate) fn block_current_with(release: impl FnOnce()) -> Result<(), SchedulerError> {
     let restore_interrupts = !interrupts_disabled();
     if restore_interrupts {
         // SAFETY: Prevent a local interrupt from observing a half-published block.
@@ -1191,6 +1198,8 @@ pub fn block_current() -> Result<(), SchedulerError> {
                 Ordering::Acquire,
             )
             .map_err(|_| SchedulerError::InvalidTaskState)?;
+
+        release();
 
         // SAFETY: The scheduler context remains live for the duration of run().
         unsafe {
