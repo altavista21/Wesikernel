@@ -51,49 +51,23 @@ fn run_ahci_block_rw_self_test(
     let lba = device.sector_count - 1;
     let length = device.sector_size as usize;
     let mut original = [0_u8; 4096];
-    block::read(
-        device.block_device_id,
-        lba,
-        1,
-        &mut original[..length],
-    )?;
+    block::read(device.block_device_id, lba, 1, &mut original[..length])?;
 
     let mut pattern = [0_u8; 4096];
     for (index, byte) in pattern[..length].iter_mut().enumerate() {
         *byte = (index as u8).wrapping_mul(37).wrapping_add(0x5a);
     }
 
-    let write_result = block::write(
-        device.block_device_id,
-        lba,
-        1,
-        &pattern[..length],
-    );
+    let write_result = block::write(device.block_device_id, lba, 1, &pattern[..length]);
     let mut readback = [0_u8; 4096];
-    let readback_result = block::read(
-        device.block_device_id,
-        lba,
-        1,
-        &mut readback[..length],
-    );
-    let data_matches = write_result.is_ok()
-        && readback_result.is_ok()
-        && readback[..length] == pattern[..length];
+    let readback_result = block::read(device.block_device_id, lba, 1, &mut readback[..length]);
+    let data_matches =
+        write_result.is_ok() && readback_result.is_ok() && readback[..length] == pattern[..length];
 
     // Always attempt restoration after the test write, even if verification fails.
-    block::write(
-        device.block_device_id,
-        lba,
-        1,
-        &original[..length],
-    )?;
+    block::write(device.block_device_id, lba, 1, &original[..length])?;
     let mut restored = [0_u8; 4096];
-    block::read(
-        device.block_device_id,
-        lba,
-        1,
-        &mut restored[..length],
-    )?;
+    block::read(device.block_device_id, lba, 1, &mut restored[..length])?;
     if !data_matches || restored[..length] != original[..length] {
         return Err(block::BlockError::IoFailure);
     }
@@ -586,7 +560,8 @@ pub extern "C" fn _start() -> ! {
                                                         );
 
                                                         let mut sector = [0_u8; 4096];
-                                                        let sector_length = device_info.sector_size as usize;
+                                                        let sector_length =
+                                                            device_info.sector_size as usize;
                                                         match block::read(
                                                             device_info.block_device_id,
                                                             0,
@@ -608,7 +583,9 @@ pub extern "C" fn _start() -> ! {
                                                         }
 
                                                         if device_info.is_qemu_test_disk {
-                                                            match run_ahci_block_rw_self_test(&device_info) {
+                                                            match run_ahci_block_rw_self_test(
+                                                                &device_info,
+                                                            ) {
                                                                 Ok(lba) => {
                                                                     let _ = writeln!(
                                                                         serial::SerialWriter,
