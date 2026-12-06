@@ -469,7 +469,9 @@ pub extern "C" fn _start() -> ! {
                                         );
                                     } else if registers.ahci_enabled {
                                         for port_index in 0..usize::from(registers.port_count) {
-                                            if registers.implemented_ports & (1_u32 << port_index) == 0 {
+                                            if registers.implemented_ports & (1_u32 << port_index)
+                                                == 0
+                                            {
                                                 continue;
                                             }
                                             let port = registers.ports[port_index];
