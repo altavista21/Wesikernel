@@ -37,6 +37,7 @@ pub enum AhciError {
     Driver(DriverError),
     Pci(PciConfigError),
     MemoryMap(MemoryMapError),
+    Hhdm,
     Vmm(VmmError),
     NoUncachedPatEntry,
     InvalidPatMemoryType,
@@ -118,8 +119,16 @@ pub fn map_registers(
     pat: &PatInfo,
 ) -> Result<AhciRegisterWindow, AhciError> {
     let existing = AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire);
-    if existing != 0 && existing != controller.register_base {
-        return Err(AhciError::AlreadyMappedToDifferentController);
+    if existing != 0 {
+        if existing != controller.register_base {
+            return Err(AhciError::AlreadyMappedToDifferentController);
+        }
+        let page_offset = controller.register_base & PAGE_MASK;
+        return Ok(AhciRegisterWindow {
+            physical_base: controller.register_base,
+            virtual_base: AHCI_MMIO_VIRTUAL_BASE + page_offset,
+            length: AHCI_REGISTER_WINDOW_SIZE,
+        });
     }
 
     let pat_index = pat.uncached_index.ok_or(AhciError::NoUncachedPatEntry)?;
@@ -157,9 +166,7 @@ pub fn map_registers(
         match memory::validate_hhdm_range(physical_page, PAGE_SIZE) {
             Ok(()) => {
                 let alias =
-                    crate::hhdm::physical_to_virtual(physical_page).map_err(|_| AhciError::MemoryMap(
-                        MemoryMapError::RangeNotMapped,
-                    ))?;
+                    crate::hhdm::physical_to_virtual(physical_page).map_err(|_| AhciError::Hhdm)?;
                 if let Some(alias_index) = vmm::cache_index(alias).map_err(AhciError::Vmm)? {
                     let alias_type = *pat
                         .entries
@@ -180,14 +187,6 @@ pub fn map_registers(
         if vmm::translate(virtual_page).map_err(AhciError::Vmm)?.is_some() {
             return Err(AhciError::VirtualAddressConflict);
         }
-    }
-
-    if existing == controller.register_base {
-        return Ok(AhciRegisterWindow {
-            physical_base: controller.register_base,
-            virtual_base: AHCI_MMIO_VIRTUAL_BASE + page_offset,
-            length: AHCI_REGISTER_WINDOW_SIZE,
-        });
     }
 
     let flags = PageFlags {
