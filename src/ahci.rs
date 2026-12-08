@@ -521,7 +521,8 @@ static mut AHCI_BLOCK_DEVICES: [crate::block::BlockDeviceDescriptor; MAX_AHCI_PO
         read_with_context: Some(ahci_block_read_with_context),
         write_with_context: Some(ahci_block_write_with_context),
     }
-}; MAX_AHCI_PORTS];
+};
+    MAX_AHCI_PORTS];
 
 struct AhciIoGuard {
     port_index: usize,
