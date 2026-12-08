@@ -509,20 +509,19 @@ pub struct AhciSataDeviceInfo {
     pub is_qemu_test_disk: bool,
 }
 
-static mut AHCI_BLOCK_DEVICES: [crate::block::BlockDeviceDescriptor; MAX_AHCI_PORTS] =
-    [const {
-        crate::block::BlockDeviceDescriptor {
-            name: "ahci-sata",
-            sector_count: 0,
-            sector_size: 512,
-            read_only: false,
-            read: ahci_block_read,
-            write: ahci_block_write,
-            context: 0,
-            read_with_context: Some(ahci_block_read_with_context),
-            write_with_context: Some(ahci_block_write_with_context),
-        }
-    }; MAX_AHCI_PORTS];
+static mut AHCI_BLOCK_DEVICES: [crate::block::BlockDeviceDescriptor; MAX_AHCI_PORTS] = [const {
+    crate::block::BlockDeviceDescriptor {
+        name: "ahci-sata",
+        sector_count: 0,
+        sector_size: 512,
+        read_only: false,
+        read: ahci_block_read,
+        write: ahci_block_write,
+        context: 0,
+        read_with_context: Some(ahci_block_read_with_context),
+        write_with_context: Some(ahci_block_write_with_context),
+    }
+}; MAX_AHCI_PORTS];
 
 struct AhciIoGuard {
     port_index: usize,
