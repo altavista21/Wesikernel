@@ -3,6 +3,7 @@ use crate::capability::{
 };
 use crate::pci::PciDevice;
 use crate::scheduler::TaskId;
+use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub const MAX_BROKER_DEVICES: usize = 128;
@@ -76,23 +77,38 @@ static DEVICES: [DeviceRecord; MAX_BROKER_DEVICES] =
     [const { DeviceRecord::new() }; MAX_BROKER_DEVICES];
 static REGISTRY_LOCKED: AtomicBool = AtomicBool::new(false);
 
-struct RegistryGuard;
+struct RegistryGuard {
+    restore_interrupts: bool,
+}
 
 impl RegistryGuard {
     fn acquire() -> Self {
+        let flags: u64;
+        // SAFETY: Prevent local interrupt re-entry while the registry lock is held.
+        unsafe {
+            asm!("pushfq", "pop {}", "cli", out(reg) flags);
+        }
         while REGISTRY_LOCKED
             .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
         {
             core::hint::spin_loop();
         }
-        Self
+        Self {
+            restore_interrupts: flags & (1 << 9) != 0,
+        }
     }
 }
 
 impl Drop for RegistryGuard {
     fn drop(&mut self) {
         REGISTRY_LOCKED.store(false, Ordering::Release);
+        if self.restore_interrupts {
+            // SAFETY: The lock is released before restoring the prior interrupt state.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+        }
     }
 }
 
@@ -184,4 +200,32 @@ pub fn query_device(
         interrupt_line: interrupt as u8,
         interrupt_pin: (interrupt >> 8) as u8,
     })
+}
+
+/// Exercises the broker's read-only grant, metadata filtering, rights check,
+/// and stale-handle rejection against the first enumerated PCI function.
+pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
+    let object_id = DeviceObjectId(1);
+    let handle = grant_device_read(owner, object_id)?;
+    let snapshot = query_device(owner, handle)?;
+    if snapshot.object_id != object_id || snapshot.vendor_id == u16::MAX {
+        let _ = capability::revoke(owner, handle);
+        return Err(BrokerError::InvalidDevice);
+    }
+    if capability::with_authorized(
+        owner,
+        handle,
+        CapabilityObjectKind::Device,
+        CapabilityRights::CONTROL,
+        |_| (),
+    ) != Err(CapabilityError::InsufficientRights)
+    {
+        let _ = capability::revoke(owner, handle);
+        return Err(BrokerError::InvalidCapability);
+    }
+    capability::revoke(owner, handle).map_err(BrokerError::Capability)?;
+    if query_device(owner, handle) != Err(BrokerError::Capability(CapabilityError::InvalidHandle)) {
+        return Err(BrokerError::InvalidCapability);
+    }
+    Ok(())
 }
