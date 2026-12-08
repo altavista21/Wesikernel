@@ -1,6 +1,6 @@
 # Wesikernel Driver Isolation Design
 
-Status: DRI-1 passed CI. DRI-2.1 task teardown safeguards and DRI-2.2 kernel-owned endpoint/process descriptor foundations are implemented; latest integration is pending CI.
+Status: DRI-1 passed CI. DRI-2.1 teardown safeguards and DRI-2.2 endpoint/process descriptor foundations passed CI. DRI-2.3 adds capability-checked Ring 3 endpoint send/receive syscalls; QEMU validation is pending.
 
 ## Goal
 
@@ -42,7 +42,7 @@ The existing driver registry freeze is an initialization-order safeguard only. I
 Define fixed-capacity, allocation-free capability objects, generation-checked handles, per-task ownership, rights, and revocation. Define a versioned driver IPC request ABI. Add negative self-checks for stale, forged, wrong-owner, and insufficient-rights handles.
 
 ### DRI-2: User driver process lifecycle
-Provide a controlled Ring 3 task creation path with a private address space, user entry point, user stack, and explicit kernel-managed resources. Revoke every task-owned capability and close its endpoints on normal exit or user exception before returning to the scheduler; retain task stacks and address-space frames until the finished-task reaper confirms the task is no longer referenced. DRI-2.2 adds generation-checked, paired IPC endpoints with one owning task per side, endpoint capabilities, and a kernel launch descriptor. User-origin interrupts remain disabled until a safe interrupt-return path exists. The endpoint syscall ABI and untrusted user-request dispatcher are not yet enabled.
+Provide a controlled Ring 3 task creation path with a private address space, user entry point, user stack, and explicit kernel-managed resources. Revoke every task-owned capability and close its endpoints on normal exit or user exception before returning to the scheduler; retain task stacks and address-space frames until the finished-task reaper confirms the task is no longer referenced. DRI-2.2 adds generation-checked, paired IPC endpoints with one owning task per side, endpoint capabilities, and a kernel launch descriptor. User-origin interrupts remain disabled until a safe interrupt-return path exists. DRI-2.3 exposes nonblocking endpoint send/receive syscalls. Each call validates the current task, endpoint handle, capability object identity, rights, and user buffer. Receive keeps the message queued if copying to user memory fails. Blocking endpoint receive and the untrusted device-request dispatcher remain later work.
 
 ### DRI-3: Kernel device broker
 Move device ownership and hardware-changing operations behind broker entry points. Validate every request against the caller's capabilities. Keep PCI configuration, MMIO, DMA, and reset operations in Ring 0 initially.
