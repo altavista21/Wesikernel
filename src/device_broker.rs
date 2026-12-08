@@ -61,6 +61,7 @@ pub enum BrokerError {
     SelfCheckRevocation,
     SelfCheckDmaPolicy,
     SelfCheckWriteDenied,
+    SelfCheckProtocol(crate::driver_protocol::DriverProtocolError),
 }
 
 struct DeviceRecord {
@@ -432,7 +433,7 @@ pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
     if !crate::dma_policy::self_check() {
         return Err(BrokerError::SelfCheckDmaPolicy);
     }
-    crate::driver_protocol::self_check().map_err(BrokerError::Protocol)?;
+    crate::driver_protocol::self_check().map_err(BrokerError::SelfCheckProtocol)?;
     block_dispatch_self_check(owner)?;
     Ok(())
 }
