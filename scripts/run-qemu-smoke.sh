@@ -38,7 +38,7 @@ if [[ ! -x "$limine_dir/limine" ]]; then
 fi
 limine_tool="$limine_dir/limine"
 [[ -x "$limine_tool" ]] || {
-    printf 'ERROR: Limine host utility was not built in %s\\n' "$limine_dir" >&2
+    printf 'ERROR: Limine host utility was not built in %s\n' "$limine_dir" >&2
     exit 1
 }
 bios_cd="$(find_limine_file limine-bios-cd.bin)"
@@ -152,7 +152,7 @@ done
 
 registered_disk_count="$(grep -Fc '[OK] AHCI block device registered:' "$serial_log")"
 if [[ "$registered_disk_count" -lt 2 ]]; then
-    printf 'ERROR: expected at least 2 AHCI block devices, found %s\\n' "$registered_disk_count" >&2
+    printf 'ERROR: expected at least 2 AHCI block devices, found %s\n' "$registered_disk_count" >&2
     cat "$serial_log" >&2
     exit 1
 fi
