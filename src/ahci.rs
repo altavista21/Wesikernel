@@ -654,24 +654,31 @@ fn restart_idle_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(),
     Ok(())
 }
 
+fn stop_port_engine_for_recovery(
+    window: &AhciRegisterWindow,
+    port_base: u64,
+) -> Result<(), AhciError> {
+    // Unlike the normal stop path, recovery must be able to stop an engine
+    // whose command is still outstanding. Its DMA memory remains quarantined
+    // until COMRESET clears both PxCI and PxSACT below.
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command & !1)?;
+    wait_register(window, port_base + 0x18, 1 << 15, 0)
+        .map_err(|_| AhciError::StopCommandEngineTimeout)?;
+
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command & !(1 << 4))?;
+    wait_register(window, port_base + 0x18, 1 << 14, 0)
+        .map_err(|_| AhciError::StopFisReceiveTimeout)?;
+    Ok(())
+}
+
 fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), AhciError> {
     let port_base = port_register_base(port)?;
-    stop_port_engine(window, port_base)?;
+    stop_port_engine_for_recovery(window, port_base)?;
 
-    if read_mmio_register(window, port_base + 0x38)? != 0
-        || read_mmio_register(window, port_base + 0x34)? != 0
-    {
-        return Err(AhciError::PortBusy);
-    }
-
-    let sata_status = read_mmio_register(window, port_base + 0x28)?;
-    if sata_status & 0x0f != 3 || (sata_status >> 8) & 0x0f != 1 {
-        return Err(AhciError::UnsupportedDmaDevice);
-    }
-
-    // A task-file error can survive a command-engine restart. Quiesce DMA
-    // first, then reset the SATA link before allowing the shared DMA slot
-    // to be reused.
+    // COMRESET is the recovery boundary for a command that did not retire
+    // normally. Never reuse its DMA buffers until the HBA clears both masks.
     let sata_control = read_mmio_register(window, port_base + 0x2c)?;
     write_mmio_register(window, port_base + 0x2c, (sata_control & !0x0f) | 1)?;
     let reset_delay = crate::pit::delay_microseconds(1000);
@@ -682,11 +689,17 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
         .map_err(|_| AhciError::LinkDetectionTimeout)?;
     wait_register(window, port_base + 0x28, 0x0f00, 0x0100)
         .map_err(|_| AhciError::LinkActiveTimeout)?;
+    wait_register(window, port_base + 0x38, u32::MAX, 0)
+        .map_err(|_| AhciError::PortBusy)?;
+    wait_register(window, port_base + 0x34, u32::MAX, 0)
+        .map_err(|_| AhciError::PortBusy)?;
+
     let task_file = wait_task_file_ready(window, port_base + 0x20)?;
     if task_file & 1 != 0 {
         return Err(AhciError::DeviceError);
     }
 
+    // PxIS and PxSERR are write-one-to-clear status registers.
     write_mmio_register(window, port_base + 0x10, u32::MAX)?;
     write_mmio_register(window, port_base + 0x30, u32::MAX)?;
 
