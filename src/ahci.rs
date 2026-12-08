@@ -1024,9 +1024,12 @@ fn transfer_block(
     }
     let sector_size = AHCI_SECTOR_SIZE.load(Ordering::Acquire) as usize;
     let port = AHCI_PORT_INDEX.load(Ordering::Acquire);
+    if port >= MAX_AHCI_PORTS as u64 {
+        return Err(crate::block::BlockError::InvalidDevice);
+    }
     let data_buffer =
         AHCI_DMA_DATA_BUFFER_VIRTUAL[port as usize].load(Ordering::Acquire) as *mut u8;
-    if data_buffer.is_null() || port >= MAX_AHCI_PORTS as u64 {
+    if data_buffer.is_null() {
         return Err(crate::block::BlockError::IoFailure);
     }
     let sectors_per_command = (AHCI_MAX_TRANSFER_BYTES / sector_size).max(1);
