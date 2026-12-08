@@ -1919,6 +1919,64 @@ fn run_ring3_ipc_process_test() {
         }
     };
 
+    let endpoint_pair = match ipc::create_endpoint_pair(sender_task, receiver_task) {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Driver IPC endpoint pair creation: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    };
+    let sender_descriptor =
+        match scheduler::attach_driver_endpoint(sender_task, endpoint_pair.first) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: Driver sender descriptor: {:?}",
+                    error
+                );
+                halt_forever();
+            }
+        };
+    let receiver_descriptor =
+        match scheduler::attach_driver_endpoint(receiver_task, endpoint_pair.second) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: Driver receiver descriptor: {:?}",
+                    error
+                );
+                halt_forever();
+            }
+        };
+    if scheduler::driver_process_descriptor(sender_task) != Some(sender_descriptor)
+        || scheduler::driver_process_descriptor(receiver_task) != Some(receiver_descriptor)
+        || ipc::send_endpoint(receiver_task, endpoint_pair.first, b"forbidden")
+            != Err(ipc::IpcError::EndpointOwnerMismatch)
+        || ipc::send_endpoint(sender_task, endpoint_pair.first, b"driver").is_err()
+    {
+        let _ = serial::write_line("ERROR: Driver endpoint ownership or descriptor validation failed");
+        halt_forever();
+    }
+    let endpoint_message = match ipc::receive_endpoint(receiver_task, endpoint_pair.second) {
+        Ok(Some(value)) => value,
+        Ok(None) | Err(_) => {
+            let _ = serial::write_line("ERROR: Driver endpoint delivery failed");
+            halt_forever();
+        }
+    };
+    if endpoint_message.sender != sender_task.as_u64()
+        || endpoint_message.as_bytes() != b"driver"
+    {
+        let _ = serial::write_line("ERROR: Driver endpoint message identity or payload mismatch");
+        halt_forever();
+    }
+
     match scheduler::run() {
         Ok(2) => {}
         Ok(completed) => {
@@ -1968,6 +2026,26 @@ fn run_ring3_ipc_process_test() {
     let received_sender =
         unsafe { core::ptr::read_volatile(receiver_data_virtual.add(32).cast::<u64>()) };
     let received_payload = unsafe { core::ptr::read_volatile(receiver_data_virtual.add(16)) };
+    if ipc::send_endpoint(sender_task, endpoint_pair.first, b"after-exit")
+        != Err(ipc::IpcError::EndpointClosed)
+        || capability::with_authorized(
+            sender_task,
+            sender_descriptor.endpoint_capability,
+            capability::CapabilityObjectKind::IpcEndpoint,
+            capability::CapabilityRights::READ,
+            |_| (),
+        ) != Err(capability::CapabilityError::InvalidHandle)
+        || capability::with_authorized(
+            receiver_task,
+            receiver_descriptor.endpoint_capability,
+            capability::CapabilityObjectKind::IpcEndpoint,
+            capability::CapabilityRights::READ,
+            |_| (),
+        ) != Err(capability::CapabilityError::InvalidHandle)
+    {
+        let _ = serial::write_line("ERROR: Driver endpoint or capability teardown failed");
+        halt_forever();
+    }
     if sender_status != 1
         || receiver_status != 1
         || received_sender != sender_task.as_u64()
@@ -2015,6 +2093,7 @@ fn run_ring3_ipc_process_test() {
     }
 
     let _ = serial::write_line(
+        "[OK] Driver process descriptors: endpoint ownership, capability grant, cross-owner rejection, and teardown verified",
         "[OK] Ring 3 IPC process test: separate address spaces, payload, sender identity verified",
     );
 }
