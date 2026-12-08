@@ -657,10 +657,7 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
     write_mmio_register(window, port_base + 0x18, command | 1)?;
     wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)
         .map_err(|_| AhciError::StartCommandEngineTimeout)?;
-    wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0)
-        .map_err(|_| AhciError::TaskFileReadyTimeout)?;
-
-    let task_file = read_mmio_register(window, port_base + 0x20)?;
+    let task_file = wait_task_file_ready(window, port_base + 0x20)?;
     if task_file & 1 != 0 {
         return Err(AhciError::DeviceError);
     }
