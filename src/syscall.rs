@@ -240,6 +240,15 @@ pub extern "C" fn wesikernel_syscall_handler(
                     return frame;
                 }
             };
+            if address_space
+                .validate_user_range(saved.rsi, capacity as u64, true, false)
+                .is_err()
+            {
+                saved.rax = EFAULT;
+                saved.rsi = 0;
+                saved.rdx = 0;
+                return frame;
+            }
             let mut sender = 0_u64;
             let mut length = 0_u64;
             let result = crate::ipc::receive_with(channel, capacity, |message| {
@@ -320,13 +329,27 @@ pub extern "C" fn wesikernel_syscall_handler(
                     return frame;
                 }
             };
+            if address_space
+                .validate_user_range(saved.rsi, capacity as u64, true, false)
+                .is_err()
+            {
+                saved.rax = EFAULT;
+                saved.rsi = 0;
+                saved.rdx = 0;
+                return frame;
+            }
             let mut sender = 0_u64;
             let mut length = 0_u64;
             let result = crate::ipc::receive_blocking_with(channel, capacity, |message| {
                 // SAFETY: The current task remains blocked or running with its
                 // address space retained until this bounded copy completes.
-                let copied = unsafe {
-                    crate::usercopy::copy_to_user(&address_space, saved.rsi, message.as_bytes())
+                let copied = if message.as_bytes().is_empty() {
+                    Ok(())
+                } else {
+                    // SAFETY: The task's address space remains stable during delivery.
+                    unsafe {
+                        crate::usercopy::copy_to_user(&address_space, saved.rsi, message.as_bytes())
+                    }
                 };
                 if copied.is_ok() {
                     sender = message.sender;
