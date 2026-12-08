@@ -454,6 +454,28 @@ pub fn receive_endpoint(
     }
 }
 
+/// Delivers a message before removing it from the queue. A failed user copy
+/// leaves the message available for a later receive attempt.
+pub fn receive_endpoint_with(
+    receiver: crate::scheduler::TaskId,
+    endpoint_id: EndpointId,
+    maximum_length: usize,
+    deliver: impl FnOnce(&Message) -> bool,
+) -> Result<Option<Message>, IpcError> {
+    let _guard = EndpointRegistryGuard::acquire();
+    let endpoint = endpoint_slot(endpoint_id)?;
+    if !endpoint.owner_matches(receiver) {
+        return Err(IpcError::EndpointOwnerMismatch);
+    }
+    let result = endpoint
+        .channel
+        .receive_with(maximum_length, deliver)?;
+    if result.is_none() && endpoint.peer_closed.load(Ordering::Acquire) {
+        return Err(IpcError::EndpointClosed);
+    }
+    Ok(result)
+}
+
 /// Closes all endpoints owned by a task and notifies each surviving peer.
 pub fn close_task_endpoints(owner: crate::scheduler::TaskId) {
     let _guard = EndpointRegistryGuard::acquire();
