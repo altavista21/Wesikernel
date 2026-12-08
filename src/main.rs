@@ -2093,6 +2093,8 @@ fn run_ring3_ipc_process_test() {
 
     let _ = serial::write_line(
         "[OK] Driver process descriptors: endpoint ownership, capability grant, cross-owner rejection, and teardown verified",
+    );
+    let _ = serial::write_line(
         "[OK] Ring 3 IPC process test: separate address spaces, payload, sender identity verified",
     );
 }
