@@ -83,6 +83,7 @@ serial_log="$work_dir/serial.log"
 set +e
 timeout --signal=TERM 40s qemu-system-x86_64 \
     -machine q35 \
+    -device intel-iommu \
     -cpu max \
     -smp 4 \
     -m 512M \
@@ -117,6 +118,8 @@ required_markers=(
     "[OK] HHDM"
     "[OK] ACPI DMAR parser: DRHD, RMRR, PCI scopes, and malformed input verified"
     "[OK] DMA policy: user DMA denied unless device isolation is verified"
+    "[OK] VT-d capability parser: version, domains, SAGAW, MGAW, and ECAP verified"
+    "[OK] VT-d hardware discovery:"
     "[OK] VMM:"
     "[OK] security hardening:"
     "[OK] Trusted driver registry frozen;"
@@ -171,4 +174,4 @@ if grep -Eq '(^|[[:space:]])(ERROR:|KERNEL PANIC:)' "$serial_log"; then
 fi
 
 cat "$serial_log"
-printf '%s\n' "QEMU smoke test passed: BSP boot, APs online, interrupt routing, LAPIC timer, DMAR parser, and fail-closed DMA policy verified."
+printf '%s\n' "QEMU smoke test passed: BSP boot, APs online, interrupt routing, LAPIC timer, DMAR parser, VT-d capability discovery, and fail-closed DMA policy verified."
