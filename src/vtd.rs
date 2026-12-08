@@ -239,6 +239,9 @@ fn map_and_read_unit(
         global_status,
         fault_status,
         capabilities,
+        root_table_physical: 0,
+        context_table_physical: [0; 256],
+        context_table_count: 0,
     })
 }
 
@@ -305,7 +308,12 @@ pub fn self_check() -> bool {
     if decode_capabilities(version, 3_u64 | (47_u64 << 16), extended_capability, 48).is_ok() {
         return false;
     }
-    decode_capabilities(version, capability, extended_capability, 39).is_err()
+    if !decode_capabilities(version, capability, extended_capability, 39).is_err() {
+        return false;
+    }
+    encode_root_entry(0x0012_3000) == Ok(0x0012_3001)
+        && encode_root_entry(0).is_err()
+        && encode_root_entry(0x0012_3001).is_err()
 }
 
 
