@@ -1065,6 +1065,18 @@ pub fn terminate_current_user_exception(
         "USER TASK FAULT: vector={} error={:#018x} rip={:#018x} rsp={:#018x}",
         vector, error_code, saved.common.instruction_pointer, saved.user_stack_pointer
     );
+    if vector == 14 {
+        let fault_address: u64;
+        // SAFETY: This handler runs in ring 0 after validating the task exception frame.
+        unsafe {
+            asm!("mov {}, cr2", out(reg) fault_address, options(nomem, nostack, preserves_flags));
+        }
+        let _ = writeln!(
+            writer,
+            "USER PAGE FAULT ADDRESS: {:#018x}",
+            fault_address
+        );
+    }
 
     let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
     if scheduler_context.is_null() {
