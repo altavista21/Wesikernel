@@ -510,6 +510,10 @@ pub extern "C" fn _start() -> ! {
         );
         halt_forever();
     }
+    driver::freeze_registry();
+    let _ = serial::write_line(
+        "[OK] Trusted driver registry frozen; late driver registration and pre-freeze probing are blocked",
+    );
     let _ = serial::write_line(
         "[OK] AHCI PCI matcher registered; SATA command I/O is enabled only after DMA validation",
     );
