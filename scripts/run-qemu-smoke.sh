@@ -115,6 +115,7 @@ required_markers=(
     "Wesikernel: boot sequence started"
     "[OK] BSP GDT and TSS"
     "[OK] HHDM"
+    "[OK] DMA policy: user DMA denied unless device isolation is verified"
     "[OK] VMM:"
     "[OK] security hardening:"
     "[OK] Trusted driver registry frozen;"
