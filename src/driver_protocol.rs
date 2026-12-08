@@ -155,9 +155,10 @@ pub fn self_check() -> Result<(), DriverProtocolError> {
     valid[40..44].copy_from_slice(&512_u32.to_le_bytes());
 
     let decoded = DriverRequest::decode(&valid)?;
-    if decoded.version != DRIVER_PROTOCOL_VERSION
-        || decoded.validate() != Ok(DriverOperation::Read)
-    {
+    if decoded.version != DRIVER_PROTOCOL_VERSION {
+        return Err(DriverProtocolError::InvalidFlags);
+    }
+    if decoded.validate() != Ok(DriverOperation::Read) {
         return Err(DriverProtocolError::InvalidFlags);
     }
     if DriverRequest::decode(&valid[..DRIVER_REQUEST_SIZE - 1])
