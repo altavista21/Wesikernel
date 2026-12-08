@@ -522,7 +522,7 @@ static mut AHCI_BLOCK_DEVICES: [crate::block::BlockDeviceDescriptor; MAX_AHCI_PO
 
 struct AhciIoGuard {
     port_index: usize,
-};
+}
 
 /// Serializes the shared command slot and DMA bounce buffer.
 ///
