@@ -128,7 +128,7 @@ required_markers=(
     "[OK] AHCI block device registered:"
     "[OK] AHCI block read: LBA 0"
     "[OK] AHCI multi-sector block I/O: LBA"
-    "[OK] AHCI error recovery: rejected ATA command, reset SATA link, and completed a subsequent block read"
+    "[OK] AHCI SATA link reset: COMRESET, command-engine restart, and subsequent block read verified"
 )
 
 for marker in "${required_markers[@]}"; do
