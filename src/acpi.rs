@@ -520,13 +520,12 @@ fn parse_dmar(table: *const u8, table_length: u64) -> Result<DmarSummary, AcpiEr
                 }
                 let scope_count =
                     parse_dmar_device_scopes(table, offset + 24, offset + structure_length)?;
-                summary.reserved_regions[summary.reserved_region_count] =
-                    DmarReservedRegion {
-                        base,
-                        limit_inclusive,
-                        segment,
-                        device_scope_count: scope_count,
-                    };
+                summary.reserved_regions[summary.reserved_region_count] = DmarReservedRegion {
+                    base,
+                    limit_inclusive,
+                    segment,
+                    device_scope_count: scope_count,
+                };
                 summary.reserved_region_count += 1;
             }
             _ => {}
@@ -541,11 +540,7 @@ fn parse_dmar(table: *const u8, table_length: u64) -> Result<DmarSummary, AcpiEr
     Ok(summary)
 }
 
-fn parse_dmar_device_scopes(
-    table: *const u8,
-    mut offset: u64,
-    end: u64,
-) -> Result<u16, AcpiError> {
+fn parse_dmar_device_scopes(table: *const u8, mut offset: u64, end: u64) -> Result<u16, AcpiError> {
     let mut count = 0_u16;
     while offset < end {
         if end - offset < 6 {
