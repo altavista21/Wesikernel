@@ -443,7 +443,7 @@ pub fn receive_endpoint(
 /// Closes all endpoints owned by a task and notifies each surviving peer.
 pub fn close_task_endpoints(owner: crate::scheduler::TaskId) {
     let _guard = EndpointRegistryGuard::acquire();
-    for (index, endpoint) in DRIVER_ENDPOINTS.iter().enumerate() {
+    for endpoint in DRIVER_ENDPOINTS.iter() {
         if !endpoint.owner_matches(owner) {
             continue;
         }
@@ -457,7 +457,6 @@ pub fn close_task_endpoints(owner: crate::scheduler::TaskId) {
         endpoint.active.store(false, Ordering::Release);
         endpoint.peer_raw.store(0, Ordering::Relaxed);
         endpoint.reset_queue();
-        let _ = index;
     }
 }
 
