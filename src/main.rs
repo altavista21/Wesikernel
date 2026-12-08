@@ -39,7 +39,6 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 static SCHEDULER_TASK_A_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_CAPABILITY_CHECKS: AtomicU64 = AtomicU64::new(0);
-static SCHEDULER_BROKER_CHECKS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_TASK_B_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_REUSED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_BLOCKED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -155,11 +154,6 @@ fn scheduler_test_task_a() {
         scheduler::halt_current();
     }
     SCHEDULER_CAPABILITY_CHECKS.fetch_add(1, Ordering::Release);
-    if device_broker::self_check(owner).is_err() {
-        scheduler::halt_current();
-    }
-    SCHEDULER_BROKER_CHECKS.fetch_add(1, Ordering::Release);
-
     for _ in 0..3 {
         let observed_ticks = timer::ticks();
         while timer::ticks() == observed_ticks {
@@ -1145,6 +1139,14 @@ pub extern "C" fn _start() -> ! {
             halt_forever();
         }
     };
+    if device_broker::self_check(task_a_id).is_err() {
+        let _ = serial::write_line("ERROR: device broker capability and block dispatch self-check failed");
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] device broker: PCI identity, capability rights, block read dispatch, and write denial verified",
+    );
+
     let task_b_id = match scheduler::spawn(scheduler_test_task_b) {
         Ok(task_id) => task_id,
         Err(error) => {
@@ -1232,8 +1234,7 @@ pub extern "C" fn _start() -> ! {
         Ok(2)
             if SCHEDULER_TASK_A_STEPS.load(Ordering::Acquire) == 3
                 && SCHEDULER_TASK_B_STEPS.load(Ordering::Acquire) == 3
-                && SCHEDULER_CAPABILITY_CHECKS.load(Ordering::Acquire) == 1
-                && SCHEDULER_BROKER_CHECKS.load(Ordering::Acquire) == 1 =>
+                && SCHEDULER_CAPABILITY_CHECKS.load(Ordering::Acquire) == 1 =>
         {
             if let Err(error) = timer::stop() {
                 let _ = writeln!(
@@ -1470,9 +1471,6 @@ pub extern "C" fn _start() -> ! {
 
     let _ = serial::write_line(
         "[OK] driver capability table: owner, rights, generation, revocation verified",
-    );
-    let _ = serial::write_line(
-        "[OK] device broker: PCI identity snapshot is read-only; capability rights and revocation verified",
     );
     run_ring3_smoke_test();
     run_ring3_ipc_process_test();
