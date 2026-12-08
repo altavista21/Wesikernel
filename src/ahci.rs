@@ -905,9 +905,7 @@ pub fn initialize_sata_device(
 ///
 /// The reserved command must be rejected by the device. Recovery performs a
 /// COMRESET only after the command and active masks prove that DMA is quiescent.
-pub fn run_qemu_error_recovery_self_test(
-    device: &AhciSataDeviceInfo,
-) -> Result<(), AhciError> {
+pub fn run_qemu_error_recovery_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
     if !device.is_qemu_test_disk || device.serial != *b"WESIKERNEL-TEST-DISK" {
         return Err(AhciError::UnsupportedDmaDevice);
     }
