@@ -610,6 +610,23 @@ pub extern "C" fn _start() -> ! {
                                                     &port,
                                                 ) {
                                                     Ok(device_info) => {
+                                                        match device_broker::bind_block_device(
+                                                            controller.pci_address,
+                                                            device_info.block_device_id,
+                                                        ) {
+                                                            Ok(()) => {
+                                                                let _ = serial::write_line(
+                                                                    "[OK] device broker: AHCI block device bound behind kernel broker",
+                                                                );
+                                                            }
+                                                            Err(error) => {
+                                                                let _ = writeln!(
+                                                                    serial::SerialWriter,
+                                                                    "[WARN] device broker could not bind AHCI block device: {:?}",
+                                                                    error
+                                                                );
+                                                            }
+                                                        }
                                                         let _ = writeln!(
                                                             serial::SerialWriter,
                                                             "[OK] AHCI command engine: port {}, CLB={:#x}, FB={:#x}, CTBA={:#x}, DMA buffer={:#x}",
