@@ -136,6 +136,16 @@ impl TaskSlot {
 unsafe impl Sync for TaskSlot {}
 
 static TASKS: [TaskSlot; MAX_TASKS] = [const { TaskSlot::new() }; MAX_TASKS];
+
+fn revoke_task_capabilities(task_index: usize) {
+    if let Some(task) = TASKS.get(task_index) {
+        let owner = TaskId {
+            index: task_index,
+            generation: task.generation.load(Ordering::Acquire),
+        };
+        let _ = crate::capability::revoke_all(owner);
+    }
+}
 struct CpuSchedulerState {
     current_task: AtomicUsize,
     scheduler_context: AtomicPtr<TaskContext>,
@@ -502,6 +512,8 @@ pub fn reap_finished(task_id: TaskId) -> Result<(), SchedulerError> {
     {
         return Err(SchedulerError::TaskStillReferenced);
     }
+
+    revoke_task_capabilities(task_id.index);
 
     task.state
         .compare_exchange(
@@ -1092,6 +1104,7 @@ pub fn terminate_current_user_exception(
     {
         halt_current();
     }
+    revoke_task_capabilities(task_id);
     task.interrupt_frame
         .store(core::ptr::null_mut(), Ordering::Release);
 
@@ -1145,6 +1158,7 @@ pub fn exit_current() -> ! {
     {
         halt_current();
     }
+    revoke_task_capabilities(task_id);
     task.interrupt_frame
         .store(core::ptr::null_mut(), Ordering::Release);
 
