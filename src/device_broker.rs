@@ -212,10 +212,7 @@ pub fn query_device(
 
 /// Associates a kernel-owned block device with its enumerated PCI function.
 /// The block device remains implemented by the trusted kernel driver.
-pub fn bind_block_device(
-    address: PciAddress,
-    block_device_id: usize,
-) -> Result<(), BrokerError> {
+pub fn bind_block_device(address: PciAddress, block_device_id: usize) -> Result<(), BrokerError> {
     let packed = u64::from(address.bus)
         | (u64::from(address.device) << 8)
         | (u64::from(address.function) << 16);
@@ -249,7 +246,11 @@ pub fn grant_block_access(
         return Err(BrokerError::DeviceNotBound);
     }
     let bits = CapabilityRights::READ.bits()
-        | if writable { CapabilityRights::WRITE.bits() } else { 0 };
+        | if writable {
+            CapabilityRights::WRITE.bits()
+        } else {
+            0
+        };
     let rights = CapabilityRights::from_bits(bits).ok_or(BrokerError::InvalidCapability)?;
     capability::grant(
         owner,
@@ -334,9 +335,7 @@ pub fn dispatch_block_request(
                 bytes_transferred: request.buffer_length,
             })
         }
-        DriverOperation::Flush | DriverOperation::Reset => {
-            Err(BrokerError::UnsupportedOperation)
-        }
+        DriverOperation::Flush | DriverOperation::Reset => Err(BrokerError::UnsupportedOperation),
     }
 }
 
@@ -374,8 +373,7 @@ fn block_dispatch_self_check(owner: TaskId) -> Result<(), BrokerError> {
     let encoded_block_id = DEVICES[object_id.index()]
         .block_device_id
         .load(Ordering::Acquire);
-    let block_id =
-        usize::try_from(encoded_block_id - 1).map_err(|_| BrokerError::InvalidDevice)?;
+    let block_id = usize::try_from(encoded_block_id - 1).map_err(|_| BrokerError::InvalidDevice)?;
     let info = crate::block::info(block_id).map_err(BrokerError::Block)?;
     let length = info.sector_size as usize;
     let handle = grant_block_access(owner, object_id, false)?;
@@ -388,9 +386,7 @@ fn block_dispatch_self_check(owner: TaskId) -> Result<(), BrokerError> {
 
     let write_request = encode_block_request(2, handle, 0, info.sector_size);
     if dispatch_block_request(owner, &write_request, &mut buffer[..length])
-        != Err(BrokerError::Capability(
-            CapabilityError::InsufficientRights,
-        ))
+        != Err(BrokerError::Capability(CapabilityError::InsufficientRights))
     {
         let _ = capability::revoke(owner, handle);
         return Err(BrokerError::InvalidCapability);
