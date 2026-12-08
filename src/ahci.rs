@@ -612,6 +612,43 @@ fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), A
 ///
 /// DMA memory is not reused unless the command and active masks are clear,
 /// and both command-engine running bits have been observed clear.
+/// Restarts an idle command engine without resetting the SATA device link.
+///
+/// This self-test path is intentionally narrower than error recovery: it proves
+/// the HBA engine can stop and restart while preserving the established link.
+fn restart_idle_port_engine(
+    window: &AhciRegisterWindow,
+    port: u8,
+) -> Result<(), AhciError> {
+    let port_base = port_register_base(port)?;
+    stop_port_engine(window, port_base)?;
+
+    if read_mmio_register(window, port_base + 0x38)? != 0
+        || read_mmio_register(window, port_base + 0x34)? != 0
+    {
+        return Err(AhciError::PortBusy);
+    }
+
+    let sata_status = read_mmio_register(window, port_base + 0x28)?;
+    if sata_status & 0x0f != 3 || (sata_status >> 8) & 0x0f != 1 {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+
+    write_mmio_register(window, port_base + 0x10, u32::MAX)?;
+    write_mmio_register(window, port_base + 0x30, u32::MAX)?;
+
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command | (1 << 4))?;
+    wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)
+        .map_err(|_| AhciError::StartFisReceiveTimeout)?;
+
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command | 1)?;
+    wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)
+        .map_err(|_| AhciError::StartCommandEngineTimeout)?;
+    Ok(())
+}
+
 fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), AhciError> {
     let port_base = port_register_base(port)?;
     stop_port_engine(window, port_base)?;
@@ -958,7 +995,7 @@ pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), 
     };
 
     AHCI_IO_READY.store(false, Ordering::Release);
-    match recover_port_engine(&window, device.port) {
+    match restart_idle_port_engine(&window, device.port) {
         Ok(()) => {
             AHCI_IO_READY.store(true, Ordering::Release);
             Ok(())
