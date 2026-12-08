@@ -5,7 +5,9 @@ pub mod acpi;
 pub mod ahci;
 pub mod apic;
 pub mod block;
+pub mod capability;
 pub mod driver;
+pub mod driver_protocol;
 mod exception;
 pub mod gdt;
 mod hhdm;
@@ -34,6 +36,7 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 static SCHEDULER_TASK_A_STEPS: AtomicU64 = AtomicU64::new(0);
+static SCHEDULER_CAPABILITY_CHECKS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_TASK_B_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_REUSED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_BLOCKED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -141,6 +144,15 @@ fn scheduler_test_task_ap3() {
 }
 
 fn scheduler_test_task_a() {
+    let owner = match scheduler::current_task_id() {
+        Some(task_id) => task_id,
+        None => scheduler::halt_current(),
+    };
+    if capability::self_check(owner).is_err() {
+        scheduler::halt_current();
+    }
+    SCHEDULER_CAPABILITY_CHECKS.fetch_add(1, Ordering::Release);
+
     for _ in 0..3 {
         let observed_ticks = timer::ticks();
         while timer::ticks() == observed_ticks {
@@ -1195,7 +1207,8 @@ pub extern "C" fn _start() -> ! {
     match scheduler::run() {
         Ok(2)
             if SCHEDULER_TASK_A_STEPS.load(Ordering::Acquire) == 3
-                && SCHEDULER_TASK_B_STEPS.load(Ordering::Acquire) == 3 =>
+                && SCHEDULER_TASK_B_STEPS.load(Ordering::Acquire) == 3
+                && SCHEDULER_CAPABILITY_CHECKS.load(Ordering::Acquire) == 1 =>
         {
             if let Err(error) = timer::stop() {
                 let _ = writeln!(
