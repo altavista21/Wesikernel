@@ -1140,7 +1140,9 @@ pub extern "C" fn _start() -> ! {
         }
     };
     if device_broker::self_check(task_a_id).is_err() {
-        let _ = serial::write_line("ERROR: device broker capability and block dispatch self-check failed");
+        let _ = serial::write_line(
+            "ERROR: device broker capability and block dispatch self-check failed",
+        );
         halt_forever();
     }
     let _ = serial::write_line(
