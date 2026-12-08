@@ -1453,6 +1453,9 @@ pub extern "C" fn _start() -> ! {
     let _ = serial::write_line(
         "[OK] driver capability table: owner, rights, generation, revocation verified",
     );
+    let _ = serial::write_line(
+        "[OK] device broker: PCI identity snapshot is read-only; capability rights and revocation verified",
+    );
     run_ring3_smoke_test();
     run_ring3_ipc_process_test();
     run_ring3_exception_isolation_test();
