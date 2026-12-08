@@ -38,6 +38,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 static SCHEDULER_TASK_A_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_CAPABILITY_CHECKS: AtomicU64 = AtomicU64::new(0);
+static SCHEDULER_BROKER_CHECKS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_TASK_B_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_REUSED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_BLOCKED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
@@ -153,6 +154,10 @@ fn scheduler_test_task_a() {
         scheduler::halt_current();
     }
     SCHEDULER_CAPABILITY_CHECKS.fetch_add(1, Ordering::Release);
+    if device_broker::self_check(owner).is_err() {
+        scheduler::halt_current();
+    }
+    SCHEDULER_BROKER_CHECKS.fetch_add(1, Ordering::Release);
 
     for _ in 0..3 {
         let observed_ticks = timer::ticks();
@@ -1209,7 +1214,8 @@ pub extern "C" fn _start() -> ! {
         Ok(2)
             if SCHEDULER_TASK_A_STEPS.load(Ordering::Acquire) == 3
                 && SCHEDULER_TASK_B_STEPS.load(Ordering::Acquire) == 3
-                && SCHEDULER_CAPABILITY_CHECKS.load(Ordering::Acquire) == 1 =>
+                && SCHEDULER_CAPABILITY_CHECKS.load(Ordering::Acquire) == 1
+                && SCHEDULER_BROKER_CHECKS.load(Ordering::Acquire) == 1 =>
         {
             if let Err(error) = timer::stop() {
                 let _ = writeln!(
