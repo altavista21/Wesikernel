@@ -121,96 +121,21 @@ pub fn initialize(
         .take(dmar.remapping_unit_count)
         .enumerate()
     {
-        if unit.register_base == 0 || unit.register_base & PAGE_MASK != 0 {
-            rollback_mappings(&summary)?;
-            return Err(VtdError::InvalidRegisterBase);
-        }
         if index >= summary.units.len() {
             rollback_mappings(&summary)?;
             return Err(VtdError::TooManyUnits);
         }
 
-        let physical_page = unit.register_base;
-        memory::validate_mmio_range(physical_page, VTD_REGISTER_WINDOW_SIZE)?;
-
-        match memory::validate_hhdm_range(physical_page, VTD_REGISTER_WINDOW_SIZE) {
-            Ok(()) => {
-                let alias = crate::hhdm::physical_to_virtual(physical_page)
-                    .map_err(VtdError::Hhdm)?;
-                if let Some(alias_index) = vmm::cache_index(alias).map_err(VtdError::Vmm)? {
-                    let alias_type = *pat
-                        .entries
-                        .get(alias_index as usize)
-                        .ok_or(VtdError::InvalidPatMemoryType)?;
-                    if alias_type != memory_type {
-                        rollback_mappings(&summary)?;
-                        return Err(VtdError::InvalidPatMemoryType);
-                    }
-                }
+        match map_and_read_unit(unit.register_base, index, pat_index, memory_type, dmar.host_address_width) {
+            Ok(info) => {
+                summary.units[index] = info;
+                summary.unit_count += 1;
             }
-            Err(MemoryMapError::RangeNotMapped | MemoryMapError::RangeNotDescribed) => {}
             Err(error) => {
-                rollback_mappings(&summary)?;
-                return Err(VtdError::MemoryMap(error));
-            }
-        }
-
-        let virtual_page = VTD_MMIO_VIRTUAL_BASE
-            .checked_add((index as u64) * PAGE_SIZE)
-            .ok_or(VtdError::InvalidRegisterBase)?;
-        if vmm::translate(virtual_page)
-            .map_err(VtdError::Vmm)?
-            .is_some()
-        {
-            rollback_mappings(&summary)?;
-            return Err(VtdError::VirtualAddressConflict);
-        }
-
-        let flags = PageFlags {
-            writable: true,
-            user_accessible: false,
-            write_through: pat_index & 1 != 0,
-            cache_disable: pat_index & 2 != 0,
-            pat: pat_index & 4 != 0,
-            global: false,
-            no_execute: true,
-        };
-        if let Err(error) = vmm::map_page(virtual_page, physical_page, flags) {
-            rollback_mappings(&summary)?;
-            return Err(VtdError::Vmm(error));
-        }
-
-        let version = read_u32(virtual_page + REGISTER_VERSION);
-        let capability = read_u64(virtual_page + REGISTER_CAPABILITY);
-        let extended_capability = read_u64(virtual_page + REGISTER_EXTENDED_CAPABILITY);
-        let global_status = read_u32(virtual_page + REGISTER_GLOBAL_STATUS);
-        let fault_status = read_u32(virtual_page + REGISTER_FAULT_STATUS);
-
-        let decoded = match decode_capabilities(
-            version,
-            capability,
-            extended_capability,
-            dmar.host_address_width,
-        ) {
-            Ok(decoded) => decoded,
-            Err(error) => {
-                let _ = vmm::unmap_page(virtual_page);
                 rollback_mappings(&summary)?;
                 return Err(error);
             }
-        };
-
-        summary.units[index] = VtdUnitInfo {
-            register_base: physical_page,
-            virtual_base: virtual_page,
-            version,
-            capability,
-            extended_capability,
-            global_status,
-            fault_status,
-            capabilities: decoded,
-        };
-        summary.unit_count += 1;
+        }
     }
 
     if summary.unit_count == 0 {
@@ -219,6 +144,87 @@ pub fn initialize(
 
     VTD_INITIALIZED.store(true, Ordering::Release);
     Ok(Some(summary))
+}
+
+fn map_and_read_unit(
+    physical_page: u64,
+    index: usize,
+    pat_index: u8,
+    memory_type: u8,
+    host_address_width: u8,
+) -> Result<VtdUnitInfo, VtdError> {
+    if physical_page == 0 || physical_page & PAGE_MASK != 0 {
+        return Err(VtdError::InvalidRegisterBase);
+    }
+    memory::validate_mmio_range(physical_page, VTD_REGISTER_WINDOW_SIZE)?;
+
+    match memory::validate_hhdm_range(physical_page, VTD_REGISTER_WINDOW_SIZE) {
+        Ok(()) => {
+            let alias = crate::hhdm::physical_to_virtual(physical_page).map_err(VtdError::Hhdm)?;
+            if let Some(alias_index) = vmm::cache_index(alias).map_err(VtdError::Vmm)? {
+                if alias_index != pat_index {
+                    return Err(VtdError::InvalidPatMemoryType);
+                }
+                let alias_type = match alias_index {
+                    0..=7 => alias_index,
+                    _ => return Err(VtdError::InvalidPatMemoryType),
+                };
+                if alias_type != pat_index || (memory_type != 0 && memory_type != 7) {
+                    return Err(VtdError::InvalidPatMemoryType);
+                }
+            }
+        }
+        Err(MemoryMapError::RangeNotMapped | MemoryMapError::RangeNotDescribed) => {}
+        Err(error) => return Err(VtdError::MemoryMap(error)),
+    }
+
+    let virtual_page = VTD_MMIO_VIRTUAL_BASE
+        .checked_add((index as u64) * PAGE_SIZE)
+        .ok_or(VtdError::InvalidRegisterBase)?;
+    if vmm::translate(virtual_page).map_err(VtdError::Vmm)?.is_some() {
+        return Err(VtdError::VirtualAddressConflict);
+    }
+
+    let flags = PageFlags {
+        writable: true,
+        user_accessible: false,
+        write_through: pat_index & 1 != 0,
+        cache_disable: pat_index & 2 != 0,
+        pat: pat_index & 4 != 0,
+        global: false,
+        no_execute: true,
+    };
+    vmm::map_page(virtual_page, physical_page, flags).map_err(VtdError::Vmm)?;
+
+    let version = read_u32(virtual_page + REGISTER_VERSION);
+    let capability = read_u64(virtual_page + REGISTER_CAPABILITY);
+    let extended_capability = read_u64(virtual_page + REGISTER_EXTENDED_CAPABILITY);
+    let global_status = read_u32(virtual_page + REGISTER_GLOBAL_STATUS);
+    let fault_status = read_u32(virtual_page + REGISTER_FAULT_STATUS);
+
+    let capabilities = match decode_capabilities(
+        version,
+        capability,
+        extended_capability,
+        host_address_width,
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            vmm::unmap_page(virtual_page).map_err(VtdError::Vmm)?;
+            return Err(error);
+        }
+    };
+
+    Ok(VtdUnitInfo {
+        register_base: physical_page,
+        virtual_base: virtual_page,
+        version,
+        capability,
+        extended_capability,
+        global_status,
+        fault_status,
+        capabilities,
+    })
 }
 
 fn decode_capabilities(
