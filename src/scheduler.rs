@@ -1071,11 +1071,7 @@ pub fn terminate_current_user_exception(
         unsafe {
             asm!("mov {}, cr2", out(reg) fault_address, options(nomem, nostack, preserves_flags));
         }
-        let _ = writeln!(
-            writer,
-            "USER PAGE FAULT ADDRESS: {:#018x}",
-            fault_address
-        );
+        let _ = writeln!(writer, "USER PAGE FAULT ADDRESS: {:#018x}", fault_address);
     }
 
     let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
