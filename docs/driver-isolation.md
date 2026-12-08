@@ -1,6 +1,6 @@
 # Wesikernel Driver Isolation Design
 
-Status: DRI-1 passed CI. DRI-2.1 teardown safeguards and DRI-2.2 endpoint/process descriptor foundations passed CI. DRI-2.3 adds capability-checked Ring 3 endpoint send/receive syscalls; QEMU validation is pending.
+Status: DRI-1 passed CI. DRI-2.1 and DRI-2.2 passed CI. DRI-2.3 endpoint syscalls are implemented; direct Ring 3 syscall tests remain pending. DRI-3 read-only PCI identity broker foundation is implemented; device-control request dispatch remains pending.
 
 ## Goal
 
@@ -45,7 +45,7 @@ Define fixed-capacity, allocation-free capability objects, generation-checked ha
 Provide a controlled Ring 3 task creation path with a private address space, user entry point, user stack, and explicit kernel-managed resources. Revoke every task-owned capability and close its endpoints on normal exit or user exception before returning to the scheduler; retain task stacks and address-space frames until the finished-task reaper confirms the task is no longer referenced. DRI-2.2 adds generation-checked, paired IPC endpoints with one owning task per side, endpoint capabilities, and a kernel launch descriptor. User-origin interrupts remain disabled until a safe interrupt-return path exists. DRI-2.3 exposes nonblocking endpoint send/receive syscalls. Each call validates the current task, endpoint handle, capability object identity, rights, and user buffer. Receive keeps the message queued if copying to user memory fails. Blocking endpoint receive and the untrusted device-request dispatcher remain later work.
 
 ### DRI-3: Kernel device broker
-Move device ownership and hardware-changing operations behind broker entry points. Validate every request against the caller's capabilities. Keep PCI configuration, MMIO, DMA, and reset operations in Ring 0 initially.
+The first broker slice registers bounded PCI identity records and grants task-scoped READ capabilities. Queries return a sanitized snapshot without BAR addresses, configuration writes, MMIO, interrupt routing, or DMA authority. The registry is fixed-capacity and allocation-free. Remaining work: route versioned driver requests through the broker, define device-specific operation tables, and add per-operation negative tests. Move device ownership and hardware-changing operations behind broker entry points. Validate every request against the caller's capabilities. Keep PCI configuration, MMIO, DMA, and reset operations in Ring 0 initially.
 
 ### DRI-4: Isolated DMA
 Detect and initialize an IOMMU before allowing device-controlled DMA from user-owned buffers. If IOMMU isolation is unavailable or unverified, deny direct user-driver DMA and use kernel-owned bounce buffers.
