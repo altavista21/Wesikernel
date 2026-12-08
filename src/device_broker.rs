@@ -227,5 +227,8 @@ pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
     if query_device(owner, handle) != Err(BrokerError::Capability(CapabilityError::InvalidHandle)) {
         return Err(BrokerError::InvalidCapability);
     }
+    if !crate::dma_policy::self_check() {
+        return Err(BrokerError::InvalidCapability);
+    }
     Ok(())
 }
