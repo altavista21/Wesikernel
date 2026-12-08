@@ -145,10 +145,69 @@ impl LocalApicCpuInfo {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub const MAX_DMAR_UNITS: usize = 8;
+pub const MAX_DMAR_RESERVED_REGIONS: usize = 16;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DmarRemappingUnit {
+    pub register_base: u64,
+    pub segment: u16,
+    pub include_all: bool,
+    pub device_scope_count: u16,
+}
+
+impl DmarRemappingUnit {
+    const EMPTY: Self = Self {
+        register_base: 0,
+        segment: 0,
+        include_all: false,
+        device_scope_count: 0,
+    };
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DmarReservedRegion {
+    pub base: u64,
+    pub limit_inclusive: u64,
+    pub segment: u16,
+    pub device_scope_count: u16,
+}
+
+impl DmarReservedRegion {
+    const EMPTY: Self = Self {
+        base: 0,
+        limit_inclusive: 0,
+        segment: 0,
+        device_scope_count: 0,
+    };
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DmarSummary {
+    pub host_address_width: u8,
+    pub flags: u8,
+    pub remapping_units: [DmarRemappingUnit; MAX_DMAR_UNITS],
+    pub remapping_unit_count: usize,
+    pub reserved_regions: [DmarReservedRegion; MAX_DMAR_RESERVED_REGIONS],
+    pub reserved_region_count: usize,
+}
+
+impl DmarSummary {
+    const EMPTY: Self = Self {
+        host_address_width: 0,
+        flags: 0,
+        remapping_units: [DmarRemappingUnit::EMPTY; MAX_DMAR_UNITS],
+        remapping_unit_count: 0,
+        reserved_regions: [DmarReservedRegion::EMPTY; MAX_DMAR_RESERVED_REGIONS],
+        reserved_region_count: 0,
+    };
+}
+
 pub struct AcpiSummary {
     pub rsdp_revision: u8,
     pub root_table_signature: [u8; 4],
     pub root_table_count: u32,
+    pub dmar: Option<DmarSummary>,
     pub madt_found: bool,
     pub local_apic_address: u64,
     pub io_apics: [IoApicInfo; MAX_IO_APICS],
@@ -182,6 +241,15 @@ pub enum AcpiError {
     InvalidChildTableLength,
     ChildTableChecksum,
     MissingMadt,
+    DuplicateMadt,
+    DuplicateDmar,
+    InvalidDmarLength,
+    InvalidDmarFlags,
+    InvalidDmarAddressWidth,
+    InvalidDmarStructure,
+    TooManyDmarUnits,
+    TooManyDmarReservedRegions,
+    InvalidDmarDeviceScope,
     InvalidMadtLength,
     InvalidMadtEntry,
     AddressOverflow,
@@ -294,6 +362,7 @@ pub fn initialize() -> Result<AcpiSummary, AcpiError> {
         rsdp_revision: revision,
         root_table_signature: root_signature,
         root_table_count: root_count as u32,
+        dmar: None,
         madt_found: false,
         local_apic_address: 0,
         io_apics: [IoApicInfo::EMPTY; MAX_IO_APICS],
@@ -352,6 +421,171 @@ pub fn initialize() -> Result<AcpiSummary, AcpiError> {
     }
 
     Ok(summary)
+}
+
+fn parse_dmar(table: *const u8, table_length: u64) -> Result<DmarSummary, AcpiError> {
+    const DMAR_FIXED_SIZE: u64 = 48;
+    const PAGE_MASK: u64 = 0xfff;
+
+    if table_length < DMAR_FIXED_SIZE {
+        return Err(AcpiError::InvalidDmarLength);
+    }
+
+    // SAFETY: The fixed DMAR header is contained in the validated ACPI table.
+    let host_address_width = unsafe { table.add(36).read_volatile() }.saturating_add(1);
+    let flags = unsafe { table.add(37).read_volatile() };
+    if !(32..=64).contains(&host_address_width) {
+        return Err(AcpiError::InvalidDmarAddressWidth);
+    }
+    if flags & !0x07 != 0 {
+        return Err(AcpiError::InvalidDmarFlags);
+    }
+    for offset in 38..DMAR_FIXED_SIZE {
+        // SAFETY: Reserved bytes are within the fixed DMAR header.
+        if unsafe { table.add(offset as usize).read_volatile() } != 0 {
+            return Err(AcpiError::InvalidDmarStructure);
+        }
+    }
+
+    let mut summary = DmarSummary {
+        host_address_width,
+        flags,
+        ..DmarSummary::EMPTY
+    };
+    let mut offset = DMAR_FIXED_SIZE;
+
+    while offset < table_length {
+        if table_length - offset < 4 {
+            return Err(AcpiError::InvalidDmarStructure);
+        }
+
+        // SAFETY: The structure header is within the remaining DMAR table.
+        let structure_type = unsafe { read_u16(table, offset)? };
+        let structure_length = u64::from(unsafe { read_u16(table, offset + 2)? });
+        if structure_length < 4 || structure_length > table_length - offset {
+            return Err(AcpiError::InvalidDmarStructure);
+        }
+
+        match structure_type {
+            0 => {
+                if structure_length < 16 {
+                    return Err(AcpiError::InvalidDmarStructure);
+                }
+                if summary.remapping_unit_count == MAX_DMAR_UNITS {
+                    return Err(AcpiError::TooManyDmarUnits);
+                }
+                // SAFETY: A DRHD structure of at least 16 bytes contains these fields.
+                let unit_flags = unsafe { table.add(offset as usize + 4).read_volatile() };
+                let reserved = unsafe { table.add(offset as usize + 5).read_volatile() };
+                let segment = unsafe { read_u16(table, offset + 6)? };
+                let register_base = unsafe { read_u64(table, offset + 8)? };
+                if unit_flags & !1 != 0
+                    || reserved != 0
+                    || register_base == 0
+                    || register_base & PAGE_MASK != 0
+                    || !physical_address_fits(register_base, host_address_width)
+                {
+                    return Err(AcpiError::InvalidDmarStructure);
+                }
+                let scope_count =
+                    parse_dmar_device_scopes(table, offset + 16, offset + structure_length)?;
+                summary.remapping_units[summary.remapping_unit_count] = DmarRemappingUnit {
+                    register_base,
+                    segment,
+                    include_all: unit_flags & 1 != 0,
+                    device_scope_count: scope_count,
+                };
+                summary.remapping_unit_count += 1;
+            }
+            1 => {
+                if structure_length < 24 {
+                    return Err(AcpiError::InvalidDmarStructure);
+                }
+                if summary.reserved_region_count == MAX_DMAR_RESERVED_REGIONS {
+                    return Err(AcpiError::TooManyDmarReservedRegions);
+                }
+                // SAFETY: An RMRR structure of at least 24 bytes contains these fields.
+                let reserved = unsafe { read_u16(table, offset + 4)? };
+                let segment = unsafe { read_u16(table, offset + 6)? };
+                let base = unsafe { read_u64(table, offset + 8)? };
+                let limit_inclusive = unsafe { read_u64(table, offset + 16)? };
+                if reserved != 0
+                    || base > limit_inclusive
+                    || base & PAGE_MASK != 0
+                    || limit_inclusive & PAGE_MASK != PAGE_MASK
+                    || !physical_address_fits(base, host_address_width)
+                    || !physical_address_fits(limit_inclusive, host_address_width)
+                {
+                    return Err(AcpiError::InvalidDmarStructure);
+                }
+                let scope_count =
+                    parse_dmar_device_scopes(table, offset + 24, offset + structure_length)?;
+                summary.reserved_regions[summary.reserved_region_count] =
+                    DmarReservedRegion {
+                        base,
+                        limit_inclusive,
+                        segment,
+                        device_scope_count: scope_count,
+                    };
+                summary.reserved_region_count += 1;
+            }
+            _ => {}
+        }
+
+        offset += structure_length;
+    }
+
+    if summary.remapping_unit_count == 0 {
+        return Err(AcpiError::InvalidDmarStructure);
+    }
+    Ok(summary)
+}
+
+fn parse_dmar_device_scopes(
+    table: *const u8,
+    mut offset: u64,
+    end: u64,
+) -> Result<u16, AcpiError> {
+    let mut count = 0_u16;
+    while offset < end {
+        if end - offset < 6 {
+            return Err(AcpiError::InvalidDmarDeviceScope);
+        }
+
+        // SAFETY: The scope header is within the validated remapping structure.
+        let scope_type = unsafe { table.add(offset as usize).read_volatile() };
+        let scope_length = u64::from(unsafe { table.add(offset as usize + 1).read_volatile() });
+        if !(6..=end - offset).contains(&scope_length) || !(1..=5).contains(&scope_type) {
+            return Err(AcpiError::InvalidDmarDeviceScope);
+        }
+
+        if scope_type != 5 {
+            let path_length = scope_length - 6;
+            if path_length & 1 != 0 {
+                return Err(AcpiError::InvalidDmarDeviceScope);
+            }
+            let mut path_offset = offset + 6;
+            while path_offset < offset + scope_length {
+                // SAFETY: Each PCI path element consists of two bytes inside this scope.
+                let device = unsafe { table.add(path_offset as usize).read_volatile() };
+                let function = unsafe { table.add(path_offset as usize + 1).read_volatile() };
+                if device >= 32 || function >= 8 {
+                    return Err(AcpiError::InvalidDmarDeviceScope);
+                }
+                path_offset += 2;
+            }
+        }
+
+        count = count
+            .checked_add(1)
+            .ok_or(AcpiError::InvalidDmarDeviceScope)?;
+        offset += scope_length;
+    }
+    Ok(count)
+}
+
+fn physical_address_fits(address: u64, width: u8) -> bool {
+    width == 64 || address >> width == 0
 }
 
 fn parse_madt(
