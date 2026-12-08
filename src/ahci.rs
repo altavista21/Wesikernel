@@ -616,10 +616,7 @@ fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), A
 ///
 /// This self-test path is intentionally narrower than error recovery: it proves
 /// the HBA engine can stop and restart while preserving the established link.
-fn restart_idle_port_engine(
-    window: &AhciRegisterWindow,
-    port: u8,
-) -> Result<(), AhciError> {
+fn restart_idle_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), AhciError> {
     let port_base = port_register_base(port)?;
     stop_port_engine(window, port_base)?;
 
