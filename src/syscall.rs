@@ -546,8 +546,7 @@ pub extern "C" fn wesikernel_syscall_handler(
                     } else {
                         false
                     }
-                },
-            );
+                });
             match result {
                 Ok(Some(_)) => {
                     saved.rax = length;
