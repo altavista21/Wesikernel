@@ -1445,6 +1445,7 @@ extern "C" fn task_bootstrap() -> ! {
         asm!("cli", options(nomem, nostack));
     }
 
+    revoke_task_capabilities(task_id);
     TASKS[task_id]
         .interrupt_frame
         .store(core::ptr::null_mut(), Ordering::Release);
