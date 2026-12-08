@@ -739,6 +739,11 @@ fn execute_ata_command(
         let command_issue = read_mmio_register(window, port_base + 0x38)?;
 
         if interrupt_status & (1 << 30) != 0 || task_file & 1 != 0 {
+            // PxTFD can report ERR before the HBA clears PxCI. Do not stop
+            // the command engine or reuse DMA memory until both activity
+            // masks prove that the failed command has fully retired.
+            wait_register(window, port_base + 0x38, 1, 0)?;
+            wait_register(window, port_base + 0x34, 1, 0)?;
             write_mmio_register(window, port_base + 0x10, u32::MAX)?;
             return Err(AhciError::DeviceError);
         }
