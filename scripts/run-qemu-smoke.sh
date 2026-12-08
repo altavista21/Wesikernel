@@ -120,6 +120,7 @@ required_markers=(
     "[OK] DMA policy: user DMA denied unless device isolation is verified"
     "[OK] VT-d capability parser: version, domains, SAGAW, MGAW, and ECAP verified"
     "[OK] VT-d hardware discovery:"
+    "[OK] VT-d root/context tables:
     "[OK] VMM:"
     "[OK] security hardening:"
     "[OK] Trusted driver registry frozen;"
