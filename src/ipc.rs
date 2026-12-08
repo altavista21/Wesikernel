@@ -4,7 +4,43 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 pub const CHANNEL_COUNT: usize = 8;
 pub const QUEUE_CAPACITY: usize = 16;
+
 pub const MAX_MESSAGE_SIZE: usize = 64;
+pub const DRIVER_ENDPOINT_COUNT: usize = 16;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EndpointId(u64);
+
+impl EndpointId {
+    const SLOT_BITS: u32 = 8;
+
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+
+    pub const fn from_raw(raw: u64) -> Option<Self> {
+        if raw == 0 || (raw as usize & ((1 << Self::SLOT_BITS) - 1)) >= DRIVER_ENDPOINT_COUNT {
+            None
+        } else {
+            Some(Self(raw))
+        }
+    }
+
+    const fn slot(self) -> usize {
+        (self.0 as usize) & ((1 << Self::SLOT_BITS) - 1)
+    }
+
+    const fn generation(self) -> u64 {
+        self.0 >> Self::SLOT_BITS
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EndpointPair {
+    pub first: EndpointId,
+    pub second: EndpointId,
+}
+
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChannelId(usize);
@@ -52,6 +88,9 @@ pub enum IpcError {
     NoCurrentTask,
     WaiterBusy,
     WakeFailed,
+    EndpointClosed,
+    EndpointOwnerMismatch,
+    NoEndpointSlots,
 }
 
 struct Queue {
@@ -220,6 +259,216 @@ impl Drop for ChannelGuard<'_> {
 }
 
 static CHANNELS: [Channel; CHANNEL_COUNT] = [const { Channel::new() }; CHANNEL_COUNT];
+
+struct DriverEndpoint {
+    active: AtomicBool,
+    generation: core::sync::atomic::AtomicU64,
+    owner_index: core::sync::atomic::AtomicUsize,
+    owner_generation: core::sync::atomic::AtomicU64,
+    peer_raw: core::sync::atomic::AtomicU64,
+    peer_closed: AtomicBool,
+    channel: Channel,
+}
+
+impl DriverEndpoint {
+    const fn new() -> Self {
+        Self {
+            active: AtomicBool::new(false),
+            generation: core::sync::atomic::AtomicU64::new(0),
+            owner_index: core::sync::atomic::AtomicUsize::new(0),
+            owner_generation: core::sync::atomic::AtomicU64::new(0),
+            peer_raw: core::sync::atomic::AtomicU64::new(0),
+            peer_closed: AtomicBool::new(false),
+            channel: Channel::new(),
+        }
+    }
+
+    fn owner_matches(&self, owner: crate::scheduler::TaskId) -> bool {
+        self.active.load(Ordering::Acquire)
+            && self.owner_index.load(Ordering::Acquire) == owner.index()
+            && self.owner_generation.load(Ordering::Acquire) == owner.as_u64() >> 8
+    }
+
+    fn reset_queue(&self) {
+        let _guard = self.channel.lock();
+        // SAFETY: The channel guard serializes access to its queue.
+        unsafe {
+            *self.channel.queue.get() = Queue::new();
+        }
+    }
+}
+
+static DRIVER_ENDPOINTS: [DriverEndpoint; DRIVER_ENDPOINT_COUNT] =
+    [const { DriverEndpoint::new() }; DRIVER_ENDPOINT_COUNT];
+static ENDPOINT_REGISTRY_LOCK: AtomicBool = AtomicBool::new(false);
+
+struct EndpointRegistryGuard {
+    restore_interrupts: bool,
+}
+
+impl EndpointRegistryGuard {
+    fn acquire() -> Self {
+        let flags: u64;
+        // SAFETY: Save IF and disable local interrupts before taking the registry lock.
+        unsafe {
+            asm!("pushfq", "pop {}", "cli", out(reg) flags);
+        }
+        while ENDPOINT_REGISTRY_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Self {
+            restore_interrupts: flags & (1 << 9) != 0,
+        }
+    }
+}
+
+impl Drop for EndpointRegistryGuard {
+    fn drop(&mut self) {
+        ENDPOINT_REGISTRY_LOCK.store(false, Ordering::Release);
+        if self.restore_interrupts {
+            // SAFETY: Restore IF only after releasing the registry lock.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
+        }
+    }
+}
+
+/// Creates a private endpoint pair. Each endpoint is owned by exactly one task.
+pub fn create_endpoint_pair(
+    first_owner: crate::scheduler::TaskId,
+    second_owner: crate::scheduler::TaskId,
+) -> Result<EndpointPair, IpcError> {
+    if first_owner == second_owner
+        || crate::scheduler::task_statistics(first_owner).is_none()
+        || crate::scheduler::task_statistics(second_owner).is_none()
+    {
+        return Err(IpcError::EndpointOwnerMismatch);
+    }
+
+    let _guard = EndpointRegistryGuard::acquire();
+    let mut free = [usize::MAX; 2];
+    let mut found = 0;
+    for (index, endpoint) in DRIVER_ENDPOINTS.iter().enumerate() {
+        if !endpoint.active.load(Ordering::Acquire) {
+            if found == free.len() {
+                break;
+            }
+            free[found] = index;
+            found += 1;
+        }
+    }
+    if found != 2 {
+        return Err(IpcError::NoEndpointSlots);
+    }
+
+    let first_generation = DRIVER_ENDPOINTS[free[0]]
+        .generation
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1);
+    let second_generation = DRIVER_ENDPOINTS[free[1]]
+        .generation
+        .fetch_add(1, Ordering::AcqRel)
+        .wrapping_add(1);
+    let first = EndpointId((first_generation << EndpointId::SLOT_BITS) | free[0] as u64);
+    let second = EndpointId((second_generation << EndpointId::SLOT_BITS) | free[1] as u64);
+
+    let first_slot = &DRIVER_ENDPOINTS[free[0]];
+    let second_slot = &DRIVER_ENDPOINTS[free[1]];
+    first_slot.reset_queue();
+    second_slot.reset_queue();
+    first_slot.owner_index.store(first_owner.index(), Ordering::Relaxed);
+    first_slot.owner_generation.store(first_owner.as_u64() >> 8, Ordering::Relaxed);
+    first_slot.peer_raw.store(second.as_u64(), Ordering::Relaxed);
+    first_slot.peer_closed.store(false, Ordering::Relaxed);
+    second_slot.owner_index.store(second_owner.index(), Ordering::Relaxed);
+    second_slot.owner_generation.store(second_owner.as_u64() >> 8, Ordering::Relaxed);
+    second_slot.peer_raw.store(first.as_u64(), Ordering::Relaxed);
+    second_slot.peer_closed.store(false, Ordering::Relaxed);
+    first_slot.active.store(true, Ordering::Release);
+    second_slot.active.store(true, Ordering::Release);
+    Ok(EndpointPair { first, second })
+}
+
+fn endpoint_slot(id: EndpointId) -> Result<&'static DriverEndpoint, IpcError> {
+    let endpoint = DRIVER_ENDPOINTS.get(id.slot()).ok_or(IpcError::EndpointClosed)?;
+    if !endpoint.active.load(Ordering::Acquire)
+        || endpoint.generation.load(Ordering::Acquire) != id.generation()
+    {
+        return Err(IpcError::EndpointClosed);
+    }
+    Ok(endpoint)
+}
+
+/// Sends through the caller's endpoint to its paired owner's receive queue.
+pub fn send_endpoint(
+    sender: crate::scheduler::TaskId,
+    endpoint_id: EndpointId,
+    bytes: &[u8],
+) -> Result<(), IpcError> {
+    let _guard = EndpointRegistryGuard::acquire();
+    let endpoint = endpoint_slot(endpoint_id)?;
+    if !endpoint.owner_matches(sender) {
+        return Err(IpcError::EndpointOwnerMismatch);
+    }
+    let peer_id = EndpointId::from_raw(endpoint.peer_raw.load(Ordering::Acquire))
+        .ok_or(IpcError::EndpointClosed)?;
+    let peer = endpoint_slot(peer_id)?;
+    if peer.peer_closed.load(Ordering::Acquire) {
+        return Err(IpcError::EndpointClosed);
+    }
+    peer.channel.send(Message::from_bytes(sender.as_u64(), bytes)?)
+}
+
+/// Receives only from the endpoint owned by the calling task.
+pub fn receive_endpoint(
+    receiver: crate::scheduler::TaskId,
+    endpoint_id: EndpointId,
+) -> Result<Option<Message>, IpcError> {
+    let _guard = EndpointRegistryGuard::acquire();
+    let endpoint = endpoint_slot(endpoint_id)?;
+    if !endpoint.owner_matches(receiver) {
+        return Err(IpcError::EndpointOwnerMismatch);
+    }
+    match endpoint.channel.receive() {
+        Some(message) => Ok(Some(message)),
+        None if endpoint.peer_closed.load(Ordering::Acquire) => Err(IpcError::EndpointClosed),
+        None => Ok(None),
+    }
+}
+
+/// Closes all endpoints owned by a task and notifies each surviving peer.
+pub fn close_task_endpoints(owner: crate::scheduler::TaskId) {
+    let _guard = EndpointRegistryGuard::acquire();
+    for (index, endpoint) in DRIVER_ENDPOINTS.iter().enumerate() {
+        if !endpoint.owner_matches(owner) {
+            continue;
+        }
+        let peer_raw = endpoint.peer_raw.load(Ordering::Acquire);
+        if let Some(peer_id) = EndpointId::from_raw(peer_raw) {
+            if let Ok(peer) = endpoint_slot(peer_id) {
+                peer.peer_closed.store(true, Ordering::Release);
+                peer.peer_raw.store(0, Ordering::Release);
+            }
+        }
+        endpoint.active.store(false, Ordering::Release);
+        endpoint.peer_raw.store(0, Ordering::Relaxed);
+        endpoint.reset_queue();
+        let _ = index;
+    }
+}
+
+/// Confirms that an endpoint belongs to the supplied task.
+pub fn endpoint_owned_by(endpoint_id: EndpointId, owner: crate::scheduler::TaskId) -> bool {
+    let _guard = EndpointRegistryGuard::acquire();
+    endpoint_slot(endpoint_id)
+        .map(|endpoint| endpoint.owner_matches(owner))
+        .unwrap_or(false)
+}
+
 
 /// Returns a handle for one of the kernel's fixed IPC message channels.
 pub fn channel(index: usize) -> Result<ChannelId, IpcError> {
