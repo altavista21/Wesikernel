@@ -60,6 +60,14 @@ pub enum AhciError {
     DmaHhdm(crate::hhdm::HhdmError),
     PortBusy,
     Timeout,
+    StopCommandEngineTimeout,
+    StopFisReceiveTimeout,
+    ComresetPulseTimeout,
+    LinkDetectionTimeout,
+    LinkActiveTimeout,
+    TaskFileReadyTimeout,
+    StartFisReceiveTimeout,
+    StartCommandEngineTimeout,
     DeviceError,
     InvalidIdentifyData,
     UnsupportedSectorSize,
@@ -573,11 +581,13 @@ fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), A
 
     let command = read_mmio_register(window, port_base + 0x18)?;
     write_mmio_register(window, port_base + 0x18, command & !1)?;
-    wait_register(window, port_base + 0x18, 1 << 15, 0)?;
+    wait_register(window, port_base + 0x18, 1 << 15, 0)
+        .map_err(|_| AhciError::StopCommandEngineTimeout)?;
 
     let command = read_mmio_register(window, port_base + 0x18)?;
     write_mmio_register(window, port_base + 0x18, command & !(1 << 4))?;
-    wait_register(window, port_base + 0x18, 1 << 14, 0)?;
+    wait_register(window, port_base + 0x18, 1 << 14, 0)
+        .map_err(|_| AhciError::StopFisReceiveTimeout)?;
     Ok(())
 }
 
@@ -607,11 +617,14 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
     write_mmio_register(window, port_base + 0x2c, (sata_control & !0x0f) | 1)?;
     let reset_delay = crate::pit::delay_microseconds(1000);
     write_mmio_register(window, port_base + 0x2c, sata_control & !0x0f)?;
-    reset_delay.map_err(|_| AhciError::Timeout)?;
+    reset_delay.map_err(|_| AhciError::ComresetPulseTimeout)?;
 
-    wait_register(window, port_base + 0x28, 0x0f, 3)?;
-    wait_register(window, port_base + 0x28, 0x0f00, 0x0100)?;
-    wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0)?;
+    wait_register(window, port_base + 0x28, 0x0f, 3)
+        .map_err(|_| AhciError::LinkDetectionTimeout)?;
+    wait_register(window, port_base + 0x28, 0x0f00, 0x0100)
+        .map_err(|_| AhciError::LinkActiveTimeout)?;
+    wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0)
+        .map_err(|_| AhciError::TaskFileReadyTimeout)?;
 
     let task_file = read_mmio_register(window, port_base + 0x20)?;
     if task_file & 1 != 0 {
@@ -623,12 +636,15 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
 
     let command = read_mmio_register(window, port_base + 0x18)?;
     write_mmio_register(window, port_base + 0x18, command | (1 << 4))?;
-    wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)?;
+    wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)
+        .map_err(|_| AhciError::StartFisReceiveTimeout)?;
 
     let command = read_mmio_register(window, port_base + 0x18)?;
     write_mmio_register(window, port_base + 0x18, command | 1)?;
-    wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)?;
-    wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0)?;
+    wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)
+        .map_err(|_| AhciError::StartCommandEngineTimeout)?;
+    wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0)
+        .map_err(|_| AhciError::TaskFileReadyTimeout)?;
 
     let task_file = read_mmio_register(window, port_base + 0x20)?;
     if task_file & 1 != 0 {
