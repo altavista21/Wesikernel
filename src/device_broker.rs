@@ -1,7 +1,7 @@
 use crate::capability::{
     self, CapabilityError, CapabilityHandle, CapabilityObjectKind, CapabilityRights,
 };
-use crate::pci::PciDevice;
+use crate::pci::{PciAddress, PciDevice};
 use crate::scheduler::TaskId;
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -51,6 +51,11 @@ pub enum BrokerError {
     InvalidDevice,
     InvalidCapability,
     Capability(CapabilityError),
+    DeviceNotBound,
+    InvalidTransfer,
+    UnsupportedOperation,
+    Block(crate::block::BlockError),
+    Protocol(crate::driver_protocol::DriverProtocolError),
 }
 
 struct DeviceRecord {
@@ -59,6 +64,7 @@ struct DeviceRecord {
     identity: AtomicU64,
     class: AtomicU64,
     interrupt: AtomicU64,
+    block_device_id: AtomicU64,
 }
 
 impl DeviceRecord {
@@ -69,6 +75,7 @@ impl DeviceRecord {
             identity: AtomicU64::new(0),
             class: AtomicU64::new(0),
             interrupt: AtomicU64::new(0),
+            block_device_id: AtomicU64::new(0),
         }
     }
 }
@@ -200,6 +207,137 @@ pub fn query_device(
         interrupt_line: interrupt as u8,
         interrupt_pin: (interrupt >> 8) as u8,
     })
+}
+
+
+/// Associates a kernel-owned block device with its enumerated PCI function.
+/// The block device remains implemented by the trusted kernel driver.
+pub fn bind_block_device(
+    address: PciAddress,
+    block_device_id: usize,
+) -> Result<(), BrokerError> {
+    let packed = u64::from(address.bus)
+        | (u64::from(address.device) << 8)
+        | (u64::from(address.function) << 16);
+    let _guard = RegistryGuard::acquire();
+    for record in DEVICES.iter() {
+        if record.present.load(Ordering::Acquire)
+            && record.address.load(Ordering::Acquire) == packed
+        {
+            record
+                .block_device_id
+                .store(block_device_id as u64 + 1, Ordering::Release);
+            return Ok(());
+        }
+    }
+    Err(BrokerError::InvalidDevice)
+}
+
+/// Grants the bounded block protocol rights for a bound device. WRITE is
+/// omitted for read-only disks; no CONTROL, MAP, INTERRUPT, or DMA right is given.
+pub fn grant_block_access(
+    owner: TaskId,
+    object_id: DeviceObjectId,
+    writable: bool,
+) -> Result<CapabilityHandle, BrokerError> {
+    let record = DEVICES
+        .get(object_id.index())
+        .ok_or(BrokerError::InvalidDevice)?;
+    if !record.present.load(Ordering::Acquire)
+        || record.block_device_id.load(Ordering::Acquire) == 0
+    {
+        return Err(BrokerError::DeviceNotBound);
+    }
+    let bits = CapabilityRights::READ.bits()
+        | if writable { CapabilityRights::WRITE.bits() } else { 0 };
+    let rights = CapabilityRights::from_bits(bits).ok_or(BrokerError::InvalidCapability)?;
+    capability::grant(
+        owner,
+        object_id.as_u64(),
+        CapabilityObjectKind::Device,
+        rights,
+    )
+    .map_err(BrokerError::Capability)
+}
+
+/// Result of one bounded broker operation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BrokerResponse {
+    pub request_id: u64,
+    pub bytes_transferred: u32,
+}
+
+/// Executes a validated block request using a kernel-owned staging buffer.
+/// The caller must copy user memory into or out of this buffer with usercopy;
+/// no user virtual address is dereferenced by the broker.
+pub fn dispatch_block_request(
+    owner: TaskId,
+    request_bytes: &[u8],
+    buffer: &mut [u8],
+) -> Result<BrokerResponse, BrokerError> {
+    use crate::driver_protocol::{DriverOperation, DriverRequest};
+
+    let request = DriverRequest::decode(request_bytes).map_err(BrokerError::Protocol)?;
+    let operation = request.validate().map_err(BrokerError::Protocol)?;
+    let required_rights = DriverRequest::required_rights(operation);
+    let object_id = capability::with_authorized(
+        owner,
+        CapabilityHandle::from_raw(request.capability).ok_or(BrokerError::InvalidCapability)?,
+        CapabilityObjectKind::Device,
+        required_rights,
+        |grant| grant.object_id,
+    )
+    .map_err(BrokerError::Capability)?;
+    let id = DeviceObjectId::from_raw(object_id).ok_or(BrokerError::InvalidDevice)?;
+    let record = DEVICES.get(id.index()).ok_or(BrokerError::InvalidDevice)?;
+    let encoded_block_id = record.block_device_id.load(Ordering::Acquire);
+    if encoded_block_id == 0 {
+        return Err(BrokerError::DeviceNotBound);
+    }
+    let block_device_id =
+        usize::try_from(encoded_block_id - 1).map_err(|_| BrokerError::InvalidDevice)?;
+    let info = crate::block::info(block_device_id).map_err(BrokerError::Block)?;
+
+    match operation {
+        DriverOperation::Read | DriverOperation::Write => {
+            if request.buffer_length as usize != buffer.len()
+                || buffer.is_empty()
+                || buffer.len() % info.sector_size as usize != 0
+            {
+                return Err(BrokerError::InvalidTransfer);
+            }
+            let sectors = u32::try_from(buffer.len() / info.sector_size as usize)
+                .map_err(|_| BrokerError::InvalidTransfer)?;
+            let end_lba = request
+                .lba
+                .checked_add(u64::from(sectors))
+                .ok_or(BrokerError::InvalidTransfer)?;
+            if end_lba > info.sector_count {
+                return Err(BrokerError::Block(crate::block::BlockError::OutOfRange));
+            }
+            match operation {
+                DriverOperation::Read => {
+                    crate::block::read(block_device_id, request.lba, sectors, buffer)
+                        .map_err(BrokerError::Block)?;
+                }
+                DriverOperation::Write => {
+                    if info.read_only {
+                        return Err(BrokerError::Block(crate::block::BlockError::ReadOnly));
+                    }
+                    crate::block::write(block_device_id, request.lba, sectors, buffer)
+                        .map_err(BrokerError::Block)?;
+                }
+                _ => return Err(BrokerError::UnsupportedOperation),
+            }
+            Ok(BrokerResponse {
+                request_id: request.request_id,
+                bytes_transferred: request.buffer_length,
+            })
+        }
+        DriverOperation::Flush | DriverOperation::Reset => {
+            Err(BrokerError::UnsupportedOperation)
+        }
+    }
 }
 
 /// Exercises the broker's read-only grant, metadata filtering, rights check,
