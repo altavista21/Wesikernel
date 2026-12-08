@@ -50,8 +50,7 @@ fn authorize_driver_endpoint(
 ) -> Result<(crate::scheduler::TaskId, crate::ipc::EndpointId), u64> {
     let task_id = crate::scheduler::current_task_id().ok_or(EINVAL)?;
     let endpoint = crate::ipc::EndpointId::from_raw(endpoint_raw).ok_or(EINVAL)?;
-    let capability =
-        crate::capability::CapabilityHandle::from_raw(capability_raw).ok_or(EINVAL)?;
+    let capability = crate::capability::CapabilityHandle::from_raw(capability_raw).ok_or(EINVAL)?;
     let object_id = crate::capability::with_authorized(
         task_id,
         capability,
@@ -456,11 +455,7 @@ pub extern "C" fn wesikernel_syscall_handler(
             // SAFETY: The current task remains active on this CPU and its
             // address-space mappings cannot be reclaimed during this syscall.
             if unsafe {
-                crate::usercopy::copy_from_user(
-                    &address_space,
-                    saved.rdx,
-                    &mut payload[..length],
-                )
+                crate::usercopy::copy_from_user(&address_space, saved.rdx, &mut payload[..length])
             }
             .is_err()
             {
@@ -519,11 +514,8 @@ pub extern "C" fn wesikernel_syscall_handler(
             }
             let mut sender = 0_u64;
             let mut length = 0_u64;
-            let result = crate::ipc::receive_endpoint_with(
-                task_id,
-                endpoint,
-                capacity,
-                |message| {
+            let result =
+                crate::ipc::receive_endpoint_with(task_id, endpoint, capacity, |message| {
                     // SAFETY: The endpoint queue retains this message until
                     // the bounded copy succeeds; this task's mappings stay live.
                     let copied = if message.as_bytes().is_empty() {
