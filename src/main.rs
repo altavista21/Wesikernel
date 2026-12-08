@@ -16,7 +16,7 @@ pub mod memory;
 mod pat;
 pub mod pci;
 pub mod pic;
-mod pit;
+pub(crate) mod pit;
 pub mod pmm;
 pub mod scheduler;
 pub mod security;
@@ -637,6 +637,40 @@ pub extern "C" fn _start() -> ! {
                                                         }
 
                                                         if device_info.is_qemu_test_disk {
+                                                            match ahci::run_qemu_error_recovery_self_test(
+                                                                &device_info,
+                                                            ) {
+                                                                Ok(()) => {
+                                                                    let mut recovery_sector = [0_u8; 4096];
+                                                                    match block::read(
+                                                                        device_info.block_device_id,
+                                                                        0,
+                                                                        1,
+                                                                        &mut recovery_sector[..sector_length],
+                                                                    ) {
+                                                                        Ok(()) => {
+                                                                            let _ = serial::write_line(
+                                                                                "[OK] AHCI error recovery: rejected ATA command, reset SATA link, and completed a subsequent block read",
+                                                                            );
+                                                                        }
+                                                                        Err(error) => {
+                                                                            let _ = writeln!(
+                                                                                serial::SerialWriter,
+                                                                                "[WARN] AHCI post-recovery block read failed: {:?}",
+                                                                                error
+                                                                            );
+                                                                        }
+                                                                    }
+                                                                }
+                                                                Err(error) => {
+                                                                    let _ = writeln!(
+                                                                        serial::SerialWriter,
+                                                                        "[WARN] AHCI error recovery self-check failed: {:?}",
+                                                                        error
+                                                                    );
+                                                                }
+                                                            }
+
                                                             match run_ahci_multisector_self_test(
                                                                 &device_info,
                                                             ) {
