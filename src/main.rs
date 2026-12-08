@@ -650,7 +650,7 @@ pub extern "C" fn _start() -> ! {
                                                                     ) {
                                                                         Ok(()) => {
                                                                             let _ = serial::write_line(
-                                                                                "[OK] AHCI SATA link reset: COMRESET, command-engine restart, and subsequent block read verified",
+                                                                                "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified",
                                                                             );
                                                                         }
                                                                         Err(error) => {
