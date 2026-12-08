@@ -1,0 +1,187 @@
+use crate::capability::{
+    self, CapabilityError, CapabilityHandle, CapabilityObjectKind, CapabilityRights,
+};
+use crate::pci::PciDevice;
+use crate::scheduler::TaskId;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+pub const MAX_BROKER_DEVICES: usize = 128;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DeviceObjectId(u64);
+
+impl DeviceObjectId {
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+
+    pub const fn from_raw(raw: u64) -> Option<Self> {
+        if raw == 0 || raw > MAX_BROKER_DEVICES as u64 {
+            None
+        } else {
+            Some(Self(raw))
+        }
+    }
+
+    const fn index(self) -> usize {
+        (self.0 - 1) as usize
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DeviceSnapshot {
+    pub object_id: DeviceObjectId,
+    pub bus: u8,
+    pub device: u8,
+    pub function: u8,
+    pub vendor_id: u16,
+    pub device_id: u16,
+    pub class_code: u8,
+    pub subclass: u8,
+    pub programming_interface: u8,
+    pub revision: u8,
+    pub interrupt_line: u8,
+    pub interrupt_pin: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BrokerError {
+    RegistryFull,
+    InvalidDevice,
+    InvalidCapability,
+    Capability(CapabilityError),
+}
+
+struct DeviceRecord {
+    present: AtomicBool,
+    address: AtomicU64,
+    identity: AtomicU64,
+    class: AtomicU64,
+    interrupt: AtomicU64,
+}
+
+impl DeviceRecord {
+    const fn new() -> Self {
+        Self {
+            present: AtomicBool::new(false),
+            address: AtomicU64::new(0),
+            identity: AtomicU64::new(0),
+            class: AtomicU64::new(0),
+            interrupt: AtomicU64::new(0),
+        }
+    }
+}
+
+static DEVICES: [DeviceRecord; MAX_BROKER_DEVICES] =
+    [const { DeviceRecord::new() }; MAX_BROKER_DEVICES];
+static REGISTRY_LOCKED: AtomicBool = AtomicBool::new(false);
+
+struct RegistryGuard;
+
+impl RegistryGuard {
+    fn acquire() -> Self {
+        while REGISTRY_LOCKED
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Self
+    }
+}
+
+impl Drop for RegistryGuard {
+    fn drop(&mut self) {
+        REGISTRY_LOCKED.store(false, Ordering::Release);
+    }
+}
+
+/// Publishes only non-sensitive PCI identity metadata to the kernel broker.
+/// BAR addresses, command registers, MMIO, and DMA resources are never exported.
+pub fn register_pci_device(device: &PciDevice) -> Result<DeviceObjectId, BrokerError> {
+    let _guard = RegistryGuard::acquire();
+    for (index, record) in DEVICES.iter().enumerate() {
+        if !record.present.load(Ordering::Acquire) {
+            let id = DeviceObjectId(index as u64 + 1);
+            let address = u64::from(device.address.bus)
+                | (u64::from(device.address.device) << 8)
+                | (u64::from(device.address.function) << 16);
+            let identity = u64::from(device.vendor_id) | (u64::from(device.device_id) << 16);
+            let class = u64::from(device.revision)
+                | (u64::from(device.programming_interface) << 8)
+                | (u64::from(device.subclass) << 16)
+                | (u64::from(device.class_code) << 24);
+            let interrupt =
+                u64::from(device.interrupt_line) | (u64::from(device.interrupt_pin) << 8);
+
+            record.address.store(address, Ordering::Relaxed);
+            record.identity.store(identity, Ordering::Relaxed);
+            record.class.store(class, Ordering::Relaxed);
+            record.interrupt.store(interrupt, Ordering::Relaxed);
+            record.present.store(true, Ordering::Release);
+            return Ok(id);
+        }
+    }
+    Err(BrokerError::RegistryFull)
+}
+
+/// Issues a task-scoped read-only capability for a registered PCI device.
+/// Device control, BAR mapping, interrupts, and DMA are intentionally not granted.
+pub fn grant_device_read(
+    owner: TaskId,
+    object_id: DeviceObjectId,
+) -> Result<CapabilityHandle, BrokerError> {
+    let record = DEVICES
+        .get(object_id.index())
+        .ok_or(BrokerError::InvalidDevice)?;
+    if !record.present.load(Ordering::Acquire) {
+        return Err(BrokerError::InvalidDevice);
+    }
+    capability::grant(
+        owner,
+        object_id.as_u64(),
+        CapabilityObjectKind::Device,
+        CapabilityRights::READ,
+    )
+    .map_err(BrokerError::Capability)
+}
+
+/// Returns a sanitized snapshot only after checking task ownership, object type,
+/// and READ rights. The snapshot intentionally contains no BAR or MMIO address.
+pub fn query_device(
+    owner: TaskId,
+    handle: CapabilityHandle,
+) -> Result<DeviceSnapshot, BrokerError> {
+    let object_id = capability::with_authorized(
+        owner,
+        handle,
+        CapabilityObjectKind::Device,
+        CapabilityRights::READ,
+        |grant| grant.object_id,
+    )
+    .map_err(BrokerError::Capability)?;
+    let id = DeviceObjectId::from_raw(object_id).ok_or(BrokerError::InvalidDevice)?;
+    let record = DEVICES.get(id.index()).ok_or(BrokerError::InvalidDevice)?;
+    if !record.present.load(Ordering::Acquire) {
+        return Err(BrokerError::InvalidDevice);
+    }
+
+    let address = record.address.load(Ordering::Acquire);
+    let identity = record.identity.load(Ordering::Acquire);
+    let class = record.class.load(Ordering::Acquire);
+    let interrupt = record.interrupt.load(Ordering::Acquire);
+    Ok(DeviceSnapshot {
+        object_id: id,
+        bus: address as u8,
+        device: (address >> 8) as u8,
+        function: (address >> 16) as u8,
+        vendor_id: identity as u16,
+        device_id: (identity >> 16) as u16,
+        revision: class as u8,
+        programming_interface: (class >> 8) as u8,
+        subclass: (class >> 16) as u8,
+        class_code: (class >> 24) as u8,
+        interrupt_line: interrupt as u8,
+        interrupt_pin: (interrupt >> 8) as u8,
+    })
+}
