@@ -451,7 +451,8 @@ pub extern "C" fn _start() -> ! {
             }
         }
         Ok(None) => {
-            let _ = serial::write_line("[INFO] VT-d hardware unavailable; user DMA remains disabled");
+            let _ =
+                serial::write_line("[INFO] VT-d hardware unavailable; user DMA remains disabled");
         }
         Err(error) => {
             let _ = writeln!(
