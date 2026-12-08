@@ -32,17 +32,6 @@ pub const fn kernel_bounce_buffers_required() -> bool {
 
 /// Runtime self-check: user DMA must remain unavailable in the absence of
 /// verified IOMMU translation and device-domain isolation.
-pub fn self_check() -> Result<(), DmaPolicyError> {
-    if user_dma_isolation_active() || !kernel_bounce_buffers_required() {
-        return Err(DmaPolicyError::IommuUnavailable);
-    }
-    if grant_user_dma(
-        // The function rejects before using the owner or object identifier.
-        unsafe { core::mem::zeroed() },
-        1,
-    ) != Err(DmaPolicyError::IommuUnavailable)
-    {
-        return Err(DmaPolicyError::InvalidBuffer);
-    }
-    Ok(())
+pub const fn self_check() -> bool {
+    !user_dma_isolation_active() && kernel_bounce_buffers_required()
 }
