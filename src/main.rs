@@ -1604,6 +1604,22 @@ fn run_ring3_smoke_test() {
             halt_forever();
         }
     };
+    let lifecycle_capability = match capability::grant(
+        task_id,
+        0x4452_4952_4e4f_524d,
+        capability::CapabilityObjectKind::Device,
+        capability::CapabilityRights::READ,
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 lifecycle capability grant: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    };
 
     match scheduler::run() {
         Ok(1) => {}
@@ -1638,6 +1654,17 @@ fn run_ring3_smoke_test() {
     };
     // SAFETY: The task has exited and the scheduler returned to the kernel address space.
     let status = unsafe { core::ptr::read_volatile(status_virtual) };
+    if capability::with_authorized(
+        task_id,
+        lifecycle_capability,
+        capability::CapabilityObjectKind::Device,
+        capability::CapabilityRights::READ,
+        |_| (),
+    ) != Err(capability::CapabilityError::InvalidHandle)
+    {
+        let _ = serial::write_line("ERROR: Ring 3 normal exit did not revoke task capabilities");
+        halt_forever();
+    }
     if status != 2 || !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed)
     {
         let _ = writeln!(
@@ -2318,6 +2345,22 @@ fn run_ring3_exception_isolation_test() {
             halt_forever();
         }
     };
+    let fault_capability = match capability::grant(
+        fault_task,
+        0x4452_4946_4155_4c54,
+        capability::CapabilityObjectKind::Device,
+        capability::CapabilityRights::READ,
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 fault lifecycle capability grant: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    };
 
     match scheduler::run() {
         Ok(2) => {}
@@ -2352,6 +2395,17 @@ fn run_ring3_exception_isolation_test() {
     };
     // SAFETY: Both tasks have left the scheduler and neither address space is active.
     let survivor_status = unsafe { core::ptr::read_volatile(survivor_status_virtual) };
+    if capability::with_authorized(
+        fault_task,
+        fault_capability,
+        capability::CapabilityObjectKind::Device,
+        capability::CapabilityRights::READ,
+        |_| (),
+    ) != Err(capability::CapabilityError::InvalidHandle)
+    {
+        let _ = serial::write_line("ERROR: Ring 3 exception did not revoke task capabilities");
+        halt_forever();
+    }
     if survivor_status != 1
         || !matches!(scheduler::task_statistics(fault_task), Some(stats) if stats.completed)
         || !matches!(scheduler::task_statistics(survivor_task), Some(stats) if stats.completed)
