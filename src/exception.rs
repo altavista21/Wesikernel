@@ -164,7 +164,11 @@ pub extern "C" fn wesikernel_exception_handler(
         );
     }
     if vector == 14 {
-        let _ = writeln!(writer, "FATAL PAGE FAULT ADDRESS: {:#018x}", read_fault_address());
+        let _ = writeln!(
+            writer,
+            "FATAL PAGE FAULT ADDRESS: {:#018x}",
+            read_fault_address()
+        );
     }
 
     loop {
