@@ -7,6 +7,8 @@ const SYSCALL_IPC_SEND_USER: u64 = 4;
 const SYSCALL_IPC_RECEIVE_USER: u64 = 5;
 const SYSCALL_EXIT: u64 = 6;
 const SYSCALL_IPC_RECEIVE_BLOCKING: u64 = 7;
+const SYSCALL_DRIVER_ENDPOINT_SEND: u64 = 8;
+const SYSCALL_DRIVER_ENDPOINT_RECEIVE: u64 = 9;
 const MAX_USER_IPC_MESSAGE: usize = crate::ipc::MAX_MESSAGE_SIZE;
 const ENOSYS: u64 = (-38_i64) as u64;
 const EAGAIN: u64 = (-11_i64) as u64;
@@ -41,6 +43,29 @@ pub struct UserSyscallFrame {
     user_stack_segment: u64,
 }
 
+fn authorize_driver_endpoint(
+    endpoint_raw: u64,
+    capability_raw: u64,
+    required_rights: crate::capability::CapabilityRights,
+) -> Result<(crate::scheduler::TaskId, crate::ipc::EndpointId), u64> {
+    let task_id = crate::scheduler::current_task_id().ok_or(EINVAL)?;
+    let endpoint = crate::ipc::EndpointId::from_raw(endpoint_raw).ok_or(EINVAL)?;
+    let capability =
+        crate::capability::CapabilityHandle::from_raw(capability_raw).ok_or(EINVAL)?;
+    let object_id = crate::capability::with_authorized(
+        task_id,
+        capability,
+        crate::capability::CapabilityObjectKind::IpcEndpoint,
+        required_rights,
+        |grant| grant.object_id,
+    )
+    .map_err(|_| EINVAL)?;
+    if object_id != endpoint.as_u64() {
+        return Err(EINVAL);
+    }
+    Ok((task_id, endpoint))
+}
+
 /// Handles the initial ring-3 software-interrupt syscall ABI.
 ///
 /// RAX selects the call. Calls 0 and 1 are Ping and ABI version. Call 2 sends
@@ -51,7 +76,11 @@ pub struct UserSyscallFrame {
 /// MAX_MESSAGE_SIZE bytes. Call 5 receives into a user buffer (RDI=channel,
 /// RSI=destination, RDX=capacity); RAX/RDX return length and RSI returns sender.
 /// Failed delivery does not dequeue the message. Call 6 exits the current task;
-/// call 7 blocks until a user-buffer IPC message is delivered.
+/// call 7 blocks until a user-buffer IPC message is delivered. Call 8 sends
+/// through a task-owned driver endpoint (RDI=endpoint, RSI=capability,
+/// RDX=user buffer, RCX=length). Call 9 receives using the same arguments,
+/// with RCX as destination capacity. Endpoint operations require the matching
+/// per-task IPC capability and preserve queued messages if user delivery fails.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_syscall_handler(
     frame: *mut UserSyscallFrame,
@@ -392,6 +421,155 @@ pub extern "C" fn wesikernel_syscall_handler(
                 | Err(crate::ipc::IpcError::EndpointClosed)
                 | Err(crate::ipc::IpcError::NoEndpointSlots) => {
                     saved.rax = EAGAIN;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                }
+            }
+        }
+        SYSCALL_DRIVER_ENDPOINT_SEND => {
+            let length = match usize::try_from(saved.rcx) {
+                Ok(value) if (1..=MAX_USER_IPC_MESSAGE).contains(&value) => value,
+                _ => {
+                    saved.rax = EMSGSIZE;
+                    return frame;
+                }
+            };
+            let (task_id, endpoint) = match authorize_driver_endpoint(
+                saved.rdi,
+                saved.rsi,
+                crate::capability::CapabilityRights::WRITE,
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    saved.rax = error;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let mut payload = [0_u8; MAX_USER_IPC_MESSAGE];
+            // SAFETY: The current task remains active on this CPU and its
+            // address-space mappings cannot be reclaimed during this syscall.
+            if unsafe {
+                crate::usercopy::copy_from_user(
+                    &address_space,
+                    saved.rdx,
+                    &mut payload[..length],
+                )
+            }
+            .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            saved.rax = match crate::ipc::send_endpoint(task_id, endpoint, &payload[..length]) {
+                Ok(()) => 0,
+                Err(crate::ipc::IpcError::QueueFull)
+                | Err(crate::ipc::IpcError::EndpointClosed)
+                | Err(crate::ipc::IpcError::NoEndpointSlots) => EAGAIN,
+                Err(crate::ipc::IpcError::MessageTooLarge) => EMSGSIZE,
+                Err(_) => EINVAL,
+            };
+        }
+        SYSCALL_DRIVER_ENDPOINT_RECEIVE => {
+            let capacity = match usize::try_from(saved.rcx) {
+                Ok(value) if (1..=MAX_USER_IPC_MESSAGE).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                    return frame;
+                }
+            };
+            let (task_id, endpoint) = match authorize_driver_endpoint(
+                saved.rdi,
+                saved.rsi,
+                crate::capability::CapabilityRights::READ,
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    saved.rax = error;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                    return frame;
+                }
+            };
+            if address_space
+                .validate_user_range(saved.rdx, capacity as u64, true, false)
+                .is_err()
+            {
+                saved.rax = EFAULT;
+                saved.rsi = 0;
+                saved.rdx = 0;
+                return frame;
+            }
+            let mut sender = 0_u64;
+            let mut length = 0_u64;
+            let result = crate::ipc::receive_endpoint_with(
+                task_id,
+                endpoint,
+                capacity,
+                |message| {
+                    // SAFETY: The endpoint queue retains this message until
+                    // the bounded copy succeeds; this task's mappings stay live.
+                    let copied = unsafe {
+                        crate::usercopy::copy_to_user(
+                            &address_space,
+                            saved.rdx,
+                            message.as_bytes(),
+                        )
+                    };
+                    if copied.is_ok() {
+                        sender = message.sender;
+                        length = message.length as u64;
+                        true
+                    } else {
+                        false
+                    }
+                },
+            );
+            match result {
+                Ok(Some(_)) => {
+                    saved.rax = length;
+                    saved.rsi = sender;
+                    saved.rdx = length;
+                }
+                Ok(None) => {
+                    saved.rax = EAGAIN;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                }
+                Err(crate::ipc::IpcError::BufferTooSmall) => {
+                    saved.rax = EMSGSIZE;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                }
+                Err(crate::ipc::IpcError::DeliveryFailed) => {
+                    saved.rax = EFAULT;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                }
+                Err(crate::ipc::IpcError::EndpointClosed) => {
+                    saved.rax = EAGAIN;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                }
+                Err(_) => {
+                    saved.rax = EINVAL;
                     saved.rsi = 0;
                     saved.rdx = 0;
                 }
