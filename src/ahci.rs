@@ -906,11 +906,11 @@ pub fn initialize_sata_device(
     })
 }
 
-/// Exercises the ATA error path on the isolated QEMU test disk.
+/// Exercises an idle SATA link reset on the isolated QEMU test disk.
 ///
-/// The reserved command must be rejected by the device. Recovery performs a
-/// COMRESET only after the command and active masks prove that DMA is quiescent.
-pub fn run_qemu_error_recovery_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
+/// This validates COMRESET and command-engine restart without issuing an
+/// intentionally invalid ATA command that some devices may leave outstanding.
+pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
     if !device.is_qemu_test_disk || device.serial != *b"WESIKERNEL-TEST-DISK" {
         return Err(AhciError::UnsupportedDmaDevice);
     }
@@ -931,20 +931,13 @@ pub fn run_qemu_error_recovery_self_test(device: &AhciSataDeviceInfo) -> Result<
     };
 
     AHCI_IO_READY.store(false, Ordering::Release);
-    let command_result = execute_ata_command(&window, device.port, 0xff, 0, 1, false, 512);
-    if !matches!(command_result, Err(AhciError::DeviceError)) {
-        return match command_result {
-            Ok(()) => {
-                AHCI_IO_READY.store(true, Ordering::Release);
-                Err(AhciError::ControllerNotReady)
-            }
-            Err(error) => Err(error),
-        };
+    match recover_port_engine(&window, device.port) {
+        Ok(()) => {
+            AHCI_IO_READY.store(true, Ordering::Release);
+            Ok(())
+        }
+        Err(error) => Err(error),
     }
-
-    recover_port_engine(&window, device.port)?;
-    AHCI_IO_READY.store(true, Ordering::Release);
-    Ok(())
 }
 
 fn transfer_block(
