@@ -74,8 +74,10 @@ xorriso -as mkisofs \
 
 "$limine_tool" bios-install "$iso"
 
-disk_image="$work_dir/wesikernel-sata.raw"
+disk_image="$work_dir/wesikernel-sata-1.raw"
+disk_image_2="$work_dir/wesikernel-sata-2.raw"
 truncate -s 16M "$disk_image"
+truncate -s 16M "$disk_image_2"
 
 serial_log="$work_dir/serial.log"
 set +e
@@ -87,6 +89,8 @@ timeout --signal=TERM 40s qemu-system-x86_64 \
     -cdrom "$iso" \
     -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \
     -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
+    -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
+    -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \
     -boot d \
     -display none \
     -serial "file:$serial_log" \
@@ -126,6 +130,7 @@ required_markers=(
     "[OK] AHCI command engine:"
     "[OK] AHCI IDENTIFY DEVICE:"
     "[OK] AHCI block device registered:"
+    "[OK] AHCI multi-disk:"
     "[OK] AHCI block read: LBA 0"
     "[OK] AHCI multi-sector block I/O: LBA"
     "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified"
@@ -138,6 +143,13 @@ for marker in "${required_markers[@]}"; do
         exit 1
     fi
 done
+
+registered_disk_count="$(grep -Fc '[OK] AHCI block device registered:' "$serial_log")"
+if [[ "$registered_disk_count" -lt 2 ]]; then
+    printf 'ERROR: expected at least 2 AHCI block devices, found %s\\n' "$registered_disk_count" >&2
+    cat "$serial_log" >&2
+    exit 1
+fi
 
 if grep -Eq '(^|[[:space:]])(ERROR:|KERNEL PANIC:)' "$serial_log"; then
     printf '%s\n' "ERROR: kernel reported a boot error or panic." >&2
