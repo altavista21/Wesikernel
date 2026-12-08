@@ -65,7 +65,7 @@ pub enum AhciError {
     ComresetPulseTimeout,
     LinkDetectionTimeout,
     LinkActiveTimeout,
-    TaskFileReadyTimeout,
+    TaskFileReadyTimeout(u32),
     StartFisReceiveTimeout,
     StartCommandEngineTimeout,
     DeviceError,
@@ -572,6 +572,26 @@ fn wait_register(
     Err(AhciError::Timeout)
 }
 
+/// Waits for ATA BSY and DRQ to clear, retaining the final status on timeout.
+fn wait_task_file_ready(
+    window: &AhciRegisterWindow,
+    offset: u64,
+) -> Result<u32, AhciError> {
+    const BUSY_AND_DRQ: u32 = (1 << 7) | (1 << 3);
+
+    for _ in 0..AHCI_COMMAND_TIMEOUT {
+        let task_file = read_mmio_register(window, offset)?;
+        if task_file & BUSY_AND_DRQ == 0 {
+            return Ok(task_file);
+        }
+        core::hint::spin_loop();
+    }
+
+    Err(AhciError::TaskFileReadyTimeout(read_mmio_register(
+        window, offset,
+    )?))
+}
+
 fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), AhciError> {
     let command_issue = read_mmio_register(window, port_base + 0x38)?;
     let sata_active = read_mmio_register(window, port_base + 0x34)?;
@@ -623,10 +643,7 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
         .map_err(|_| AhciError::LinkDetectionTimeout)?;
     wait_register(window, port_base + 0x28, 0x0f00, 0x0100)
         .map_err(|_| AhciError::LinkActiveTimeout)?;
-    wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0)
-        .map_err(|_| AhciError::TaskFileReadyTimeout)?;
-
-    let task_file = read_mmio_register(window, port_base + 0x20)?;
+    let task_file = wait_task_file_ready(window, port_base + 0x20)?;
     if task_file & 1 != 0 {
         return Err(AhciError::DeviceError);
     }
