@@ -423,6 +423,59 @@ pub fn initialize() -> Result<AcpiSummary, AcpiError> {
     Ok(summary)
 }
 
+/// Exercises the bounded DMAR parser with synthetic DRHD/RMRR records and
+/// verifies malformed structure lengths, PCI paths, and reserved ranges fail closed.
+pub fn dmar_parser_self_check() -> bool {
+    let mut table = [0_u8; 96];
+    table[36] = 47;
+    table[48..50].copy_from_slice(&0_u16.to_le_bytes());
+    table[50..52].copy_from_slice(&24_u16.to_le_bytes());
+    table[52] = 1;
+    table[56..64].copy_from_slice(&0xfee0_0000_u64.to_le_bytes());
+
+    table[64] = 1;
+    table[65] = 8;
+    table[70] = 0;
+    table[71] = 0;
+
+    table[72..74].copy_from_slice(&1_u16.to_le_bytes());
+    table[74..76].copy_from_slice(&24_u16.to_le_bytes());
+    table[80..88].copy_from_slice(&0x0010_0000_u64.to_le_bytes());
+    table[88..96].copy_from_slice(&0x0010_0fff_u64.to_le_bytes());
+
+    let parsed = match parse_dmar(table.as_ptr(), table.len() as u64) {
+        Ok(summary) => summary,
+        Err(_) => return false,
+    };
+    if parsed.host_address_width != 48
+        || parsed.remapping_unit_count != 1
+        || parsed.reserved_region_count != 1
+        || parsed.remapping_units[0].register_base != 0xfee0_0000
+        || parsed.remapping_units[0].device_scope_count != 1
+        || parsed.reserved_regions[0].base != 0x0010_0000
+    {
+        return false;
+    }
+
+    let mut malformed = table;
+    malformed[50..52].copy_from_slice(&3_u16.to_le_bytes());
+    if parse_dmar(malformed.as_ptr(), malformed.len() as u64).is_ok() {
+        return false;
+    }
+
+    malformed = table;
+    malformed[70] = 32;
+    if parse_dmar(malformed.as_ptr(), malformed.len() as u64)
+        != Err(AcpiError::InvalidDmarDeviceScope)
+    {
+        return false;
+    }
+
+    malformed = table;
+    malformed[88..96].copy_from_slice(&0x000f_ffff_u64.to_le_bytes());
+    parse_dmar(malformed.as_ptr(), malformed.len() as u64).is_err()
+}
+
 fn parse_dmar(table: *const u8, table_length: u64) -> Result<DmarSummary, AcpiError> {
     const DMAR_FIXED_SIZE: u64 = 48;
     const PAGE_MASK: u64 = 0xfff;
@@ -553,10 +606,14 @@ fn parse_dmar_device_scopes(table: *const u8, mut offset: u64, end: u64) -> Resu
         if !(6..=end - offset).contains(&scope_length) || !(1..=5).contains(&scope_type) {
             return Err(AcpiError::InvalidDmarDeviceScope);
         }
+        // SAFETY: The two reserved scope-header bytes are inside the validated header.
+        if unsafe { read_u16(table, offset + 2)? } != 0 {
+            return Err(AcpiError::InvalidDmarDeviceScope);
+        }
 
         if scope_type != 5 {
             let path_length = scope_length - 6;
-            if path_length & 1 != 0 {
+            if path_length < 2 || path_length & 1 != 0 {
                 return Err(AcpiError::InvalidDmarDeviceScope);
             }
             let mut path_offset = offset + 6;
