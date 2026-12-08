@@ -126,7 +126,7 @@ pub fn initialize(
             return Err(VtdError::TooManyUnits);
         }
 
-        match map_and_read_unit(unit.register_base, index, pat_index, memory_type, dmar.host_address_width) {
+        match map_and_read_unit(unit.register_base, index, pat, dmar.host_address_width) {
             Ok(info) => {
                 summary.units[index] = info;
                 summary.unit_count += 1;
@@ -149,10 +149,14 @@ pub fn initialize(
 fn map_and_read_unit(
     physical_page: u64,
     index: usize,
-    pat_index: u8,
-    memory_type: u8,
+    pat: &PatInfo,
     host_address_width: u8,
 ) -> Result<VtdUnitInfo, VtdError> {
+    let pat_index = pat.uncached_index.ok_or(VtdError::MissingPat)?;
+    let memory_type = *pat
+        .entries
+        .get(pat_index as usize)
+        .ok_or(VtdError::InvalidPatMemoryType)?;
     if physical_page == 0 || physical_page & PAGE_MASK != 0 {
         return Err(VtdError::InvalidRegisterBase);
     }
@@ -162,14 +166,11 @@ fn map_and_read_unit(
         Ok(()) => {
             let alias = crate::hhdm::physical_to_virtual(physical_page).map_err(VtdError::Hhdm)?;
             if let Some(alias_index) = vmm::cache_index(alias).map_err(VtdError::Vmm)? {
-                if alias_index != pat_index {
-                    return Err(VtdError::InvalidPatMemoryType);
-                }
-                let alias_type = match alias_index {
-                    0..=7 => alias_index,
-                    _ => return Err(VtdError::InvalidPatMemoryType),
-                };
-                if alias_type != pat_index || (memory_type != 0 && memory_type != 7) {
+                let alias_type = *pat
+                    .entries
+                    .get(alias_index as usize)
+                    .ok_or(VtdError::InvalidPatMemoryType)?;
+                if alias_type != memory_type {
                     return Err(VtdError::InvalidPatMemoryType);
                 }
             }
