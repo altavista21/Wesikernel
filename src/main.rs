@@ -1960,7 +1960,8 @@ fn run_ring3_ipc_process_test() {
             != Err(ipc::IpcError::EndpointOwnerMismatch)
         || ipc::send_endpoint(sender_task, endpoint_pair.first, b"driver").is_err()
     {
-        let _ = serial::write_line("ERROR: Driver endpoint ownership or descriptor validation failed");
+        let _ =
+            serial::write_line("ERROR: Driver endpoint ownership or descriptor validation failed");
         halt_forever();
     }
     let endpoint_message = match ipc::receive_endpoint(receiver_task, endpoint_pair.second) {
@@ -1970,9 +1971,7 @@ fn run_ring3_ipc_process_test() {
             halt_forever();
         }
     };
-    if endpoint_message.sender != sender_task.as_u64()
-        || endpoint_message.as_bytes() != b"driver"
-    {
+    if endpoint_message.sender != sender_task.as_u64() || endpoint_message.as_bytes() != b"driver" {
         let _ = serial::write_line("ERROR: Driver endpoint message identity or payload mismatch");
         halt_forever();
     }
