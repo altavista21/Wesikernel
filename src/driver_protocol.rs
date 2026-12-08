@@ -1,7 +1,7 @@
 use crate::capability::CapabilityRights;
 
 pub const DRIVER_PROTOCOL_VERSION: u16 = 1;
-pub const DRIVER_REQUEST_SIZE: usize = 40;
+pub const DRIVER_REQUEST_SIZE: usize = 48;
 pub const MAX_DRIVER_TRANSFER: u32 = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,6 +20,7 @@ pub struct DriverRequest {
     pub flags: u32,
     pub capability: u64,
     pub request_id: u64,
+    pub lba: u64,
     pub buffer_address: u64,
     pub buffer_length: u32,
     pub reserved: u32,
@@ -57,8 +58,13 @@ impl DriverRequest {
                     .try_into()
                     .map_err(|_| DriverProtocolError::InvalidSize)?,
             ),
-            buffer_address: u64::from_le_bytes(
+            lba: u64::from_le_bytes(
                 bytes[24..32]
+                    .try_into()
+                    .map_err(|_| DriverProtocolError::InvalidSize)?,
+            ),
+            buffer_address: u64::from_le_bytes(
+                bytes[32..40]
                     .try_into()
                     .map_err(|_| DriverProtocolError::InvalidSize)?,
             ),
@@ -144,8 +150,9 @@ pub fn self_check() -> Result<(), DriverProtocolError> {
     valid[2..4].copy_from_slice(&(DriverOperation::Read as u16).to_le_bytes());
     valid[8..16].copy_from_slice(&64_u64.to_le_bytes());
     valid[16..24].copy_from_slice(&1_u64.to_le_bytes());
-    valid[24..32].copy_from_slice(&0x1000_u64.to_le_bytes());
-    valid[32..36].copy_from_slice(&512_u32.to_le_bytes());
+    valid[24..32].copy_from_slice(&8_u64.to_le_bytes());
+    valid[32..40].copy_from_slice(&0x1000_u64.to_le_bytes());
+    valid[40..44].copy_from_slice(&512_u32.to_le_bytes());
     if DriverRequest::decode(&valid).is_err() {
         return Err(DriverProtocolError::InvalidSize);
     }
@@ -168,14 +175,14 @@ pub fn self_check() -> Result<(), DriverProtocolError> {
     }
 
     malformed = valid;
-    malformed[32..36].copy_from_slice(&(MAX_DRIVER_TRANSFER + 1).to_le_bytes());
+    malformed[40..44].copy_from_slice(&(MAX_DRIVER_TRANSFER + 1).to_le_bytes());
     if DriverRequest::decode(&malformed) != Err(DriverProtocolError::TransferTooLarge) {
         return Err(DriverProtocolError::TransferTooLarge);
     }
 
     malformed = valid;
-    malformed[24..32].copy_from_slice(&(u64::MAX - 3).to_le_bytes());
-    malformed[32..36].copy_from_slice(&8_u32.to_le_bytes());
+    malformed[32..40].copy_from_slice(&(u64::MAX - 3).to_le_bytes());
+    malformed[40..44].copy_from_slice(&8_u32.to_le_bytes());
     if DriverRequest::decode(&malformed) != Err(DriverProtocolError::InvalidBuffer) {
         return Err(DriverProtocolError::InvalidBuffer);
     }
