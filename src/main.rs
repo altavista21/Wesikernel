@@ -1726,7 +1726,7 @@ fn run_ring3_smoke_test() {
     }
 
     let _ = serial::write_line(
-        "[OK] Ring 3 syscall suite: ABI, errno, inline IPC, user-copy IPC, and exit verified",
+        "[OK] Ring 3 lifecycle: normal exit revoked capabilities before task reaping; syscall ABI and IPC verified",
     );
 }
 
@@ -2446,7 +2446,7 @@ fn run_ring3_exception_isolation_test() {
     }
 
     let _ = serial::write_line(
-        "[OK] Ring 3 exception isolation: UD2 task terminated, survivor completed, memory reclaimed",
+        "[OK] Ring 3 exception isolation: UD2 task terminated, capabilities revoked, survivor completed, memory reclaimed",
     );
 }
 
