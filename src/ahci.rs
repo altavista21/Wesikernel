@@ -987,7 +987,7 @@ pub fn initialize_sata_device(
     AHCI_IO_READY[port_index].store(true, Ordering::Release);
     AHCI_BLOCK_DEVICE_REGISTERED[port_index].store(true, Ordering::Release);
 
-    let is_qemu_test_disk = serial == *b"WESIKERNEL-TEST-DISK";
+    let is_qemu_test_disk = serial == *b"WESIKERNEL-TEST-DISK" || serial == *b"WESIKERNEL-TEST-DK02";
     Ok(AhciSataDeviceInfo {
         port: port.port,
         sector_count,
