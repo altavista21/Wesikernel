@@ -289,10 +289,14 @@ static AHCI_DMA_DATA_BUFFER: [AtomicU64; MAX_AHCI_PORTS] =
     [const { AtomicU64::new(0) }; MAX_AHCI_PORTS];
 static AHCI_DMA_DATA_BUFFER_VIRTUAL: [AtomicU64; MAX_AHCI_PORTS] =
     [const { AtomicU64::new(0) }; MAX_AHCI_PORTS];
-static AHCI_SECTOR_SIZE: [AtomicU64; MAX_AHCI_PORTS] = [const { AtomicU64::new(512) }; MAX_AHCI_PORTS];
-static AHCI_IO_READY: [AtomicBool; MAX_AHCI_PORTS] = [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
-static AHCI_IO_LOCK: [AtomicBool; MAX_AHCI_PORTS] = [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
-static AHCI_BLOCK_DEVICE_REGISTERED: [AtomicBool; MAX_AHCI_PORTS] = [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
+static AHCI_SECTOR_SIZE: [AtomicU64; MAX_AHCI_PORTS] =
+    [const { AtomicU64::new(512) }; MAX_AHCI_PORTS];
+static AHCI_IO_READY: [AtomicBool; MAX_AHCI_PORTS] =
+    [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
+static AHCI_IO_LOCK: [AtomicBool; MAX_AHCI_PORTS] =
+    [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
+static AHCI_BLOCK_DEVICE_REGISTERED: [AtomicBool; MAX_AHCI_PORTS] =
+    [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
 const AHCI_COMMAND_TIMEOUT: usize = 10_000_000;
 const AHCI_MAX_TRANSFER_BYTES: usize = AHCI_DMA_PAGE_SIZE as usize;
 
