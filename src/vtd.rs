@@ -208,12 +208,12 @@ fn map_and_read_unit(
 
     let capabilities =
         match decode_capabilities(version, capability, extended_capability, host_address_width) {
-        Ok(value) => value,
-        Err(error) => {
-            vmm::unmap_page(virtual_page).map_err(VtdError::Vmm)?;
-            return Err(error);
-        }
-    };
+            Ok(value) => value,
+            Err(error) => {
+                vmm::unmap_page(virtual_page).map_err(VtdError::Vmm)?;
+                return Err(error);
+            }
+        };
 
     Ok(VtdUnitInfo {
         register_base: physical_page,
