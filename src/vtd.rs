@@ -31,6 +31,9 @@ pub enum VtdError {
     Vmm(VmmError),
     InvalidVersion,
     InvalidCapabilities,
+    TableAddressWidth,
+    TableAllocation,
+    Pmm(crate::pmm::PmmError),
 }
 
 impl From<MemoryMapError> for VtdError {
@@ -59,6 +62,9 @@ pub struct VtdUnitInfo {
     pub global_status: u32,
     pub fault_status: u32,
     pub capabilities: VtdCapabilities,
+    pub root_table_physical: u64,
+    pub context_table_physical: [u64; 256],
+    pub context_table_count: usize,
 }
 
 impl VtdUnitInfo {
@@ -78,6 +84,9 @@ impl VtdUnitInfo {
             interrupt_remapping: false,
             coherent: false,
         },
+        root_table_physical: 0,
+        context_table_physical: [0; 256],
+        context_table_count: 0,
     };
 }
 
@@ -140,6 +149,12 @@ pub fn initialize(
 
     if summary.unit_count == 0 {
         return Err(VtdError::InvalidCapabilities);
+    }
+
+    if let Err(error) = prepare_translation_tables(&mut summary, dmar.host_address_width) {
+        rollback_translation_tables(&summary);
+        rollback_mappings(&summary)?;
+        return Err(error);
     }
 
     VTD_INITIALIZED.store(true, Ordering::Release);
@@ -291,6 +306,117 @@ pub fn self_check() -> bool {
         return false;
     }
     decode_capabilities(version, capability, extended_capability, 39).is_err()
+}
+
+
+/// Builds inert VT-d root/context tables. Every bus receives a context table,
+/// while every device context remains non-present so no DMA can be translated.
+/// Hardware registers are deliberately not programmed in this stage.
+fn prepare_translation_tables(
+    summary: &mut VtdSummary,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
+    let address_width = host_address_width.min(52);
+    let address_limit = 1_u64
+        .checked_shl(u32::from(address_width))
+        .ok_or(VtdError::TableAddressWidth)?;
+
+    for unit_index in 0..summary.unit_count {
+        let root = crate::pmm::allocate_zeroed_frame_below(address_limit)
+            .map_err(VtdError::Pmm)?
+            .ok_or(VtdError::TableAllocation)?;
+        summary.units[unit_index].root_table_physical = root;
+
+        let root_virtual =
+            crate::hhdm::physical_range_to_virtual(root, PAGE_SIZE).map_err(VtdError::Hhdm)?;
+        let root_entries = root_virtual as *mut u64;
+
+        for bus in 0..256_usize {
+            let context = crate::pmm::allocate_zeroed_frame_below(address_limit)
+                .map_err(VtdError::Pmm)?
+                .ok_or(VtdError::TableAllocation)?;
+            summary.units[unit_index].context_table_physical[bus] = context;
+            summary.units[unit_index].context_table_count += 1;
+
+            let root_entry = encode_root_entry(context)?;
+            // SAFETY: PMM returned a zeroed root-table page exclusively owned by this
+            // remapping unit. The root table has 256 16-byte entries.
+            unsafe {
+                ptr::write_volatile(root_entries.add(bus * 2), root_entry);
+                ptr::write_volatile(root_entries.add(bus * 2 + 1), 0);
+            }
+        }
+    }
+
+    verify_translation_tables(summary)
+}
+
+/// Encodes a present root entry pointing at a page-aligned context table.
+fn encode_root_entry(context_table_physical: u64) -> Result<u64, VtdError> {
+    if context_table_physical == 0
+        || context_table_physical & PAGE_MASK != 0
+        || context_table_physical & !0x000f_ffff_ffff_f000 != 0
+    {
+        return Err(VtdError::TableAddressWidth);
+    }
+    Ok(context_table_physical | 1)
+}
+
+/// Verifies all 256 root pointers and confirms every device context is absent.
+fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
+    for unit in summary.units.iter().take(summary.unit_count) {
+        if unit.root_table_physical == 0 || unit.context_table_count != 256 {
+            return Err(VtdError::TableAllocation);
+        }
+        let root_virtual = crate::hhdm::physical_range_to_virtual(
+            unit.root_table_physical,
+            PAGE_SIZE,
+        )
+        .map_err(VtdError::Hhdm)? as *const u64;
+
+        for bus in 0..256_usize {
+            let expected = encode_root_entry(unit.context_table_physical[bus])?;
+            // SAFETY: Root and context pages are exclusively owned by this VT-d unit.
+            let (root_entry, root_high) = unsafe {
+                (
+                    ptr::read_volatile(root_virtual.add(bus * 2)),
+                    ptr::read_volatile(root_virtual.add(bus * 2 + 1)),
+                )
+            };
+            if root_entry != expected || root_high != 0 {
+                return Err(VtdError::TableAllocation);
+            }
+
+            let context_virtual = crate::hhdm::physical_range_to_virtual(
+                unit.context_table_physical[bus],
+                PAGE_SIZE,
+            )
+            .map_err(VtdError::Hhdm)? as *const u64;
+            for entry in 0..512_usize {
+                // SAFETY: Each context table is a zeroed, exclusively owned 4 KiB page.
+                if unsafe { ptr::read_volatile(context_virtual.add(entry)) } != 0 {
+                    return Err(VtdError::TableAllocation);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Releases all table pages if construction fails before the tables are published.
+fn rollback_translation_tables(summary: &VtdSummary) {
+    for unit in summary.units.iter().take(summary.unit_count) {
+        for context in unit
+            .context_table_physical
+            .iter()
+            .take(unit.context_table_count)
+        {
+            let _ = crate::pmm::free_frame(*context);
+        }
+        if unit.root_table_physical != 0 {
+            let _ = crate::pmm::free_frame(unit.root_table_physical);
+        }
+    }
 }
 
 fn rollback_mappings(summary: &VtdSummary) -> Result<(), VtdError> {
