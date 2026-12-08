@@ -164,15 +164,15 @@ pub fn self_check() -> Result<(), DriverProtocolError> {
 
     let mut malformed = valid;
     malformed[0..2].copy_from_slice(&(DRIVER_PROTOCOL_VERSION + 1).to_le_bytes());
-    if DriverRequest::decode(&malformed)?.validate() != Err(DriverProtocolError::UnsupportedVersion) {
+    let result = DriverRequest::decode(&malformed)?.validate();
+    if result != Err(DriverProtocolError::UnsupportedVersion) {
         return Err(DriverProtocolError::UnsupportedVersion);
     }
 
     malformed = valid;
     malformed[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
-    if DriverRequest::decode(&malformed)?.validate()
-        != Err(DriverProtocolError::UnsupportedOperation)
-    {
+    let result = DriverRequest::decode(&malformed)?.validate();
+    if result != Err(DriverProtocolError::UnsupportedOperation) {
         return Err(DriverProtocolError::UnsupportedOperation);
     }
 
@@ -186,7 +186,8 @@ pub fn self_check() -> Result<(), DriverProtocolError> {
     malformed = valid;
     malformed[32..40].copy_from_slice(&(u64::MAX - 3).to_le_bytes());
     malformed[40..44].copy_from_slice(&8_u32.to_le_bytes());
-    if DriverRequest::decode(&malformed)?.validate() != Err(DriverProtocolError::InvalidBuffer) {
+    let result = DriverRequest::decode(&malformed)?.validate();
+    if result != Err(DriverProtocolError::InvalidBuffer) {
         return Err(DriverProtocolError::InvalidBuffer);
     }
     Ok(())
