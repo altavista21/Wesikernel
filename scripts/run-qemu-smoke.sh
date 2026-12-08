@@ -129,7 +129,7 @@ required_markers=(
     "[OK] per-CPU run queues: 4 queues, FIFO and capacity verified"
     "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed"
     "[OK] driver capability table: owner, rights, generation, revocation verified"
-    "[OK] device broker: PCI identity snapshot is read-only; capability rights and revocation verified"
+    "[OK] device broker: PCI identity, capability rights, block read dispatch, and write denial verified"
     "[OK] device broker: AHCI block device bound behind kernel broker"
     "[OK] Ring 3 lifecycle: normal exit revoked capabilities before task reaping; syscall ABI and IPC verified"
     "[OK] Driver process descriptors: endpoint ownership, capability grant, cross-owner rejection, and teardown verified"
