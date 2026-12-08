@@ -37,7 +37,10 @@ impl AddressSpace {
     /// Creates a non-owning handle for a scheduler-owned address-space root.
     /// The caller must ensure the root remains alive while the handle is used.
     pub(crate) fn from_root(root_physical: u64) -> Option<Self> {
-        if root_physical == 0 {
+        if root_physical == 0
+            || root_physical & PAGE_MASK != 0
+            || root_physical & !ADDRESS_MASK != 0
+        {
             None
         } else {
             Some(Self { root_physical })
