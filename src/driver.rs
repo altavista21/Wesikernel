@@ -17,6 +17,7 @@ pub enum ProbeResult {
 pub enum DriverError {
     AlreadyRegistered,
     RegistryFull,
+    RegistryFrozen,
 }
 
 pub struct DriverDescriptor {
@@ -29,6 +30,7 @@ pub struct DriverDescriptor {
 static DRIVERS: [AtomicPtr<DriverDescriptor>; MAX_DRIVERS] =
     [const { AtomicPtr::new(ptr::null_mut()) }; MAX_DRIVERS];
 static REGISTRY_LOCKED: AtomicBool = AtomicBool::new(false);
+static REGISTRY_FROZEN: AtomicBool = AtomicBool::new(false);
 
 struct RegistryGuard {
     restore_interrupts: bool,
@@ -68,6 +70,10 @@ impl Drop for RegistryGuard {
 /// Registers a driver with a static lifetime. Drivers are probed in registration order.
 pub fn register(driver: &'static DriverDescriptor) -> Result<(), DriverError> {
     let _guard = RegistryGuard::acquire();
+    if REGISTRY_FROZEN.load(Ordering::Acquire) {
+        return Err(DriverError::RegistryFrozen);
+    }
+
     let pointer = driver as *const DriverDescriptor as *mut DriverDescriptor;
 
     for slot in DRIVERS.iter() {
@@ -93,8 +99,19 @@ pub fn register(driver: &'static DriverDescriptor) -> Result<(), DriverError> {
     Err(DriverError::RegistryFull)
 }
 
+/// Permanently closes driver registration after trusted built-in drivers are installed.
+/// The registry lock serializes freezing with any concurrent registration attempt.
+pub fn freeze_registry() {
+    let _guard = RegistryGuard::acquire();
+    REGISTRY_FROZEN.store(true, Ordering::Release);
+}
+
 /// Finds the first matching driver and invokes its probe routine.
+/// Probing is refused until the registry has been frozen.
 pub fn probe_device(device: &PciDevice) -> ProbeResult {
+    if !REGISTRY_FROZEN.load(Ordering::Acquire) {
+        return ProbeResult::Failed;
+    }
     for slot in DRIVERS.iter() {
         let pointer = slot.load(Ordering::Acquire);
         if pointer.is_null() {
