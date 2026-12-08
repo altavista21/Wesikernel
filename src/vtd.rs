@@ -182,7 +182,10 @@ fn map_and_read_unit(
     let virtual_page = VTD_MMIO_VIRTUAL_BASE
         .checked_add((index as u64) * PAGE_SIZE)
         .ok_or(VtdError::InvalidRegisterBase)?;
-    if vmm::translate(virtual_page).map_err(VtdError::Vmm)?.is_some() {
+    if vmm::translate(virtual_page)
+        .map_err(VtdError::Vmm)?
+        .is_some()
+    {
         return Err(VtdError::VirtualAddressConflict);
     }
 
@@ -203,12 +206,8 @@ fn map_and_read_unit(
     let global_status = read_u32(virtual_page + REGISTER_GLOBAL_STATUS);
     let fault_status = read_u32(virtual_page + REGISTER_FAULT_STATUS);
 
-    let capabilities = match decode_capabilities(
-        version,
-        capability,
-        extended_capability,
-        host_address_width,
-    ) {
+    let capabilities =
+        match decode_capabilities(version, capability, extended_capability, host_address_width) {
         Ok(value) => value,
         Err(error) => {
             vmm::unmap_page(virtual_page).map_err(VtdError::Vmm)?;
