@@ -637,7 +637,7 @@ pub extern "C" fn _start() -> ! {
                                                         }
 
                                                         if device_info.is_qemu_test_disk {
-                                                            match ahci::run_qemu_error_recovery_self_test(
+                                                            match ahci::run_qemu_link_reset_self_test(
                                                                 &device_info,
                                                             ) {
                                                                 Ok(()) => {
@@ -650,7 +650,7 @@ pub extern "C" fn _start() -> ! {
                                                                     ) {
                                                                         Ok(()) => {
                                                                             let _ = serial::write_line(
-                                                                                "[OK] AHCI error recovery: rejected ATA command, reset SATA link, and completed a subsequent block read",
+                                                                                "[OK] AHCI SATA link reset: COMRESET, command-engine restart, and subsequent block read verified",
                                                                             );
                                                                         }
                                                                         Err(error) => {
@@ -665,7 +665,7 @@ pub extern "C" fn _start() -> ! {
                                                                 Err(error) => {
                                                                     let _ = writeln!(
                                                                         serial::SerialWriter,
-                                                                        "[WARN] AHCI error recovery self-check failed: {:?}",
+                                                                        "[WARN] AHCI SATA link-reset self-check failed: {:?}",
                                                                         error
                                                                     );
                                                                 }
