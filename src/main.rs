@@ -729,6 +729,19 @@ pub extern "C" fn _start() -> ! {
                                                 }
                                             }
                                         }
+                                        if initialized_sata_devices >= 2 {
+                                            let _ = writeln!(
+                                                serial::SerialWriter,
+                                                "[OK] AHCI multi-disk: {} SATA devices registered independently",
+                                                initialized_sata_devices
+                                            );
+                                        } else {
+                                            let _ = writeln!(
+                                                serial::SerialWriter,
+                                                "[WARN] AHCI multi-disk test requires at least 2 SATA devices; found {}",
+                                                initialized_sata_devices
+                                            );
+                                        }
                                     } else {
                                         let _ = serial::write_line(
                                             "[WARN] AHCI mode is disabled; port registers were not read",
