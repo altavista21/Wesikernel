@@ -509,6 +509,9 @@ static mut AHCI_BLOCK_DEVICE: crate::block::BlockDeviceDescriptor =
         read_only: false,
         read: ahci_block_read,
         write: ahci_block_write,
+        context: 0,
+        read_with_context: None,
+        write_with_context: None,
     };
 
 struct AhciIoGuard;
