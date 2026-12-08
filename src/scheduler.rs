@@ -578,6 +578,7 @@ pub fn attach_driver_endpoint(
     if task.generation.load(Ordering::Acquire) != task_id.generation
         || task.state.load(Ordering::Acquire) != TaskState::Ready as u8
         || !task.user_mode.load(Ordering::Acquire)
+        || task.driver_process.load(Ordering::Acquire)
         || !crate::ipc::endpoint_owned_by(endpoint, task_id)
     {
         return Err(SchedulerError::InvalidTaskState);
@@ -598,7 +599,7 @@ pub fn attach_driver_endpoint(
             crate::capability::CapabilityRights::READ.bits()
                 | crate::capability::CapabilityRights::WRITE.bits(),
         )
-            .ok_or(SchedulerError::InvalidTaskState)?,
+        .ok_or(SchedulerError::InvalidTaskState)?,
     )
     .map_err(|_| SchedulerError::InvalidTaskState)?;
 
@@ -621,17 +622,16 @@ pub fn attach_driver_endpoint(
 /// Returns the immutable driver-process launch descriptor for a published Ring 3 task.
 pub fn driver_process_descriptor(task_id: TaskId) -> Option<DriverProcessDescriptor> {
     let task = TASKS.get(task_id.index)?;
+    let state = TaskState::from_raw(task.state.load(Ordering::Acquire))?;
     if task.generation.load(Ordering::Acquire) != task_id.generation
-        || task.state.load(Ordering::Acquire) == TaskState::Empty as u8
+        || !matches!(state, TaskState::Ready | TaskState::Running)
         || !task.driver_process.load(Ordering::Acquire)
     {
         return None;
     }
     Some(DriverProcessDescriptor {
         task: task_id,
-        endpoint: crate::ipc::EndpointId::from_raw(
-            task.driver_endpoint.load(Ordering::Acquire),
-        )?,
+        endpoint: crate::ipc::EndpointId::from_raw(task.driver_endpoint.load(Ordering::Acquire))?,
         endpoint_capability: crate::capability::CapabilityHandle::from_raw(
             task.driver_endpoint_capability.load(Ordering::Acquire),
         )?,
@@ -762,9 +762,7 @@ fn spawn_on_root(
         TASKS[index]
             .driver_endpoint_capability
             .store(0, Ordering::Relaxed);
-        TASKS[index]
-            .driver_process
-            .store(false, Ordering::Relaxed);
+        TASKS[index].driver_process.store(false, Ordering::Relaxed);
         TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
         TASKS[index].yield_count.store(0, Ordering::Relaxed);
         TASKS[index]
