@@ -48,7 +48,7 @@ Provide a controlled Ring 3 task creation path with a private address space, use
 The first broker slice registers bounded PCI identity records and grants task-scoped READ capabilities. Queries return a sanitized snapshot without BAR addresses, configuration writes, MMIO, interrupt routing, or DMA authority. The registry is fixed-capacity and allocation-free. Remaining work: route versioned driver requests through the broker, define device-specific operation tables, and add per-operation negative tests. Move device ownership and hardware-changing operations behind broker entry points. Validate every request against the caller's capabilities. Keep PCI configuration, MMIO, DMA, and reset operations in Ring 0 initially.
 
 ### DRI-4: Isolated DMA
-Detect and initialize an IOMMU before allowing device-controlled DMA from user-owned buffers. If IOMMU isolation is unavailable or unverified, deny direct user-driver DMA and use kernel-owned bounce buffers.
+A fail-closed policy gate now denies every user-driver DMA grant because no IOMMU backend is initialized. The current AHCI path remains kernel-owned and uses pinned bounce buffers. This is a safety gate, not IOMMU isolation. Remaining work: ACPI DMAR discovery, VT-d initialization and invalidation, per-device domains, page-granular mappings, teardown/in-flight DMA fencing, and QEMU or hardware proof before enabling user DMA.
 
 ### DRI-5: AHCI migration
 Expose a narrow block-device protocol to a user-mode AHCI service only after DRI-1 through DRI-4 are complete. Keep controller reset, command-memory ownership, DMA pinning, timeout recovery, and teardown protected by the broker. Retain the current kernel AHCI path as a fallback during bring-up.
