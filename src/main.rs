@@ -312,9 +312,8 @@ pub extern "C" fn _start() -> ! {
         let _ = serial::write_line("ERROR: DMA isolation policy self-check");
         halt_forever();
     }
-    let _ = serial::write_line(
-        "[OK] DMA policy: user DMA denied unless device isolation is verified",
-    );
+    let _ =
+        serial::write_line("[OK] DMA policy: user DMA denied unless device isolation is verified");
     if let Some(dmar) = acpi_summary.dmar {
         let _ = writeln!(
             serial::SerialWriter,
@@ -325,9 +324,7 @@ pub extern "C" fn _start() -> ! {
             dmar.flags
         );
     } else {
-        let _ = serial::write_line(
-            "[INFO] ACPI DMAR unavailable; user DMA remains disabled",
-        );
+        let _ = serial::write_line("[INFO] ACPI DMAR unavailable; user DMA remains disabled");
     }
 
     let apic_info = match apic::probe(&acpi_summary) {
