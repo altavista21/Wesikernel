@@ -308,6 +308,28 @@ pub extern "C" fn _start() -> ! {
         }
     };
 
+    if !dma_policy::self_check() {
+        let _ = serial::write_line("ERROR: DMA isolation policy self-check");
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] DMA policy: user DMA denied unless device isolation is verified",
+    );
+    if let Some(dmar) = acpi_summary.dmar {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "[OK] ACPI DMAR: host width {} bits, {} remapping units, {} reserved regions, flags {:#04x}",
+            dmar.host_address_width,
+            dmar.remapping_unit_count,
+            dmar.reserved_region_count,
+            dmar.flags
+        );
+    } else {
+        let _ = serial::write_line(
+            "[INFO] ACPI DMAR unavailable; user DMA remains disabled",
+        );
+    }
+
     let apic_info = match apic::probe(&acpi_summary) {
         Ok(info) => {
             let _ = writeln!(
