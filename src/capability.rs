@@ -1,6 +1,6 @@
-use core::arch::asm;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use crate::scheduler::TaskId;
+use core::arch::asm;
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 pub const MAX_CAPABILITIES: usize = 64;
 const SLOT_BITS: u32 = 6;
@@ -11,7 +11,9 @@ const MAX_GENERATION: u64 = u64::MAX >> SLOT_BITS;
 pub struct CapabilityHandle(u64);
 
 impl CapabilityHandle {
-    pub const fn as_raw(self) -> u64 { self.0 }
+    pub const fn as_raw(self) -> u64 {
+        self.0
+    }
 
     pub const fn from_raw(raw: u64) -> Option<Self> {
         if raw >> SLOT_BITS == 0 || (raw & SLOT_MASK) >= MAX_CAPABILITIES as u64 {
@@ -28,7 +30,12 @@ impl CapabilityHandle {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
-pub enum CapabilityObjectKind { Device = 1, DmaBuffer = 2, Interrupt = 3, IpcEndpoint = 4 }
+pub enum CapabilityObjectKind {
+    Device = 1,
+    DmaBuffer = 2,
+    Interrupt = 3,
+    IpcEndpoint = 4,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CapabilityRights(u32);
@@ -43,10 +50,17 @@ impl CapabilityRights {
     const ALL: u32 = (1 << 6) - 1;
 
     pub const fn from_bits(bits: u32) -> Option<Self> {
-        if bits == 0 || bits & !Self::ALL != 0 { None } else { Some(Self(bits)) }
+        if bits == 0 || bits & !Self::ALL != 0 {
+            None
+        } else {
+            Some(Self(bits))
+        }
     }
 
-    pub const fn bits(self) -> u32 { self.0 }
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
     pub const fn contains(self, required: Self) -> bool {
         self.0 & required.0 == required.0
     }
@@ -62,8 +76,14 @@ pub struct CapabilityGrant {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CapabilityError {
-    InvalidObject, InvalidRights, TableFull, GenerationExhausted,
-    InvalidHandle, WrongOwner, WrongObjectKind, InsufficientRights,
+    InvalidObject,
+    InvalidRights,
+    TableFull,
+    GenerationExhausted,
+    InvalidHandle,
+    WrongOwner,
+    WrongObjectKind,
+    InsufficientRights,
 }
 
 struct CapabilitySlot {
@@ -92,17 +112,26 @@ static CAPABILITIES: [CapabilitySlot; MAX_CAPABILITIES] =
     [const { CapabilitySlot::new() }; MAX_CAPABILITIES];
 static TABLE_LOCKED: AtomicBool = AtomicBool::new(false);
 
-struct TableGuard { restore_interrupts: bool }
+struct TableGuard {
+    restore_interrupts: bool,
+}
 
 impl TableGuard {
     fn acquire() -> Self {
         let flags: u64;
         // SAFETY: Disable local interrupts to prevent same-CPU lock re-entry.
-        unsafe { asm!("pushfq", "pop {}", "cli", out(reg) flags); }
-        while TABLE_LOCKED.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        unsafe {
+            asm!("pushfq", "pop {}", "cli", out(reg) flags);
+        }
+        while TABLE_LOCKED
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
             core::hint::spin_loop();
         }
-        Self { restore_interrupts: flags & (1 << 9) != 0 }
+        Self {
+            restore_interrupts: flags & (1 << 9) != 0,
+        }
     }
 }
 
@@ -111,27 +140,43 @@ impl Drop for TableGuard {
         TABLE_LOCKED.store(false, Ordering::Release);
         if self.restore_interrupts {
             // SAFETY: The table lock is released before restoring IF.
-            unsafe { asm!("sti", options(nomem, nostack)); }
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
         }
     }
 }
 
 /// Kernel-only grant. The caller must supply a live task and grant only rights
 /// whose resource lifetime and isolation guarantees are already established.
-pub fn grant(owner: TaskId, object_id: u64, object_kind: CapabilityObjectKind,
-             rights: CapabilityRights) -> Result<CapabilityHandle, CapabilityError> {
-    if object_id == 0 { return Err(CapabilityError::InvalidObject); }
-    if CapabilityRights::from_bits(rights.bits()).is_none() { return Err(CapabilityError::InvalidRights); }
+pub fn grant(
+    owner: TaskId,
+    object_id: u64,
+    object_kind: CapabilityObjectKind,
+    rights: CapabilityRights,
+) -> Result<CapabilityHandle, CapabilityError> {
+    if object_id == 0 {
+        return Err(CapabilityError::InvalidObject);
+    }
+    if CapabilityRights::from_bits(rights.bits()).is_none() {
+        return Err(CapabilityError::InvalidRights);
+    }
     let _guard = TableGuard::acquire();
     for (index, slot) in CAPABILITIES.iter().enumerate() {
-        if slot.state.load(Ordering::Acquire) != 0 { continue; }
-        let generation = slot.generation.load(Ordering::Relaxed).checked_add(1)
+        if slot.state.load(Ordering::Acquire) != 0 {
+            continue;
+        }
+        let generation = slot
+            .generation
+            .load(Ordering::Relaxed)
+            .checked_add(1)
             .filter(|value| *value <= MAX_GENERATION)
             .ok_or(CapabilityError::GenerationExhausted)?;
         let raw = (generation << SLOT_BITS) | index as u64;
         slot.owner.store(owner.as_u64(), Ordering::Relaxed);
         slot.object_id.store(object_id, Ordering::Relaxed);
-        slot.object_kind.store(object_kind as u8, Ordering::Relaxed);
+        slot.object_kind
+            .store(object_kind as u8, Ordering::Relaxed);
         slot.rights.store(rights.bits(), Ordering::Relaxed);
         slot.generation.store(generation, Ordering::Relaxed);
         slot.state.store(1, Ordering::Release);
@@ -146,7 +191,8 @@ pub fn revoke(owner: TaskId, handle: CapabilityHandle) -> Result<(), CapabilityE
     let _guard = TableGuard::acquire();
     let slot = &CAPABILITIES[index];
     if slot.state.load(Ordering::Acquire) == 0
-        || slot.generation.load(Ordering::Relaxed) != generation {
+        || slot.generation.load(Ordering::Relaxed) != generation
+    {
         return Err(CapabilityError::InvalidHandle);
     }
     if slot.owner.load(Ordering::Relaxed) != owner.as_u64() {
@@ -166,7 +212,8 @@ pub fn revoke_all(owner: TaskId) -> usize {
     let mut revoked = 0;
     for slot in CAPABILITIES.iter() {
         if slot.state.load(Ordering::Acquire) != 0
-            && slot.owner.load(Ordering::Relaxed) == owner.as_u64() {
+            && slot.owner.load(Ordering::Relaxed) == owner.as_u64()
+        {
             slot.state.store(0, Ordering::Release);
             slot.owner.store(0, Ordering::Relaxed);
             slot.object_id.store(0, Ordering::Relaxed);
@@ -180,14 +227,19 @@ pub fn revoke_all(owner: TaskId) -> usize {
 
 /// Executes a short, non-blocking operation while revocation is excluded.
 /// The closure must not block, yield, enter IPC, or recursively access this table.
-pub fn with_authorized<R>(owner: TaskId, handle: CapabilityHandle,
-    object_kind: CapabilityObjectKind, required_rights: CapabilityRights,
-    operation: impl FnOnce(CapabilityGrant) -> R) -> Result<R, CapabilityError> {
+pub fn with_authorized<R>(
+    owner: TaskId,
+    handle: CapabilityHandle,
+    object_kind: CapabilityObjectKind,
+    required_rights: CapabilityRights,
+    operation: impl FnOnce(CapabilityGrant) -> R,
+) -> Result<R, CapabilityError> {
     let (index, generation) = handle.parts();
     let _guard = TableGuard::acquire();
     let slot = &CAPABILITIES[index];
     if slot.state.load(Ordering::Acquire) == 0
-        || slot.generation.load(Ordering::Relaxed) != generation {
+        || slot.generation.load(Ordering::Relaxed) != generation
+    {
         return Err(CapabilityError::InvalidHandle);
     }
     if slot.owner.load(Ordering::Relaxed) != owner.as_u64() {
@@ -198,30 +250,57 @@ pub fn with_authorized<R>(owner: TaskId, handle: CapabilityHandle,
     }
     let rights = CapabilityRights::from_bits(slot.rights.load(Ordering::Relaxed))
         .ok_or(CapabilityError::InvalidRights)?;
-    if !rights.contains(required_rights) { return Err(CapabilityError::InsufficientRights); }
+    if !rights.contains(required_rights) {
+        return Err(CapabilityError::InsufficientRights);
+    }
     let grant = CapabilityGrant {
-        handle, object_id: slot.object_id.load(Ordering::Relaxed), object_kind, rights,
+        handle,
+        object_id: slot.object_id.load(Ordering::Relaxed),
+        object_kind,
+        rights,
     };
     Ok(operation(grant))
 }
 
 /// Exercises rights enforcement, revocation, and stale-handle rejection.
 pub fn self_check(owner: TaskId) -> Result<(), CapabilityError> {
-    let handle = grant(owner, u64::MAX, CapabilityObjectKind::Device, CapabilityRights::READ)?;
-    let object_id = with_authorized(owner, handle, CapabilityObjectKind::Device,
-        CapabilityRights::READ, |grant| grant.object_id)?;
+    let handle = grant(
+        owner,
+        u64::MAX,
+        CapabilityObjectKind::Device,
+        CapabilityRights::READ,
+    )?;
+    let object_id = with_authorized(
+        owner,
+        handle,
+        CapabilityObjectKind::Device,
+        CapabilityRights::READ,
+        |grant| grant.object_id,
+    )?;
     if object_id != u64::MAX {
         let _ = revoke(owner, handle);
         return Err(CapabilityError::InvalidObject);
     }
-    if with_authorized(owner, handle, CapabilityObjectKind::Device,
-        CapabilityRights::WRITE, |_| ()) != Err(CapabilityError::InsufficientRights) {
+    if with_authorized(
+        owner,
+        handle,
+        CapabilityObjectKind::Device,
+        CapabilityRights::WRITE,
+        |_| (),
+    ) != Err(CapabilityError::InsufficientRights)
+    {
         let _ = revoke(owner, handle);
         return Err(CapabilityError::InsufficientRights);
     }
     revoke(owner, handle)?;
-    if with_authorized(owner, handle, CapabilityObjectKind::Device,
-        CapabilityRights::READ, |_| ()) != Err(CapabilityError::InvalidHandle) {
+    if with_authorized(
+        owner,
+        handle,
+        CapabilityObjectKind::Device,
+        CapabilityRights::READ,
+        |_| (),
+    ) != Err(CapabilityError::InvalidHandle)
+    {
         return Err(CapabilityError::InvalidHandle);
     }
     Ok(())
