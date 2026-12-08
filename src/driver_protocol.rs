@@ -69,12 +69,12 @@ impl DriverRequest {
                     .map_err(|_| DriverProtocolError::InvalidSize)?,
             ),
             buffer_length: u32::from_le_bytes(
-                bytes[32..36]
+                bytes[40..44]
                     .try_into()
                     .map_err(|_| DriverProtocolError::InvalidSize)?,
             ),
             reserved: u32::from_le_bytes(
-                bytes[36..40]
+                bytes[44..48]
                     .try_into()
                     .map_err(|_| DriverProtocolError::InvalidSize)?,
             ),
