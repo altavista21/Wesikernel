@@ -264,6 +264,7 @@ pub fn scan(mut visit: impl FnMut(PciDevice)) -> PciSummary {
                 };
 
                 summary.devices += 1;
+                let _ = crate::device_broker::register_pci_device(&pci_device);
                 match pci_device.class_code {
                     0x01 => summary.storage_controllers += 1,
                     0x02 => summary.network_controllers += 1,
