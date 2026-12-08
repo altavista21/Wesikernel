@@ -171,4 +171,4 @@ if grep -Eq '(^|[[:space:]])(ERROR:|KERNEL PANIC:)' "$serial_log"; then
 fi
 
 cat "$serial_log"
-printf '%s\n' "QEMU smoke test passed: BSP boot, all configured APs online, interrupt routing, and LAPIC timer verified."
+printf '%s\n' "QEMU smoke test passed: BSP boot, APs online, interrupt routing, LAPIC timer, DMAR parser, and fail-closed DMA policy verified."
