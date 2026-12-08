@@ -164,9 +164,7 @@ pub fn self_check() -> Result<(), DriverProtocolError> {
 
     let mut malformed = valid;
     malformed[0..2].copy_from_slice(&(DRIVER_PROTOCOL_VERSION + 1).to_le_bytes());
-    if DriverRequest::decode(&malformed)?.validate()
-        != Err(DriverProtocolError::UnsupportedVersion)
-    {
+    if DriverRequest::decode(&malformed)?.validate() != Err(DriverProtocolError::UnsupportedVersion) {
         return Err(DriverProtocolError::UnsupportedVersion);
     }
 
@@ -180,9 +178,7 @@ pub fn self_check() -> Result<(), DriverProtocolError> {
 
     malformed = valid;
     malformed[40..44].copy_from_slice(&(MAX_DRIVER_TRANSFER + 1).to_le_bytes());
-    if DriverRequest::decode(&malformed)?.validate()
-        != Err(DriverProtocolError::TransferTooLarge)
-    {
+    if DriverRequest::decode(&malformed)?.validate() != Err(DriverProtocolError::TransferTooLarge) {
         return Err(DriverProtocolError::TransferTooLarge);
     }
 
