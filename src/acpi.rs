@@ -144,7 +144,6 @@ impl LocalApicCpuInfo {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub const MAX_DMAR_UNITS: usize = 8;
 pub const MAX_DMAR_RESERVED_REGIONS: usize = 16;
 
@@ -203,6 +202,7 @@ impl DmarSummary {
     };
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AcpiSummary {
     pub rsdp_revision: u8,
     pub root_table_signature: [u8; 4],
