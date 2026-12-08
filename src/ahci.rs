@@ -277,13 +277,18 @@ const AHCI_DMA_PAGE_SIZE: u64 = 4096;
 const AHCI_DMA_FRAME_COUNT: usize = 4;
 const AHCI_DMA_ADDRESS_LIMIT_32: u64 = 0x1_0000_0000;
 
-static AHCI_DMA_PREPARED: AtomicBool = AtomicBool::new(false);
-static AHCI_DMA_PORT: AtomicU64 = AtomicU64::new(u64::MAX);
-static AHCI_DMA_COMMAND_LIST: AtomicU64 = AtomicU64::new(0);
-static AHCI_DMA_RECEIVED_FIS: AtomicU64 = AtomicU64::new(0);
-static AHCI_DMA_COMMAND_TABLE: AtomicU64 = AtomicU64::new(0);
-static AHCI_DMA_DATA_BUFFER: AtomicU64 = AtomicU64::new(0);
-static AHCI_DMA_DATA_BUFFER_VIRTUAL: AtomicU64 = AtomicU64::new(0);
+static AHCI_DMA_PREPARED: [AtomicBool; MAX_AHCI_PORTS] =
+    [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
+static AHCI_DMA_COMMAND_LIST: [AtomicU64; MAX_AHCI_PORTS] =
+    [const { AtomicU64::new(0) }; MAX_AHCI_PORTS];
+static AHCI_DMA_RECEIVED_FIS: [AtomicU64; MAX_AHCI_PORTS] =
+    [const { AtomicU64::new(0) }; MAX_AHCI_PORTS];
+static AHCI_DMA_COMMAND_TABLE: [AtomicU64; MAX_AHCI_PORTS] =
+    [const { AtomicU64::new(0) }; MAX_AHCI_PORTS];
+static AHCI_DMA_DATA_BUFFER: [AtomicU64; MAX_AHCI_PORTS] =
+    [const { AtomicU64::new(0) }; MAX_AHCI_PORTS];
+static AHCI_DMA_DATA_BUFFER_VIRTUAL: [AtomicU64; MAX_AHCI_PORTS] =
+    [const { AtomicU64::new(0) }; MAX_AHCI_PORTS];
 static AHCI_PORT_INDEX: AtomicU64 = AtomicU64::new(u64::MAX);
 static AHCI_SECTOR_SIZE: AtomicU64 = AtomicU64::new(512);
 static AHCI_IO_READY: AtomicBool = AtomicBool::new(false);
@@ -367,20 +372,21 @@ pub fn prepare_dma_resources(
         return Err(AhciError::UnsupportedDmaDevice);
     }
 
-    if AHCI_DMA_PREPARED.load(Ordering::Acquire) {
-        if AHCI_DMA_PORT.load(Ordering::Relaxed) == u64::from(port.port) {
-            return Ok(AhciDmaResources {
-                port: port.port,
-                command_list_physical: AHCI_DMA_COMMAND_LIST.load(Ordering::Relaxed),
-                received_fis_physical: AHCI_DMA_RECEIVED_FIS.load(Ordering::Relaxed),
-                command_table_physical: AHCI_DMA_COMMAND_TABLE.load(Ordering::Relaxed),
-                data_buffer_physical: AHCI_DMA_DATA_BUFFER.load(Ordering::Relaxed),
-            });
-        }
-        return Err(AhciError::DmaAlreadyPrepared);
+    let port_index = port.port as usize;
+    let prepared = AHCI_DMA_PREPARED
+        .get(port_index)
+        .ok_or(AhciError::UnsupportedDmaDevice)?;
+    if prepared.load(Ordering::Acquire) {
+        return Ok(AhciDmaResources {
+            port: port.port,
+            command_list_physical: AHCI_DMA_COMMAND_LIST[port_index].load(Ordering::Relaxed),
+            received_fis_physical: AHCI_DMA_RECEIVED_FIS[port_index].load(Ordering::Relaxed),
+            command_table_physical: AHCI_DMA_COMMAND_TABLE[port_index].load(Ordering::Relaxed),
+            data_buffer_physical: AHCI_DMA_DATA_BUFFER[port_index].load(Ordering::Relaxed),
+        });
     }
 
-    AHCI_DMA_PREPARED
+    prepared
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .map_err(|_| AhciError::DmaAlreadyPrepared)?;
 
@@ -398,7 +404,7 @@ pub fn prepare_dma_resources(
                 if physical & (AHCI_DMA_PAGE_SIZE - 1) != 0 {
                     let _ = crate::pmm::free_frame(physical);
                     release_dma_frames(&frames, allocated);
-                    AHCI_DMA_PREPARED.store(false, Ordering::Release);
+                    prepared.store(false, Ordering::Release);
                     return Err(AhciError::DmaAlignment);
                 }
                 frames[allocated] = physical;
@@ -406,12 +412,12 @@ pub fn prepare_dma_resources(
             }
             Ok(None) => {
                 release_dma_frames(&frames, allocated);
-                AHCI_DMA_PREPARED.store(false, Ordering::Release);
+                prepared.store(false, Ordering::Release);
                 return Err(AhciError::DmaAllocationFailed);
             }
             Err(error) => {
                 release_dma_frames(&frames, allocated);
-                AHCI_DMA_PREPARED.store(false, Ordering::Release);
+                prepared.store(false, Ordering::Release);
                 return Err(AhciError::DmaPmm(error));
             }
         }
@@ -426,7 +432,7 @@ pub fn prepare_dma_resources(
         })
     {
         release_dma_frames(&frames, allocated);
-        AHCI_DMA_PREPARED.store(false, Ordering::Release);
+        prepared.store(false, Ordering::Release);
         return Err(AhciError::DmaAddressWidth);
     }
 
@@ -436,7 +442,7 @@ pub fn prepare_dma_resources(
             Ok(virtual_address) => virtual_frames[index] = virtual_address,
             Err(error) => {
                 release_dma_frames(&frames, allocated);
-                AHCI_DMA_PREPARED.store(false, Ordering::Release);
+                prepared.store(false, Ordering::Release);
                 return Err(AhciError::DmaHhdm(error));
             }
         }
@@ -473,13 +479,12 @@ pub fn prepare_dma_resources(
         );
     }
 
-    AHCI_DMA_COMMAND_LIST.store(frames[0], Ordering::Relaxed);
-    AHCI_DMA_RECEIVED_FIS.store(frames[1], Ordering::Relaxed);
-    AHCI_DMA_COMMAND_TABLE.store(frames[2], Ordering::Relaxed);
-    AHCI_DMA_DATA_BUFFER.store(frames[3], Ordering::Relaxed);
-    AHCI_DMA_DATA_BUFFER_VIRTUAL.store(virtual_frames[3], Ordering::Relaxed);
-    AHCI_DMA_PORT.store(u64::from(port.port), Ordering::Relaxed);
-    AHCI_DMA_PREPARED.store(true, Ordering::Release);
+    AHCI_DMA_COMMAND_LIST[port_index].store(frames[0], Ordering::Relaxed);
+    AHCI_DMA_RECEIVED_FIS[port_index].store(frames[1], Ordering::Relaxed);
+    AHCI_DMA_COMMAND_TABLE[port_index].store(frames[2], Ordering::Relaxed);
+    AHCI_DMA_DATA_BUFFER[port_index].store(frames[3], Ordering::Relaxed);
+    AHCI_DMA_DATA_BUFFER_VIRTUAL[port_index].store(virtual_frames[3], Ordering::Relaxed);
+    prepared.store(true, Ordering::Release);
 
     Ok(AhciDmaResources {
         port: port.port,
@@ -723,16 +728,17 @@ fn execute_ata_command(
     }
 
     let port_base = port_register_base(port)?;
-    let command_list_physical = AHCI_DMA_COMMAND_LIST.load(Ordering::Acquire);
-    let command_table_physical = AHCI_DMA_COMMAND_TABLE.load(Ordering::Acquire);
-    let data_buffer_physical = AHCI_DMA_DATA_BUFFER.load(Ordering::Acquire);
+    let port_index = port as usize;
+    let command_list_physical = AHCI_DMA_COMMAND_LIST[port_index].load(Ordering::Acquire);
+    let command_table_physical = AHCI_DMA_COMMAND_TABLE[port_index].load(Ordering::Acquire);
+    let data_buffer_physical = AHCI_DMA_DATA_BUFFER[port_index].load(Ordering::Acquire);
     let command_list_virtual =
         crate::hhdm::physical_range_to_virtual(command_list_physical, AHCI_DMA_PAGE_SIZE)
             .map_err(AhciError::DmaHhdm)?;
     let command_table_virtual =
         crate::hhdm::physical_range_to_virtual(command_table_physical, AHCI_DMA_PAGE_SIZE)
             .map_err(AhciError::DmaHhdm)?;
-    let data_buffer_virtual = AHCI_DMA_DATA_BUFFER_VIRTUAL.load(Ordering::Acquire);
+    let data_buffer_virtual = AHCI_DMA_DATA_BUFFER_VIRTUAL[port_index].load(Ordering::Acquire);
 
     if command_list_physical == 0
         || command_table_physical == 0
@@ -838,7 +844,7 @@ fn identify_device(
     window: &AhciRegisterWindow,
     port: u8,
 ) -> Result<(u64, u32, [u8; 20]), AhciError> {
-    let data_buffer = AHCI_DMA_DATA_BUFFER_VIRTUAL.load(Ordering::Acquire);
+    let data_buffer = AHCI_DMA_DATA_BUFFER_VIRTUAL[port as usize].load(Ordering::Acquire);
     if data_buffer == 0 {
         return Err(AhciError::ControllerNotReady);
     }
@@ -1017,7 +1023,7 @@ fn transfer_block(
         return Err(crate::block::BlockError::IoFailure);
     }
     let sector_size = AHCI_SECTOR_SIZE.load(Ordering::Acquire) as usize;
-    let data_buffer = AHCI_DMA_DATA_BUFFER_VIRTUAL.load(Ordering::Acquire) as *mut u8;
+    let data_buffer = AHCI_DMA_DATA_BUFFER_VIRTUAL[port as usize].load(Ordering::Acquire) as *mut u8;
     let port = AHCI_PORT_INDEX.load(Ordering::Acquire);
     if data_buffer.is_null() || port >= MAX_AHCI_PORTS as u64 {
         return Err(crate::block::BlockError::IoFailure);
