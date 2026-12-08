@@ -41,7 +41,6 @@ pub struct EndpointPair {
     pub second: EndpointId,
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChannelId(usize);
 
@@ -380,13 +379,25 @@ pub fn create_endpoint_pair(
     let second_slot = &DRIVER_ENDPOINTS[free[1]];
     first_slot.reset_queue();
     second_slot.reset_queue();
-    first_slot.owner_index.store(first_owner.index(), Ordering::Relaxed);
-    first_slot.owner_generation.store(first_owner.as_u64() >> 8, Ordering::Relaxed);
-    first_slot.peer_raw.store(second.as_u64(), Ordering::Relaxed);
+    first_slot
+        .owner_index
+        .store(first_owner.index(), Ordering::Relaxed);
+    first_slot
+        .owner_generation
+        .store(first_owner.as_u64() >> 8, Ordering::Relaxed);
+    first_slot
+        .peer_raw
+        .store(second.as_u64(), Ordering::Relaxed);
     first_slot.peer_closed.store(false, Ordering::Relaxed);
-    second_slot.owner_index.store(second_owner.index(), Ordering::Relaxed);
-    second_slot.owner_generation.store(second_owner.as_u64() >> 8, Ordering::Relaxed);
-    second_slot.peer_raw.store(first.as_u64(), Ordering::Relaxed);
+    second_slot
+        .owner_index
+        .store(second_owner.index(), Ordering::Relaxed);
+    second_slot
+        .owner_generation
+        .store(second_owner.as_u64() >> 8, Ordering::Relaxed);
+    second_slot
+        .peer_raw
+        .store(first.as_u64(), Ordering::Relaxed);
     second_slot.peer_closed.store(false, Ordering::Relaxed);
     first_slot.active.store(true, Ordering::Release);
     second_slot.active.store(true, Ordering::Release);
@@ -394,7 +405,9 @@ pub fn create_endpoint_pair(
 }
 
 fn endpoint_slot(id: EndpointId) -> Result<&'static DriverEndpoint, IpcError> {
-    let endpoint = DRIVER_ENDPOINTS.get(id.slot()).ok_or(IpcError::EndpointClosed)?;
+    let endpoint = DRIVER_ENDPOINTS
+        .get(id.slot())
+        .ok_or(IpcError::EndpointClosed)?;
     if !endpoint.active.load(Ordering::Acquire)
         || endpoint.generation.load(Ordering::Acquire) != id.generation()
     {
@@ -420,7 +433,8 @@ pub fn send_endpoint(
     if peer.peer_closed.load(Ordering::Acquire) {
         return Err(IpcError::EndpointClosed);
     }
-    peer.channel.send(Message::from_bytes(sender.as_u64(), bytes)?)
+    peer.channel
+        .send(Message::from_bytes(sender.as_u64(), bytes)?)
 }
 
 /// Receives only from the endpoint owned by the calling task.
@@ -467,7 +481,6 @@ pub fn endpoint_owned_by(endpoint_id: EndpointId, owner: crate::scheduler::TaskI
         .map(|endpoint| endpoint.owner_matches(owner))
         .unwrap_or(false)
 }
-
 
 /// Returns a handle for one of the kernel's fixed IPC message channels.
 pub fn channel(index: usize) -> Result<ChannelId, IpcError> {
