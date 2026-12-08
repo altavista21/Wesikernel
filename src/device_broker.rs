@@ -340,6 +340,65 @@ pub fn dispatch_block_request(
     }
 }
 
+fn first_bound_block_device() -> Option<DeviceObjectId> {
+    DEVICES.iter().enumerate().find_map(|(index, record)| {
+        if record.present.load(Ordering::Acquire)
+            && record.block_device_id.load(Ordering::Acquire) != 0
+        {
+            Some(DeviceObjectId(index as u64 + 1))
+        } else {
+            None
+        }
+    })
+}
+
+fn encode_block_request(
+    operation: u16,
+    capability: CapabilityHandle,
+    lba: u64,
+    buffer_length: u32,
+) -> [u8; crate::driver_protocol::DRIVER_REQUEST_SIZE] {
+    let mut bytes = [0_u8; crate::driver_protocol::DRIVER_REQUEST_SIZE];
+    bytes[0..2].copy_from_slice(&crate::driver_protocol::DRIVER_PROTOCOL_VERSION.to_le_bytes());
+    bytes[2..4].copy_from_slice(&operation.to_le_bytes());
+    bytes[8..16].copy_from_slice(&capability.as_raw().to_le_bytes());
+    bytes[16..24].copy_from_slice(&1_u64.to_le_bytes());
+    bytes[24..32].copy_from_slice(&lba.to_le_bytes());
+    bytes[32..40].copy_from_slice(&0x1000_u64.to_le_bytes());
+    bytes[40..44].copy_from_slice(&buffer_length.to_le_bytes());
+    bytes
+}
+
+fn block_dispatch_self_check(owner: TaskId) -> Result<(), BrokerError> {
+    let object_id = first_bound_block_device().ok_or(BrokerError::DeviceNotBound)?;
+    let encoded_block_id = DEVICES[object_id.index()]
+        .block_device_id
+        .load(Ordering::Acquire);
+    let block_id =
+        usize::try_from(encoded_block_id - 1).map_err(|_| BrokerError::InvalidDevice)?;
+    let info = crate::block::info(block_id).map_err(BrokerError::Block)?;
+    let length = info.sector_size as usize;
+    let handle = grant_block_access(owner, object_id, false)?;
+    let request = encode_block_request(1, handle, 0, info.sector_size);
+    let mut buffer = [0_u8; crate::driver_protocol::MAX_DRIVER_TRANSFER as usize];
+    if dispatch_block_request(owner, &request, &mut buffer[..length]).is_err() {
+        let _ = capability::revoke(owner, handle);
+        return Err(BrokerError::InvalidTransfer);
+    }
+
+    let write_request = encode_block_request(2, handle, 0, info.sector_size);
+    if dispatch_block_request(owner, &write_request, &mut buffer[..length])
+        != Err(BrokerError::Capability(
+            CapabilityError::InsufficientRights,
+        ))
+    {
+        let _ = capability::revoke(owner, handle);
+        return Err(BrokerError::InvalidCapability);
+    }
+    capability::revoke(owner, handle).map_err(BrokerError::Capability)?;
+    Ok(())
+}
+
 /// Exercises the broker's read-only grant, metadata filtering, rights check,
 /// and stale-handle rejection against the first enumerated PCI function.
 pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
@@ -369,5 +428,6 @@ pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
         return Err(BrokerError::InvalidCapability);
     }
     crate::driver_protocol::self_check().map_err(|_| BrokerError::InvalidCapability)?;
+    block_dispatch_self_check(owner)?;
     Ok(())
 }
