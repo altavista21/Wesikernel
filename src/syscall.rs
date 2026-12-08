@@ -378,6 +378,11 @@ pub extern "C" fn wesikernel_syscall_handler(
                     saved.rsi = 0;
                     saved.rdx = 0;
                 }
+                Err(crate::ipc::IpcError::EndpointOwnerMismatch) => {
+                    saved.rax = EINVAL;
+                    saved.rsi = 0;
+                    saved.rdx = 0;
+                }
                 Err(crate::ipc::IpcError::WakeFailed)
                 | Err(crate::ipc::IpcError::NoCurrentTask)
                 | Err(crate::ipc::IpcError::WaiterBusy)
