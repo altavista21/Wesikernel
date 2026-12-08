@@ -23,11 +23,7 @@ static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
     let physical = VTD_ROOT_TABLES.get(unit_index)?.load(Ordering::Acquire);
-    if physical == 0 {
-        None
-    } else {
-        Some(physical)
-    }
+    if physical == 0 { None } else { Some(physical) }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -331,7 +327,6 @@ pub fn self_check() -> bool {
         && encode_root_entry(0x0012_3001).is_err()
 }
 
-
 /// Builds inert VT-d root/context tables. Every bus receives a context table,
 /// while every device context remains non-present so no DMA can be translated.
 /// Hardware registers are deliberately not programmed in this stage.
@@ -391,11 +386,9 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
         if unit.root_table_physical == 0 || unit.context_table_count != 256 {
             return Err(VtdError::TableAllocation);
         }
-        let root_virtual = crate::hhdm::physical_range_to_virtual(
-            unit.root_table_physical,
-            PAGE_SIZE,
-        )
-        .map_err(VtdError::Hhdm)? as *const u64;
+        let root_virtual =
+            crate::hhdm::physical_range_to_virtual(unit.root_table_physical, PAGE_SIZE)
+                .map_err(VtdError::Hhdm)? as *const u64;
 
         for bus in 0..256_usize {
             let expected = encode_root_entry(unit.context_table_physical[bus])?;
@@ -410,11 +403,9 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
                 return Err(VtdError::TableAllocation);
             }
 
-            let context_virtual = crate::hhdm::physical_range_to_virtual(
-                unit.context_table_physical[bus],
-                PAGE_SIZE,
-            )
-            .map_err(VtdError::Hhdm)? as *const u64;
+            let context_virtual =
+                crate::hhdm::physical_range_to_virtual(unit.context_table_physical[bus], PAGE_SIZE)
+                    .map_err(VtdError::Hhdm)? as *const u64;
             for entry in 0..512_usize {
                 // SAFETY: Each context table is a zeroed, exclusively owned 4 KiB page.
                 if unsafe { ptr::read_volatile(context_virtual.add(entry)) } != 0 {
