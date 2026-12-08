@@ -526,12 +526,18 @@ pub extern "C" fn wesikernel_syscall_handler(
                 |message| {
                     // SAFETY: The endpoint queue retains this message until
                     // the bounded copy succeeds; this task's mappings stay live.
-                    let copied = unsafe {
-                        crate::usercopy::copy_to_user(
-                            &address_space,
-                            saved.rdx,
-                            message.as_bytes(),
-                        )
+                    let copied = if message.as_bytes().is_empty() {
+                        Ok(())
+                    } else {
+                        // SAFETY: The endpoint queue retains this message until
+                        // the bounded copy succeeds; this task's mappings stay live.
+                        unsafe {
+                            crate::usercopy::copy_to_user(
+                                &address_space,
+                                saved.rdx,
+                                message.as_bytes(),
+                            )
+                        }
                     };
                     if copied.is_ok() {
                         sender = message.sender;
