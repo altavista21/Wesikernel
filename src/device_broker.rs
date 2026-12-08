@@ -209,7 +209,6 @@ pub fn query_device(
     })
 }
 
-
 /// Associates a kernel-owned block device with its enumerated PCI function.
 /// The block device remains implemented by the trusted kernel driver.
 pub fn bind_block_device(address: PciAddress, block_device_id: usize) -> Result<(), BrokerError> {
