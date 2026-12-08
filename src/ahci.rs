@@ -689,10 +689,8 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
         .map_err(|_| AhciError::LinkDetectionTimeout)?;
     wait_register(window, port_base + 0x28, 0x0f00, 0x0100)
         .map_err(|_| AhciError::LinkActiveTimeout)?;
-    wait_register(window, port_base + 0x38, u32::MAX, 0)
-        .map_err(|_| AhciError::PortBusy)?;
-    wait_register(window, port_base + 0x34, u32::MAX, 0)
-        .map_err(|_| AhciError::PortBusy)?;
+    wait_register(window, port_base + 0x38, u32::MAX, 0).map_err(|_| AhciError::PortBusy)?;
+    wait_register(window, port_base + 0x34, u32::MAX, 0).map_err(|_| AhciError::PortBusy)?;
 
     let task_file = wait_task_file_ready(window, port_base + 0x20)?;
     if task_file & 1 != 0 {
