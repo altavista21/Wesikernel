@@ -115,24 +115,24 @@ fi
 
 
 trampoline_section="$(readelf -SW "$elf" | awk '$3 == ".rodata.ap_trampoline" { print; found = 1 } END { if (!found) exit 1 }')" || {
-    printf '%s\\n' "ERROR: AP trampoline template section is missing." >&2
+    printf '%s\n' "ERROR: AP trampoline template section is missing." >&2
     exit 1
 }
 trampoline_size_hex="$(awk '{ print $7 }' <<<"$trampoline_section")"
 if [[ ! "$trampoline_size_hex" =~ ^[0-9a-fA-F]+$ ]]; then
-    printf '%s\\n' "ERROR: unable to parse AP trampoline template size." >&2
+    printf '%s\n' "ERROR: unable to parse AP trampoline template size." >&2
     exit 1
 fi
 trampoline_size=$((16#$trampoline_size_hex))
 if (( trampoline_size == 0 || trampoline_size > 0x0f00 )); then
-    printf '%s\\n' "ERROR: AP trampoline template must fit before offset 0x0f00." >&2
+    printf '%s\n' "ERROR: AP trampoline template must fit before offset 0x0f00." >&2
     exit 1
 fi
 
 trampoline_relocations="$(objdump -r -j .rodata.ap_trampoline "$elf")"
 if grep -Eq 'R_X86_64_[A-Z0-9_]+' <<<"$trampoline_relocations"; then
-    printf '%s\\n' "ERROR: AP trampoline contains link-time relocations." >&2
-    printf '%s\\n' "$trampoline_relocations" >&2
+    printf '%s\n' "ERROR: AP trampoline contains link-time relocations." >&2
+    printf '%s\n' "$trampoline_relocations" >&2
     exit 1
 fi
 
