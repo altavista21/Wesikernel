@@ -289,11 +289,10 @@ static AHCI_DMA_DATA_BUFFER: [AtomicU64; MAX_AHCI_PORTS] =
     [const { AtomicU64::new(0) }; MAX_AHCI_PORTS];
 static AHCI_DMA_DATA_BUFFER_VIRTUAL: [AtomicU64; MAX_AHCI_PORTS] =
     [const { AtomicU64::new(0) }; MAX_AHCI_PORTS];
-static AHCI_PORT_INDEX: AtomicU64 = AtomicU64::new(u64::MAX);
-static AHCI_SECTOR_SIZE: AtomicU64 = AtomicU64::new(512);
-static AHCI_IO_READY: AtomicBool = AtomicBool::new(false);
-static AHCI_IO_LOCK: AtomicBool = AtomicBool::new(false);
-static AHCI_BLOCK_DEVICE_REGISTERED: AtomicBool = AtomicBool::new(false);
+static AHCI_SECTOR_SIZE: [AtomicU64; MAX_AHCI_PORTS] = [const { AtomicU64::new(512) }; MAX_AHCI_PORTS];
+static AHCI_IO_READY: [AtomicBool; MAX_AHCI_PORTS] = [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
+static AHCI_IO_LOCK: [AtomicBool; MAX_AHCI_PORTS] = [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
+static AHCI_BLOCK_DEVICE_REGISTERED: [AtomicBool; MAX_AHCI_PORTS] = [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
 const AHCI_COMMAND_TIMEOUT: usize = 10_000_000;
 const AHCI_MAX_TRANSFER_BYTES: usize = AHCI_DMA_PAGE_SIZE as usize;
 
@@ -506,39 +505,44 @@ pub struct AhciSataDeviceInfo {
     pub is_qemu_test_disk: bool,
 }
 
-static mut AHCI_BLOCK_DEVICE: crate::block::BlockDeviceDescriptor =
-    crate::block::BlockDeviceDescriptor {
-        name: "ahci-sata0",
-        sector_count: 0,
-        sector_size: 512,
-        read_only: false,
-        read: ahci_block_read,
-        write: ahci_block_write,
-        context: 0,
-        read_with_context: None,
-        write_with_context: None,
-    };
+static mut AHCI_BLOCK_DEVICES: [crate::block::BlockDeviceDescriptor; MAX_AHCI_PORTS] =
+    [const {
+        crate::block::BlockDeviceDescriptor {
+            name: "ahci-sata",
+            sector_count: 0,
+            sector_size: 512,
+            read_only: false,
+            read: ahci_block_read,
+            write: ahci_block_write,
+            context: 0,
+            read_with_context: Some(ahci_block_read_with_context),
+            write_with_context: Some(ahci_block_write_with_context),
+        }
+    }; MAX_AHCI_PORTS];
 
-struct AhciIoGuard;
+struct AhciIoGuard {
+    port_index: usize,
+};
 
 /// Serializes the shared command slot and DMA bounce buffer.
 ///
 /// This lock deliberately leaves interrupts enabled while the HBA is polled.
 /// AHCI block operations are process/boot-context operations and must not be
 /// called from interrupt handlers.
-fn acquire_io_lock() -> AhciIoGuard {
-    while AHCI_IO_LOCK
+fn acquire_io_lock(port_index: usize) -> AhciIoGuard {
+    let lock = &AHCI_IO_LOCK[port_index];
+    while lock
         .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
         .is_err()
     {
         core::hint::spin_loop();
     }
-    AhciIoGuard
+    AhciIoGuard { port_index }
 }
 
 impl Drop for AhciIoGuard {
     fn drop(&mut self) {
-        AHCI_IO_LOCK.store(false, Ordering::Release);
+        AHCI_IO_LOCK[self.port_index].store(false, Ordering::Release);
     }
 }
 
@@ -921,11 +925,15 @@ pub fn initialize_sata_device(
     {
         return Err(AhciError::UnsupportedDmaDevice);
     }
-    if AHCI_BLOCK_DEVICE_REGISTERED.load(Ordering::Acquire) {
+    let port_index = usize::from(port.port);
+    if port_index >= MAX_AHCI_PORTS {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+    if AHCI_BLOCK_DEVICE_REGISTERED[port_index].load(Ordering::Acquire) {
         return Err(AhciError::DmaAlreadyPrepared);
     }
 
-    let _guard = acquire_io_lock();
+    let _guard = acquire_io_lock(port_index);
     let dma = prepare_dma_resources(registers, port)?;
     let port_base = port_register_base(port.port)?;
     let sata_status = read_mmio_register(window, port_base + 0x28)?;
@@ -958,22 +966,22 @@ pub fn initialize_sata_device(
     write_mmio_register(window, port_base + 0x18, command | 1)?;
     wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)?;
 
-    AHCI_PORT_INDEX.store(u64::from(port.port), Ordering::Relaxed);
     let (sector_count, sector_size, serial) = identify_device(window, port.port)?;
-    AHCI_SECTOR_SIZE.store(u64::from(sector_size), Ordering::Release);
+    AHCI_SECTOR_SIZE[port_index].store(u64::from(sector_size), Ordering::Release);
 
-    // SAFETY: This descriptor is written once during single-threaded boot,
-    // before it is registered and before any reader can obtain its pointer.
-    unsafe {
-        let descriptor = ptr::addr_of_mut!(AHCI_BLOCK_DEVICE);
+    // SAFETY: This port owns a distinct descriptor slot, initialized under its
+    // lock before its immutable pointer is published in the block registry.
+    let descriptor = unsafe {
+        let descriptor = ptr::addr_of_mut!(AHCI_BLOCK_DEVICES[port_index]);
         (*descriptor).sector_count = sector_count;
         (*descriptor).sector_size = sector_size;
         (*descriptor).read_only = false;
-    }
-    let descriptor = unsafe { &*ptr::addr_of!(AHCI_BLOCK_DEVICE) };
+        (*descriptor).context = port_index;
+        &*descriptor
+    };
     let block_device_id = crate::block::register(descriptor).map_err(AhciError::Block)?;
-    AHCI_IO_READY.store(true, Ordering::Release);
-    AHCI_BLOCK_DEVICE_REGISTERED.store(true, Ordering::Release);
+    AHCI_IO_READY[port_index].store(true, Ordering::Release);
+    AHCI_BLOCK_DEVICE_REGISTERED[port_index].store(true, Ordering::Release);
 
     let is_qemu_test_disk = serial == *b"WESIKERNEL-TEST-DISK";
     Ok(AhciSataDeviceInfo {
@@ -996,8 +1004,12 @@ pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), 
         return Err(AhciError::UnsupportedDmaDevice);
     }
 
-    let _guard = acquire_io_lock();
-    if !AHCI_IO_READY.load(Ordering::Acquire) {
+    let port_index = usize::from(device.port);
+    if port_index >= MAX_AHCI_PORTS {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+    let _guard = acquire_io_lock(port_index);
+    if !AHCI_IO_READY[port_index].load(Ordering::Acquire) {
         return Err(AhciError::ControllerNotReady);
     }
 
@@ -1011,10 +1023,10 @@ pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), 
         length: AHCI_REGISTER_WINDOW_SIZE,
     };
 
-    AHCI_IO_READY.store(false, Ordering::Release);
+    AHCI_IO_READY[port_index].store(false, Ordering::Release);
     match restart_idle_port_engine(&window, device.port) {
         Ok(()) => {
-            AHCI_IO_READY.store(true, Ordering::Release);
+            AHCI_IO_READY[port_index].store(true, Ordering::Release);
             Ok(())
         }
         Err(error) => Err(error),
@@ -1022,22 +1034,21 @@ pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), 
 }
 
 fn transfer_block(
+    port_index: usize,
     lba: u64,
     sectors: u32,
     buffer: *mut u8,
     write: bool,
 ) -> Result<(), crate::block::BlockError> {
-    let _guard = acquire_io_lock();
-    // Recheck after taking the lock so a concurrent failed command cannot
-    // leave a waiter issuing I/O against a potentially active DMA slot.
-    if !AHCI_IO_READY.load(Ordering::Acquire) {
-        return Err(crate::block::BlockError::IoFailure);
-    }
-    let sector_size = AHCI_SECTOR_SIZE.load(Ordering::Acquire) as usize;
-    let port = AHCI_PORT_INDEX.load(Ordering::Acquire);
-    if port >= MAX_AHCI_PORTS as u64 {
+    if port_index >= MAX_AHCI_PORTS {
         return Err(crate::block::BlockError::InvalidDevice);
     }
+    let _guard = acquire_io_lock(port_index);
+    if !AHCI_IO_READY[port_index].load(Ordering::Acquire) {
+        return Err(crate::block::BlockError::IoFailure);
+    }
+    let sector_size = AHCI_SECTOR_SIZE[port_index].load(Ordering::Acquire) as usize;
+    let port = port_index as u64;
     let data_buffer =
         AHCI_DMA_DATA_BUFFER_VIRTUAL[port as usize].load(Ordering::Acquire) as *mut u8;
     if data_buffer.is_null() {
@@ -1087,12 +1098,12 @@ fn transfer_block(
         .is_err()
         {
             // Block new I/O while recovery proves that DMA has stopped.
-            AHCI_IO_READY.store(false, Ordering::Release);
+            AHCI_IO_READY[port_index].store(false, Ordering::Release);
             if recover_port_engine(&window, port as u8).is_err() {
-                // Never reuse the DMA slot if the engine cannot be proven idle.
+                // Never reuse this port's DMA slot if the engine cannot be proven idle.
                 return Err(crate::block::BlockError::IoFailure);
             }
-            AHCI_IO_READY.store(true, Ordering::Release);
+            AHCI_IO_READY[port_index].store(true, Ordering::Release);
             return Err(crate::block::BlockError::IoFailure);
         }
 
@@ -1112,11 +1123,29 @@ fn ahci_block_read(
     sectors: u32,
     buffer: &mut [u8],
 ) -> Result<(), crate::block::BlockError> {
-    transfer_block(lba, sectors, buffer.as_mut_ptr(), false)
+    transfer_block(0, lba, sectors, buffer.as_mut_ptr(), false)
 }
 
 fn ahci_block_write(lba: u64, sectors: u32, buffer: &[u8]) -> Result<(), crate::block::BlockError> {
-    transfer_block(lba, sectors, buffer.as_ptr() as *mut u8, true)
+    transfer_block(0, lba, sectors, buffer.as_ptr() as *mut u8, true)
+}
+
+fn ahci_block_read_with_context(
+    context: usize,
+    lba: u64,
+    sectors: u32,
+    buffer: &mut [u8],
+) -> Result<(), crate::block::BlockError> {
+    transfer_block(context, lba, sectors, buffer.as_mut_ptr(), false)
+}
+
+fn ahci_block_write_with_context(
+    context: usize,
+    lba: u64,
+    sectors: u32,
+    buffer: &[u8],
+) -> Result<(), crate::block::BlockError> {
+    transfer_block(context, lba, sectors, buffer.as_ptr() as *mut u8, true)
 }
 
 fn release_dma_frames(frames: &[u64; AHCI_DMA_FRAME_COUNT], count: usize) {
