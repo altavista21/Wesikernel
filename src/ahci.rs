@@ -600,6 +600,24 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
         return Err(AhciError::UnsupportedDmaDevice);
     }
 
+    // A task-file error can survive a command-engine restart. Quiesce DMA
+    // first, then reset the SATA link before allowing the shared DMA slot
+    // to be reused.
+    let sata_control = read_mmio_register(window, port_base + 0x2c)?;
+    write_mmio_register(window, port_base + 0x2c, (sata_control & !0x0f) | 1)?;
+    let reset_delay = crate::pit::delay_microseconds(1000);
+    write_mmio_register(window, port_base + 0x2c, sata_control & !0x0f)?;
+    reset_delay.map_err(|_| AhciError::Timeout)?;
+
+    wait_register(window, port_base + 0x28, 0x0f, 3)?;
+    wait_register(window, port_base + 0x28, 0x0f00, 0x0100)?;
+    wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0)?;
+
+    let task_file = read_mmio_register(window, port_base + 0x20)?;
+    if task_file & 1 != 0 {
+        return Err(AhciError::DeviceError);
+    }
+
     write_mmio_register(window, port_base + 0x10, u32::MAX)?;
     write_mmio_register(window, port_base + 0x30, u32::MAX)?;
 
@@ -881,6 +899,49 @@ pub fn initialize_sata_device(
         dma,
         is_qemu_test_disk,
     })
+}
+
+/// Exercises the ATA error path on the isolated QEMU test disk.
+///
+/// The reserved command must be rejected by the device. Recovery performs a
+/// COMRESET only after the command and active masks prove that DMA is quiescent.
+pub fn run_qemu_error_recovery_self_test(
+    device: &AhciSataDeviceInfo,
+) -> Result<(), AhciError> {
+    if !device.is_qemu_test_disk || device.serial != *b"WESIKERNEL-TEST-DISK" {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+
+    let _guard = acquire_io_lock();
+    if !AHCI_IO_READY.load(Ordering::Acquire) {
+        return Err(AhciError::ControllerNotReady);
+    }
+
+    let physical_base = AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire);
+    if physical_base == 0 {
+        return Err(AhciError::NotMapped);
+    }
+    let window = AhciRegisterWindow {
+        physical_base,
+        virtual_base: AHCI_MMIO_VIRTUAL_BASE + (physical_base & PAGE_MASK),
+        length: AHCI_REGISTER_WINDOW_SIZE,
+    };
+
+    AHCI_IO_READY.store(false, Ordering::Release);
+    let command_result = execute_ata_command(&window, device.port, 0xff, 0, 1, false, 512);
+    if !matches!(command_result, Err(AhciError::DeviceError)) {
+        return match command_result {
+            Ok(()) => {
+                AHCI_IO_READY.store(true, Ordering::Release);
+                Err(AhciError::ControllerNotReady)
+            }
+            Err(error) => Err(error),
+        };
+    }
+
+    recover_port_engine(&window, device.port)?;
+    AHCI_IO_READY.store(true, Ordering::Release);
+    Ok(())
 }
 
 fn transfer_block(
