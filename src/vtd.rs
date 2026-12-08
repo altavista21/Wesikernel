@@ -1,5 +1,5 @@
 use core::ptr;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::acpi::DmarSummary;
 use crate::memory::{self, MemoryMapError};
@@ -17,6 +17,18 @@ const REGISTER_GLOBAL_STATUS: u64 = 0x1c;
 const REGISTER_FAULT_STATUS: u64 = 0x34;
 
 static VTD_INITIALIZED: AtomicBool = AtomicBool::new(false);
+static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
+    [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
+
+/// Returns the persistent root-table physical address for a discovered unit.
+pub fn root_table_physical(unit_index: usize) -> Option<u64> {
+    let physical = VTD_ROOT_TABLES.get(unit_index)?.load(Ordering::Acquire);
+    if physical == 0 {
+        None
+    } else {
+        Some(physical)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VtdError {
@@ -157,6 +169,9 @@ pub fn initialize(
         return Err(error);
     }
 
+    for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
+        VTD_ROOT_TABLES[index].store(unit.root_table_physical, Ordering::Release);
+    }
     VTD_INITIALIZED.store(true, Ordering::Release);
     Ok(Some(summary))
 }
