@@ -44,8 +44,12 @@ impl DriverRequest {
         if bytes.len() != DRIVER_REQUEST_SIZE {
             return Err(DriverProtocolError::InvalidSize);
         }
+        let version = u16::from_le_bytes([bytes[0], bytes[1]]);
+        if version != DRIVER_PROTOCOL_VERSION {
+            return Err(DriverProtocolError::UnsupportedVersion);
+        }
         let request = Self {
-            version: u16::from_le_bytes([bytes[0], bytes[1]]),
+            version,
             operation: u16::from_le_bytes([bytes[2], bytes[3]]),
             flags: u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
             capability: u64::from_le_bytes(
@@ -165,8 +169,10 @@ pub fn self_check() -> Result<(), DriverProtocolError> {
 
     let mut malformed = valid;
     malformed[0..2].copy_from_slice(&(DRIVER_PROTOCOL_VERSION + 1).to_le_bytes());
-    if DriverRequest::decode(&malformed) != Err(DriverProtocolError::UnsupportedVersion) {
-        return Err(DriverProtocolError::UnsupportedVersion);
+    match DriverRequest::decode(&malformed) {
+        Err(DriverProtocolError::UnsupportedVersion) => {}
+        Err(error) => return Err(error),
+        Ok(_) => return Err(DriverProtocolError::UnsupportedVersion),
     }
 
     malformed = valid;
