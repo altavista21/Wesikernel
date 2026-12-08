@@ -61,6 +61,45 @@ pub fn register_vector_handler(
         .map_err(|_| IrqRegistrationError::AlreadyRegistered)
 }
 
+fn exception_name(vector: u64) -> &'static str {
+    match vector {
+        0 => "divide error",
+        1 => "debug",
+        2 => "non-maskable interrupt",
+        3 => "breakpoint",
+        4 => "overflow",
+        5 => "bound range",
+        6 => "invalid opcode",
+        7 => "device not available",
+        8 => "double fault",
+        10 => "invalid TSS",
+        11 => "segment not present",
+        12 => "stack-segment fault",
+        13 => "general protection fault",
+        14 => "page fault",
+        16 => "x87 floating-point",
+        17 => "alignment check",
+        18 => "machine check",
+        19 => "SIMD floating-point",
+        20 => "virtualization",
+        21 => "control protection",
+        28 => "hypervisor injection",
+        29 => "VMM communication",
+        30 => "security exception",
+        31 => "reserved exception",
+        _ => "unknown exception",
+    }
+}
+
+fn read_fault_address() -> u64 {
+    let address: u64;
+    // SAFETY: Reading CR2 is valid in ring 0 and does not alter processor state.
+    unsafe {
+        asm!("mov {}, cr2", out(reg) address, options(nomem, nostack, preserves_flags));
+    }
+    address
+}
+
 fn fatal_unhandled_interrupt(vector: u64, error_code: u64) -> ! {
     let mut writer = serial::EmergencyWriter;
     let _ = writeln!(
@@ -104,11 +143,29 @@ pub extern "C" fn wesikernel_exception_handler(
     }
 
     let mut writer = serial::EmergencyWriter;
-    let _ = writeln!(
-        writer,
-        "FATAL CPU EXCEPTION: vector={} error={:#018x}",
-        vector, error_code
-    );
+    if let Some(saved) = (!frame.is_null()).then(|| unsafe { &*frame }) {
+        let _ = writeln!(
+            writer,
+            "FATAL CPU EXCEPTION: {} vector={} error={:#018x} rip={:#018x} cs={:#x} rflags={:#018x}",
+            exception_name(vector),
+            vector,
+            error_code,
+            saved.instruction_pointer,
+            saved.code_segment,
+            saved.rflags
+        );
+    } else {
+        let _ = writeln!(
+            writer,
+            "FATAL CPU EXCEPTION: {} vector={} error={:#018x} frame=null",
+            exception_name(vector),
+            vector,
+            error_code
+        );
+    }
+    if vector == 14 {
+        let _ = writeln!(writer, "FATAL PAGE FAULT ADDRESS: {:#018x}", read_fault_address());
+    }
 
     loop {
         // SAFETY: Kernel exceptions and invalid exception frames are fatal.
