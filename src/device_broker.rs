@@ -230,5 +230,6 @@ pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
     if !crate::dma_policy::self_check() {
         return Err(BrokerError::InvalidCapability);
     }
+    crate::driver_protocol::self_check().map_err(|_| BrokerError::InvalidCapability)?;
     Ok(())
 }
