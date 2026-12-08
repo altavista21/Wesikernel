@@ -467,9 +467,7 @@ pub fn receive_endpoint_with(
     if !endpoint.owner_matches(receiver) {
         return Err(IpcError::EndpointOwnerMismatch);
     }
-    let result = endpoint
-        .channel
-        .receive_with(maximum_length, deliver)?;
+    let result = endpoint.channel.receive_with(maximum_length, deliver)?;
     if result.is_none() && endpoint.peer_closed.load(Ordering::Acquire) {
         return Err(IpcError::EndpointClosed);
     }
