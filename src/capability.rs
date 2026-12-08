@@ -175,8 +175,7 @@ pub fn grant(
         let raw = (generation << SLOT_BITS) | index as u64;
         slot.owner.store(owner.as_u64(), Ordering::Relaxed);
         slot.object_id.store(object_id, Ordering::Relaxed);
-        slot.object_kind
-            .store(object_kind as u8, Ordering::Relaxed);
+        slot.object_kind.store(object_kind as u8, Ordering::Relaxed);
         slot.rights.store(rights.bits(), Ordering::Relaxed);
         slot.generation.store(generation, Ordering::Relaxed);
         slot.state.store(1, Ordering::Release);
