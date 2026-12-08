@@ -153,9 +153,9 @@ pub fn self_check() -> Result<(), DriverProtocolError> {
     valid[24..32].copy_from_slice(&8_u64.to_le_bytes());
     valid[32..40].copy_from_slice(&0x1000_u64.to_le_bytes());
     valid[40..44].copy_from_slice(&512_u32.to_le_bytes());
-    if DriverRequest::decode(&valid).is_err() {
-        return Err(DriverProtocolError::InvalidSize);
-    }
+
+    let decoded = DriverRequest::decode(&valid)?;
+    decoded.validate()?;
     if DriverRequest::decode(&valid[..DRIVER_REQUEST_SIZE - 1])
         != Err(DriverProtocolError::InvalidSize)
     {
@@ -164,26 +164,32 @@ pub fn self_check() -> Result<(), DriverProtocolError> {
 
     let mut malformed = valid;
     malformed[0..2].copy_from_slice(&(DRIVER_PROTOCOL_VERSION + 1).to_le_bytes());
-    if DriverRequest::decode(&malformed) != Err(DriverProtocolError::UnsupportedVersion) {
+    if DriverRequest::decode(&malformed)?.validate()
+        != Err(DriverProtocolError::UnsupportedVersion)
+    {
         return Err(DriverProtocolError::UnsupportedVersion);
     }
 
     malformed = valid;
     malformed[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
-    if DriverRequest::decode(&malformed) != Err(DriverProtocolError::UnsupportedOperation) {
+    if DriverRequest::decode(&malformed)?.validate()
+        != Err(DriverProtocolError::UnsupportedOperation)
+    {
         return Err(DriverProtocolError::UnsupportedOperation);
     }
 
     malformed = valid;
     malformed[40..44].copy_from_slice(&(MAX_DRIVER_TRANSFER + 1).to_le_bytes());
-    if DriverRequest::decode(&malformed) != Err(DriverProtocolError::TransferTooLarge) {
+    if DriverRequest::decode(&malformed)?.validate()
+        != Err(DriverProtocolError::TransferTooLarge)
+    {
         return Err(DriverProtocolError::TransferTooLarge);
     }
 
     malformed = valid;
     malformed[32..40].copy_from_slice(&(u64::MAX - 3).to_le_bytes());
     malformed[40..44].copy_from_slice(&8_u32.to_le_bytes());
-    if DriverRequest::decode(&malformed) != Err(DriverProtocolError::InvalidBuffer) {
+    if DriverRequest::decode(&malformed)?.validate() != Err(DriverProtocolError::InvalidBuffer) {
         return Err(DriverProtocolError::InvalidBuffer);
     }
     Ok(())
