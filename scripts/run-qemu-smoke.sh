@@ -133,6 +133,7 @@ required_markers=(
     "[OK] device broker: AHCI block device bound behind kernel broker"
     "[OK] Ring 3 lifecycle: normal exit revoked capabilities before task reaping; syscall ABI and IPC verified"
     "[OK] Driver process descriptors: endpoint ownership, capability grant, cross-owner rejection, and teardown verified"
+    "[OK] Ring 3 driver endpoint syscalls: authorized send/receive, invalid capability, and invalid buffer rejection verified"
     "[OK] Ring 3 IPC process test: separate address spaces, payload, sender identity verified"
     "USER TASK FAULT: vector=6"
     "[OK] Ring 3 exception isolation: UD2 task terminated, capabilities revoked, survivor completed, memory reclaimed"
