@@ -56,6 +56,11 @@ pub enum BrokerError {
     UnsupportedOperation,
     Block(crate::block::BlockError),
     Protocol(crate::driver_protocol::DriverProtocolError),
+    SelfCheckMetadata,
+    SelfCheckRights,
+    SelfCheckRevocation,
+    SelfCheckDmaPolicy,
+    SelfCheckWriteDenied,
 }
 
 struct DeviceRecord {
@@ -378,17 +383,22 @@ fn block_dispatch_self_check(owner: TaskId) -> Result<(), BrokerError> {
     let handle = grant_block_access(owner, object_id, false)?;
     let request = encode_block_request(1, handle, 0, info.sector_size);
     let mut buffer = [0_u8; crate::driver_protocol::MAX_DRIVER_TRANSFER as usize];
-    if dispatch_block_request(owner, &request, &mut buffer[..length]).is_err() {
+    if let Err(error) = dispatch_block_request(owner, &request, &mut buffer[..length]) {
         let _ = capability::revoke(owner, handle);
-        return Err(BrokerError::InvalidTransfer);
+        return Err(error);
     }
 
     let write_request = encode_block_request(2, handle, 0, info.sector_size);
-    if dispatch_block_request(owner, &write_request, &mut buffer[..length])
-        != Err(BrokerError::Capability(CapabilityError::InsufficientRights))
-    {
-        let _ = capability::revoke(owner, handle);
-        return Err(BrokerError::InvalidCapability);
+    match dispatch_block_request(owner, &write_request, &mut buffer[..length]) {
+        Err(BrokerError::Capability(CapabilityError::InsufficientRights)) => {}
+        Err(error) => {
+            let _ = capability::revoke(owner, handle);
+            return Err(error);
+        }
+        Ok(_) => {
+            let _ = capability::revoke(owner, handle);
+            return Err(BrokerError::SelfCheckWriteDenied);
+        }
     }
     capability::revoke(owner, handle).map_err(BrokerError::Capability)?;
     Ok(())
@@ -402,7 +412,7 @@ pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
     let snapshot = query_device(owner, handle)?;
     if snapshot.object_id != object_id || snapshot.vendor_id == u16::MAX {
         let _ = capability::revoke(owner, handle);
-        return Err(BrokerError::InvalidDevice);
+        return Err(BrokerError::SelfCheckMetadata);
     }
     if capability::with_authorized(
         owner,
@@ -413,16 +423,16 @@ pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
     ) != Err(CapabilityError::InsufficientRights)
     {
         let _ = capability::revoke(owner, handle);
-        return Err(BrokerError::InvalidCapability);
+        return Err(BrokerError::SelfCheckRights);
     }
     capability::revoke(owner, handle).map_err(BrokerError::Capability)?;
     if query_device(owner, handle) != Err(BrokerError::Capability(CapabilityError::InvalidHandle)) {
-        return Err(BrokerError::InvalidCapability);
+        return Err(BrokerError::SelfCheckRevocation);
     }
     if !crate::dma_policy::self_check() {
-        return Err(BrokerError::InvalidCapability);
+        return Err(BrokerError::SelfCheckDmaPolicy);
     }
-    crate::driver_protocol::self_check().map_err(|_| BrokerError::InvalidCapability)?;
+    crate::driver_protocol::self_check().map_err(BrokerError::Protocol)?;
     block_dispatch_self_check(owner)?;
     Ok(())
 }
