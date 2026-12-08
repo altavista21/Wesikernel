@@ -594,7 +594,10 @@ pub fn attach_driver_endpoint(
         task_id,
         endpoint.as_u64(),
         crate::capability::CapabilityObjectKind::IpcEndpoint,
-        crate::capability::CapabilityRights::from_bits(3)
+        crate::capability::CapabilityRights::from_bits(
+            crate::capability::CapabilityRights::READ.bits()
+                | crate::capability::CapabilityRights::WRITE.bits(),
+        )
             .ok_or(SchedulerError::InvalidTaskState)?,
     )
     .map_err(|_| SchedulerError::InvalidTaskState)?;
