@@ -8,6 +8,7 @@ pub mod block;
 pub mod capability;
 pub mod driver;
 pub mod driver_protocol;
+pub mod device_broker;
 mod exception;
 pub mod gdt;
 mod hhdm;
