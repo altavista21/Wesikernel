@@ -334,9 +334,16 @@ pub fn initialize() -> Result<AcpiSummary, AcpiError> {
         }
 
         if bytes_equal(child, 0, b"APIC") {
+            if summary.madt_found {
+                return Err(AcpiError::DuplicateMadt);
+            }
             parse_madt(child, child_length, &mut summary)?;
             summary.madt_found = true;
-            break;
+        } else if bytes_equal(child, 0, b"DMAR") {
+            if summary.dmar.is_some() {
+                return Err(AcpiError::DuplicateDmar);
+            }
+            summary.dmar = Some(parse_dmar(child, child_length)?);
         }
     }
 
