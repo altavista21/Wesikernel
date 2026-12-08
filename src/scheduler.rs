@@ -133,6 +133,7 @@ impl TaskSlot {
 // Ready release-store publishes initialized fields to a CPU that claims Ready with
 // an acquire operation. Running task context and stacks are accessed only by the
 // owning CPU; reaping requires Finished and no CPU current-task reference.
+unsafe impl Sync for TaskSlot {}
 
 static TASKS: [TaskSlot; MAX_TASKS] = [const { TaskSlot::new() }; MAX_TASKS];
 struct CpuSchedulerState {
