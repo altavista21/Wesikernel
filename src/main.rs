@@ -449,6 +449,12 @@ pub extern "C" fn _start() -> ! {
                     unit.fault_status
                 );
             }
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] VT-d root/context tables: {} root table(s), {} context tables per unit, all device contexts non-present",
+                summary.unit_count,
+                summary.units[0].context_table_count
+            );
         }
         Ok(None) => {
             let _ =
