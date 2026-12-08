@@ -6,6 +6,11 @@ pub const MAX_BLOCK_DEVICES: usize = 16;
 pub const MIN_SECTOR_SIZE: u32 = 512;
 pub const MAX_SECTOR_SIZE: u32 = 4096;
 
+pub type BlockReadCallback =
+    fn(context: usize, lba: u64, sectors: u32, buffer: &mut [u8]) -> Result<(), BlockError>;
+pub type BlockWriteCallback =
+    fn(context: usize, lba: u64, sectors: u32, buffer: &[u8]) -> Result<(), BlockError>;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BlockDeviceInfo {
     pub id: usize,
@@ -33,6 +38,11 @@ pub struct BlockDeviceDescriptor {
     pub read_only: bool,
     pub read: fn(lba: u64, sectors: u32, buffer: &mut [u8]) -> Result<(), BlockError>,
     pub write: fn(lba: u64, sectors: u32, buffer: &[u8]) -> Result<(), BlockError>,
+    /// Opaque driver-owned context passed to the context callbacks.
+    pub context: usize,
+    /// Optional per-device callbacks. Legacy callbacks remain supported.
+    pub read_with_context: Option<BlockReadCallback>,
+    pub write_with_context: Option<BlockWriteCallback>,
 }
 
 static DEVICES: [AtomicPtr<BlockDeviceDescriptor>; MAX_BLOCK_DEVICES] =
@@ -124,7 +134,10 @@ pub fn info(device_id: usize) -> Result<BlockDeviceInfo, BlockError> {
 pub fn read(device_id: usize, lba: u64, sectors: u32, buffer: &mut [u8]) -> Result<(), BlockError> {
     let device = descriptor(device_id)?;
     validate_request(device, lba, sectors, buffer.len())?;
-    (device.read)(lba, sectors, buffer)
+    match device.read_with_context {
+        Some(callback) => callback(device.context, lba, sectors, buffer),
+        None => (device.read)(lba, sectors, buffer),
+    }
 }
 
 /// Writes whole sectors after validating geometry and read-only state.
@@ -134,7 +147,10 @@ pub fn write(device_id: usize, lba: u64, sectors: u32, buffer: &[u8]) -> Result<
         return Err(BlockError::ReadOnly);
     }
     validate_request(device, lba, sectors, buffer.len())?;
-    (device.write)(lba, sectors, buffer)
+    match device.write_with_context {
+        Some(callback) => callback(device.context, lba, sectors, buffer),
+        None => (device.write)(lba, sectors, buffer),
+    }
 }
 
 fn descriptor(device_id: usize) -> Result<&'static BlockDeviceDescriptor, BlockError> {
