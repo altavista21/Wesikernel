@@ -641,7 +641,8 @@ pub extern "C" fn _start() -> ! {
                                                         }
 
                                                         if device_info.is_qemu_test_disk
-                                                            && device_info.serial == *b"WESIKERNEL-TEST-DISK"
+                                                            && device_info.serial
+                                                                == *b"WESIKERNEL-TEST-DISK"
                                                         {
                                                             match ahci::run_qemu_link_reset_self_test(
                                                                 &device_info,
