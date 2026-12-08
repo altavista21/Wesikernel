@@ -61,6 +61,16 @@ pub struct TaskStatistics {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DriverProcessDescriptor {
+    pub task: TaskId,
+    pub endpoint: crate::ipc::EndpointId,
+    pub endpoint_capability: crate::capability::CapabilityHandle,
+    pub address_space_root: u64,
+    pub entry: u64,
+    pub user_stack: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SchedulerError {
     InterruptsEnabled,
     AlreadyRunning,
@@ -102,6 +112,9 @@ struct TaskSlot {
     user_entry: AtomicU64,
     user_stack: AtomicU64,
     user_mode: AtomicBool,
+    driver_endpoint: AtomicU64,
+    driver_endpoint_capability: AtomicU64,
+    driver_process: AtomicBool,
     dispatch_count: AtomicU64,
     yield_count: AtomicU64,
     timer_interrupt_count: AtomicU64,
@@ -122,6 +135,9 @@ impl TaskSlot {
             user_entry: AtomicU64::new(0),
             user_stack: AtomicU64::new(0),
             user_mode: AtomicBool::new(false),
+            driver_endpoint: AtomicU64::new(0),
+            driver_endpoint_capability: AtomicU64::new(0),
+            driver_process: AtomicBool::new(false),
             dispatch_count: AtomicU64::new(0),
             yield_count: AtomicU64::new(0),
             timer_interrupt_count: AtomicU64::new(0),
@@ -143,6 +159,7 @@ fn revoke_task_capabilities(task_index: usize) {
             index: task_index,
             generation: task.generation.load(Ordering::Acquire),
         };
+        crate::ipc::close_task_endpoints(owner);
         let _ = crate::capability::revoke_all(owner);
     }
 }
@@ -539,11 +556,86 @@ pub fn reap_finished(task_id: TaskId) -> Result<(), SchedulerError> {
     task.user_entry.store(0, Ordering::Relaxed);
     task.user_stack.store(0, Ordering::Relaxed);
     task.user_mode.store(false, Ordering::Relaxed);
+    task.driver_endpoint.store(0, Ordering::Relaxed);
+    task.driver_endpoint_capability.store(0, Ordering::Relaxed);
+    task.driver_process.store(false, Ordering::Relaxed);
     task.dispatch_count.store(0, Ordering::Relaxed);
     task.yield_count.store(0, Ordering::Relaxed);
     task.timer_interrupt_count.store(0, Ordering::Relaxed);
     task.state.store(TaskState::Empty as u8, Ordering::Release);
     Ok(())
+}
+
+/// Attaches an owned IPC endpoint to a live Ring 3 task and grants its endpoint capability.
+pub fn attach_driver_endpoint(
+    task_id: TaskId,
+    endpoint: crate::ipc::EndpointId,
+) -> Result<DriverProcessDescriptor, SchedulerError> {
+    let task = TASKS
+        .get(task_id.index)
+        .filter(|_| task_id.index != 0)
+        .ok_or(SchedulerError::InvalidTaskState)?;
+    if task.generation.load(Ordering::Acquire) != task_id.generation
+        || task.state.load(Ordering::Acquire) != TaskState::Ready as u8
+        || !task.user_mode.load(Ordering::Acquire)
+        || !crate::ipc::endpoint_owned_by(endpoint, task_id)
+    {
+        return Err(SchedulerError::InvalidTaskState);
+    }
+
+    let address_space_root = task.address_space_root.load(Ordering::Acquire);
+    let entry = task.user_entry.load(Ordering::Acquire);
+    let user_stack = task.user_stack.load(Ordering::Acquire);
+    if address_space_root == 0 || entry == 0 || user_stack == 0 {
+        return Err(SchedulerError::AddressSpaceFailure);
+    }
+
+    let capability = crate::capability::grant(
+        task_id,
+        endpoint.as_u64(),
+        crate::capability::CapabilityObjectKind::IpcEndpoint,
+        crate::capability::CapabilityRights::from_bits(3)
+            .ok_or(SchedulerError::InvalidTaskState)?,
+    )
+    .map_err(|_| SchedulerError::InvalidTaskState)?;
+
+    task.driver_endpoint
+        .store(endpoint.as_u64(), Ordering::Relaxed);
+    task.driver_endpoint_capability
+        .store(capability.as_raw(), Ordering::Relaxed);
+    task.driver_process.store(true, Ordering::Release);
+
+    Ok(DriverProcessDescriptor {
+        task: task_id,
+        endpoint,
+        endpoint_capability: capability,
+        address_space_root,
+        entry,
+        user_stack,
+    })
+}
+
+/// Returns the immutable driver-process launch descriptor for a published Ring 3 task.
+pub fn driver_process_descriptor(task_id: TaskId) -> Option<DriverProcessDescriptor> {
+    let task = TASKS.get(task_id.index)?;
+    if task.generation.load(Ordering::Acquire) != task_id.generation
+        || task.state.load(Ordering::Acquire) == TaskState::Empty as u8
+        || !task.driver_process.load(Ordering::Acquire)
+    {
+        return None;
+    }
+    Some(DriverProcessDescriptor {
+        task: task_id,
+        endpoint: crate::ipc::EndpointId::from_raw(
+            task.driver_endpoint.load(Ordering::Acquire),
+        )?,
+        endpoint_capability: crate::capability::CapabilityHandle::from_raw(
+            task.driver_endpoint_capability.load(Ordering::Acquire),
+        )?,
+        address_space_root: task.address_space_root.load(Ordering::Acquire),
+        entry: task.user_entry.load(Ordering::Acquire),
+        user_stack: task.user_stack.load(Ordering::Acquire),
+    })
 }
 
 /// Verifies that the reserved idle task slot can never be reclaimed.
@@ -663,6 +755,13 @@ fn spawn_on_root(
         TASKS[index]
             .user_mode
             .store(user.is_some(), Ordering::Relaxed);
+        TASKS[index].driver_endpoint.store(0, Ordering::Relaxed);
+        TASKS[index]
+            .driver_endpoint_capability
+            .store(0, Ordering::Relaxed);
+        TASKS[index]
+            .driver_process
+            .store(false, Ordering::Relaxed);
         TASKS[index].dispatch_count.store(0, Ordering::Relaxed);
         TASKS[index].yield_count.store(0, Ordering::Relaxed);
         TASKS[index]
