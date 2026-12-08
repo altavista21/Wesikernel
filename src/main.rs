@@ -31,6 +31,7 @@ mod timer;
 mod usercopy;
 mod usermode;
 pub mod vmm;
+pub mod vtd;
 
 use core::arch::asm;
 use core::fmt::Write;
@@ -396,6 +397,14 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    if !vtd::self_check() {
+        let _ = serial::write_line("ERROR: VT-d capability parser self-check");
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] VT-d capability parser: version, domains, SAGAW, MGAW, and ECAP verified",
+    );
+
     match security::initialize() {
         Ok(status) => {
             let _ = writeln!(
@@ -413,6 +422,43 @@ pub extern "C" fn _start() -> ! {
                 error
             );
             halt_forever();
+        }
+    }
+
+    match vtd::initialize(acpi_summary.dmar.as_ref(), &pat_info) {
+        Ok(Some(summary)) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] VT-d hardware discovery: {} remapping unit(s); translation remains disabled",
+                summary.unit_count
+            );
+            for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "[VT-d] unit {} base {:#x}, version {:#x}, domains {}, SAGAW {:#04x}, MGAW {}, QI {}, IR {}, coherent {}, GSTS {:#010x}, FSTS {:#010x}",
+                    index,
+                    unit.register_base,
+                    unit.version,
+                    unit.capabilities.domain_count,
+                    unit.capabilities.sagaw_mask,
+                    unit.capabilities.maximum_guest_address_width,
+                    unit.capabilities.queued_invalidation,
+                    unit.capabilities.interrupt_remapping,
+                    unit.capabilities.coherent,
+                    unit.global_status,
+                    unit.fault_status
+                );
+            }
+        }
+        Ok(None) => {
+            let _ = serial::write_line("[INFO] VT-d hardware unavailable; user DMA remains disabled");
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[WARN] VT-d capability discovery rejected; user DMA remains disabled: {:?}",
+                error
+            );
         }
     }
 
