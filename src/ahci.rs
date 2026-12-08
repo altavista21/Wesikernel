@@ -573,10 +573,7 @@ fn wait_register(
 }
 
 /// Waits for ATA BSY and DRQ to clear, retaining the final status on timeout.
-fn wait_task_file_ready(
-    window: &AhciRegisterWindow,
-    offset: u64,
-) -> Result<u32, AhciError> {
+fn wait_task_file_ready(window: &AhciRegisterWindow, offset: u64) -> Result<u32, AhciError> {
     const BUSY_AND_DRQ: u32 = (1 << 7) | (1 << 3);
 
     for _ in 0..AHCI_COMMAND_TIMEOUT {
