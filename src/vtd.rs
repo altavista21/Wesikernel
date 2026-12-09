@@ -348,10 +348,10 @@ fn requester_key(requester: PciRequesterId) -> Result<u64, VtdError> {
     if requester.segment != 0 || requester.device >= 32 || requester.function >= 8 {
         return Err(VtdError::InvalidRequester);
     }
-    Ok((u64::from(requester.bus) << 8)
+    Ok(((u64::from(requester.bus) << 8)
         | (u64::from(requester.device) << 3)
-        | u64::from(requester.function)
-        | 1)
+        | u64::from(requester.function))
+        + 1)
 }
 
 fn write_nonpresent_context_template(
@@ -360,7 +360,7 @@ fn write_nonpresent_context_template(
     domain_id: u16,
     address_width: u8,
 ) -> Result<(), VtdError> {
-    let key = requester_key(requester)?;
+    requester_key(requester)?;
     let context_physical = VTD_CONTEXT_TABLES
         .get(unit_index)
         .and_then(|tables| tables.get(usize::from(requester.bus)))
@@ -389,7 +389,6 @@ fn write_nonpresent_context_template(
     if actual_low != 0 || actual_high != high || actual_high & 1 != 0 {
         return Err(VtdError::TableAllocation);
     }
-    let _ = key;
     Ok(())
 }
 
