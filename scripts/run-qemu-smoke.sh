@@ -120,7 +120,7 @@ required_markers=(
     "[OK] DMA policy: user DMA denied unless device isolation is verified"
     "[OK] VT-d capability and requester-domain self-check: version, address widths, PCI paths, and bounded domain IDs verified"
     "[OK] VT-d hardware discovery:"
-    "[OK] VT-d root/context tables:",
+    "[OK] VT-d root/context tables:"
     "[OK] VT-d per-device domains:"
     "[OK] VMM:"
     "[OK] security hardening:"
