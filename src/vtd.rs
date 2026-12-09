@@ -693,7 +693,10 @@ impl QiDescriptor {
     const ZERO: Self = Self { low: 0, high: 0 };
 }
 
-fn encode_context_invalidation(domain_id: Option<u16>, domain_capacity: u32) -> Result<QiDescriptor, VtdError> {
+fn encode_context_invalidation(
+    domain_id: Option<u16>,
+    domain_capacity: u32,
+) -> Result<QiDescriptor, VtdError> {
     let granularity = match domain_id {
         None => QI_GRANULARITY_GLOBAL,
         Some(id) if id != 0 && u32::from(id) < domain_capacity => QI_GRANULARITY_DOMAIN,
@@ -728,7 +731,10 @@ fn validate_context_invalidation(descriptor: QiDescriptor) -> Result<(), VtdErro
     Ok(())
 }
 
-fn encode_iotlb_invalidation(domain_id: Option<u16>, domain_capacity: u32) -> Result<QiDescriptor, VtdError> {
+fn encode_iotlb_invalidation(
+    domain_id: Option<u16>,
+    domain_capacity: u32,
+) -> Result<QiDescriptor, VtdError> {
     let granularity = match domain_id {
         None => QI_GRANULARITY_GLOBAL,
         Some(id) if id != 0 && u32::from(id) < domain_capacity => QI_GRANULARITY_DOMAIN,
@@ -768,12 +774,12 @@ fn validate_iotlb_invalidation(descriptor: QiDescriptor) -> Result<(), VtdError>
     Ok(())
 }
 
-fn encode_invalidation_wait(status_physical: u64, status_data: u32, address_width: u8) -> Result<QiDescriptor, VtdError> {
-    if status_physical == 0
-        || status_physical & 3 != 0
-        || address_width == 0
-        || address_width > 52
-    {
+fn encode_invalidation_wait(
+    status_physical: u64,
+    status_data: u32,
+    address_width: u8,
+) -> Result<QiDescriptor, VtdError> {
+    if status_physical == 0 || status_physical & 3 != 0 || address_width == 0 || address_width > 52 {
         return Err(VtdError::InvalidQiDescriptor);
     }
     let address_limit = 1_u64
@@ -956,24 +962,43 @@ pub fn self_check() -> bool {
         && core::mem::align_of::<QiDescriptor>() == 16
         && QiDescriptor::ZERO.low == 0
         && QiDescriptor::ZERO.high == 0
-        && encode_context_invalidation(None, 128)
-            == Ok(QiDescriptor { low: 0x11, high: 0 })
+        && encode_context_invalidation(None, 128) == Ok(QiDescriptor { low: 0x11, high: 0 })
         && encode_context_invalidation(Some(7), 128)
-            == Ok(QiDescriptor { low: 0x0007_0021, high: 0 })
+            == Ok(QiDescriptor {
+                low: 0x0007_0021,
+                high: 0,
+            })
         && encode_context_invalidation(Some(0), 128).is_err()
         && encode_context_invalidation(Some(128), 128).is_err()
-        && validate_context_invalidation(QiDescriptor { low: 0x0007_0021 | (1 << 8), high: 0 }).is_err()
-        && encode_iotlb_invalidation(None, 128)
-            == Ok(QiDescriptor { low: 0xd2, high: 0 })
+        && validate_context_invalidation(QiDescriptor {
+            low: 0x0007_0021 | (1 << 8),
+            high: 0,
+        })
+        .is_err()
+        && encode_iotlb_invalidation(None, 128) == Ok(QiDescriptor { low: 0xd2, high: 0 })
         && encode_iotlb_invalidation(Some(7), 128)
-            == Ok(QiDescriptor { low: 0x0007_00e2, high: 0 })
+            == Ok(QiDescriptor {
+                low: 0x0007_00e2,
+                high: 0,
+            })
         && encode_iotlb_invalidation(Some(128), 128).is_err()
-        && validate_iotlb_invalidation(QiDescriptor { low: 0xd2, high: 1 << 11 }).is_err()
+        && validate_iotlb_invalidation(QiDescriptor {
+            low: 0xd2,
+            high: 1 << 11,
+        })
+        .is_err()
         && encode_invalidation_wait(0x4000, 0x1234_5678, 39)
-            == Ok(QiDescriptor { low: 0x1234_5678_0000_0065, high: 0x4000 })
+            == Ok(QiDescriptor {
+                low: 0x1234_5678_0000_0065,
+                high: 0x4000,
+            })
         && encode_invalidation_wait(0x4001, 1, 39).is_err()
         && encode_invalidation_wait(0x8000_0000_0000, 1, 39).is_err()
-        && validate_invalidation_wait(QiDescriptor { low: 0x65 | (1 << 12), high: 0x4000 }).is_err()
+        && validate_invalidation_wait(QiDescriptor {
+            low: 0x65 | (1 << 12),
+            high: 0x4000,
+        })
+        .is_err()
 }
 
 /// Builds inert VT-d root/context tables. Every bus receives a context table,
