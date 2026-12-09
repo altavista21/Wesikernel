@@ -60,7 +60,8 @@ The broker registers bounded PCI identity records, binds initialized AHCI block 
 - Hardware translation remains disabled: no VT-d command/status register is written, no context entry is made present, and no device domain is active. User DMA remains denied; AHCI stays kernel-owned.
 - Remaining DRI-4.3 work: verify hardware-specific second-level page-table formats and prepare the translation root structures.
 - **DRI-4.4.1 implemented:** allocates one page-aligned, zeroed 256-entry QI queue for each VT-d unit that advertises queued invalidation. Queue addresses are checked against the host physical-address width, queue memory is read back, and rollback frees it on initialization failure. No QI register is written and QI remains disabled.
-- Remaining DRI-4.4 work: encode and validate invalidation descriptors, implement bounded queue submission/completion, then add page-granular mappings and teardown/in-flight DMA fencing. Do not enable user DMA until all of these are verified.
+- **DRI-4.4.2 implemented:** adds 16-byte-aligned 128-bit descriptor encoding and reserved-bit validation for global/domain context-cache invalidation, global/domain IOTLB invalidation, and fenced status-write completion. Domain IDs and wait-status physical addresses are range-checked. Page-selective invalidation, descriptor submission, QI register programming, and hardware activation are deliberately excluded; QI remains disabled.
+- Remaining DRI-4.4 work: implement bounded queue submission/completion, then add page-granular mappings and teardown/in-flight DMA fencing. Do not enable user DMA until all of these are verified.
 
 ### DRI-5: AHCI migration
 Expose a narrow block-device protocol to a user-mode AHCI service only after DRI-1 through DRI-4 are complete. Keep controller reset, command-memory ownership, DMA pinning, timeout recovery, and teardown protected by the broker. Retain the current kernel AHCI path as a fallback during bring-up.
