@@ -805,6 +805,49 @@ fn validate_second_level_leaf(entry: u64, host_address_width: u8) -> Result<(), 
     Ok(())
 }
 
+/// Encodes a non-leaf second-level entry pointing to a lower-level table.
+/// Read and write are both enabled here so the leaf entry remains the
+/// authority for the effective DMA permissions.
+fn encode_second_level_table_pointer(
+    physical: u64,
+    host_address_width: u8,
+) -> Result<u64, VtdError> {
+    if !(39..=52).contains(&host_address_width)
+        || physical == 0
+        || physical & PAGE_MASK != 0
+    {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let limit = 1_u64
+        .checked_shl(u32::from(host_address_width))
+        .ok_or(VtdError::InvalidSecondLevelEntry)?;
+    if physical >= limit {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let entry = physical | SECOND_LEVEL_PERMISSION_MASK;
+    validate_second_level_table_pointer(entry, host_address_width)?;
+    Ok(entry)
+}
+
+fn validate_second_level_table_pointer(
+    entry: u64,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
+    if !(39..=52).contains(&host_address_width) {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let limit = 1_u64
+        .checked_shl(u32::from(host_address_width))
+        .ok_or(VtdError::InvalidSecondLevelEntry)?;
+    let address_mask = (limit - 1) & !PAGE_MASK;
+    if entry & !(address_mask | SECOND_LEVEL_PERMISSION_MASK) != 0
+        || entry & SECOND_LEVEL_PERMISSION_MASK != SECOND_LEVEL_PERMISSION_MASK
+    {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    Ok(())
+}
+
 fn second_level_page_walk_levels(address_width: u8) -> Result<u8, VtdError> {
     match address_width {
         1 => Ok(3),
@@ -1460,6 +1503,13 @@ pub fn self_check() -> bool {
         && encode_second_level_leaf(0x1000, 48, false, false).is_err()
         && validate_second_level_leaf(0x1003, 48).is_ok()
         && validate_second_level_leaf(0x1007, 48).is_err()
+        && encode_second_level_table_pointer(0x4000, 48) == Ok(0x4003)
+        && encode_second_level_table_pointer(0, 48).is_err()
+        && encode_second_level_table_pointer(0x4001, 48).is_err()
+        && encode_second_level_table_pointer(0x1_0000_0000_0000, 48).is_err()
+        && validate_second_level_table_pointer(0x4003, 48).is_ok()
+        && validate_second_level_table_pointer(0x4001, 48).is_err()
+        && validate_second_level_table_pointer(0x4007, 48).is_err()
         && validate_second_level_leaf(0x1000, 48).is_err()
         && validate_second_level_leaf(0x1_0000_0000_1001, 48).is_err()
         && second_level_page_walk_levels(0).is_err()
