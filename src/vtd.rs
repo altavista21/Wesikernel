@@ -805,6 +805,10 @@ pub fn self_check() -> bool {
         && encode_nonpresent_context_high(7, 2) == Ok(0x0002_0007)
         && encode_nonpresent_context_high(0, 0).is_err()
         && encode_nonpresent_context_high(7, 5).is_err()
+        && validate_qi_queue_address(0x1000, 39) == Ok(0x1000)
+        && validate_qi_queue_address(0, 39).is_err()
+        && validate_qi_queue_address(0x1001, 39).is_err()
+        && validate_qi_queue_address(0x8000_0000_0000, 39).is_err()
 }
 
 /// Builds inert VT-d root/context tables. Every bus receives a context table,
