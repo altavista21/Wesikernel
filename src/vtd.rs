@@ -392,7 +392,7 @@ fn write_nonpresent_context_template(
             ptr::read_volatile(high_entry),
         )
     };
-    if actual_low != 0 || actual_high != high || actual_high & 1 != 0 {
+    if actual_low != 0 || actual_high != high {
         return Err(VtdError::ContextTemplateMismatch);
     }
     Ok(())
