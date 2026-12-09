@@ -1327,9 +1327,10 @@ pub fn self_check() -> bool {
         && {
             let mut cursor = QiQueueCursor::EMPTY;
             let descriptor = encode_context_invalidation(None, 128).unwrap_or(QiDescriptor::ZERO);
-            let failed_stage = enqueue_qi_descriptor(&mut cursor, descriptor, |_slot, _descriptor| {
-                Err(VtdError::InvalidQiDescriptor)
-            });
+            let failed_stage =
+                enqueue_qi_descriptor(&mut cursor, descriptor, |_slot, _descriptor| {
+                    Err(VtdError::InvalidQiDescriptor)
+                });
             failed_stage == Err(VtdError::InvalidQiDescriptor)
                 && cursor.tail == 0
                 && cursor.pending() == 0
