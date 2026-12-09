@@ -444,7 +444,7 @@ pub fn self_check() -> bool {
         start_bus: 0,
         segment: 0,
         remapping_unit_index: 0,
-        path: [crate::acpi::DmarPciPath::EMPTY; crate::acpi::MAX_DMAR_PCI_PATH],
+        path: [crate::acpi::DmarPciPath { device: 0, function: 0 }; crate::acpi::MAX_DMAR_PCI_PATH],
         path_count: 2,
     };
     scope.path[0] = crate::acpi::DmarPciPath {
@@ -480,7 +480,7 @@ pub fn self_check() -> bool {
         match (address.bus, address.device, address.function, offset) {
             (0, 1, 0, 0) => Some(0x1234_5678),
             (0, 1, 0, 8) => Some(0x0604_0000),
-            (0, 1, 0, 0x18) => Some(0x0003_0200),
+            (0, 1, 0, 0x18) => Some(0x0002_0201),
             _ => None,
         }
     });
