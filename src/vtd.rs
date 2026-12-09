@@ -447,7 +447,9 @@ fn write_nonpresent_context_template(
     }
     let context_virtual = crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
         .map_err(VtdError::Hhdm)? as *mut u64;
-    let entry_index = usize::from(requester.device) * 8 + usize::from(requester.function);    let high = encode_nonpresent_context_high(domain_id, address_width)?;    let low_entry = unsafe { context_virtual.add(entry_index * 2) };
+    let entry_index = usize::from(requester.device) * 8 + usize::from(requester.function);
+    let high = encode_nonpresent_context_high(domain_id, address_width)?;
+    let low_entry = unsafe { context_virtual.add(entry_index * 2) };
     let high_entry = unsafe { context_virtual.add(entry_index * 2 + 1) };
 
     // SAFETY: The context page is exclusively owned by this VT-d unit and Present stays zero.
@@ -1394,8 +1396,10 @@ pub fn self_check() -> bool {
     first == Ok(1)
         && duplicate == Ok(1)
         && second == Ok(2)
-        && same_device_other_function == Ok(3)        && exhausted == Err(VtdError::DomainRegistryFull)
-        && second_level_page_walk_levels(0).is_err()        && second_level_page_walk_levels(1) == Ok(3)
+        && same_device_other_function == Ok(3)
+        && exhausted == Err(VtdError::DomainRegistryFull)
+        && second_level_page_walk_levels(0).is_err()
+        && second_level_page_walk_levels(1) == Ok(3)
         && second_level_page_walk_levels(2) == Ok(4)
         && second_level_page_walk_levels(3) == Ok(5)
         && second_level_page_walk_levels(4).is_err()
