@@ -872,6 +872,22 @@ fn second_level_table_index(
     Ok(((io_virtual_address >> shift) & 0x1ff) as usize)
 }
 
+/// Resolves an IOVA into page-table indices ordered from root to leaf.
+/// Unused entries in the fixed-size array remain zero.
+fn second_level_table_path(
+    io_virtual_address: u64,
+    address_width: u8,
+) -> Result<([usize; 5], u8), VtdError> {
+    let levels = second_level_page_walk_levels(address_width)?;
+    let mut indices = [0_usize; 5];
+    for depth in 0..levels {
+        let level_from_leaf = levels - depth;
+        indices[usize::from(depth)] =
+            second_level_table_index(io_virtual_address, address_width, level_from_leaf)?;
+    }
+    Ok((indices, levels))
+}
+
 fn prepare_second_level_root(
     unit_index: usize,
     domain_id: u16,
@@ -1539,6 +1555,12 @@ pub fn self_check() -> bool {
         && second_level_table_index(0x0000_1234_5678_9000, 2, 5).is_err()
         && second_level_table_index(0x0000_1234_5678_9000, 3, 5) == Ok(0)
         && second_level_table_index(0x0200_0000_0000_0000, 3, 1).is_err()
+        && second_level_table_path(0x0000_1234_5678_9000, 2)
+            == Ok(([36, 209, 179, 393, 0], 4))
+        && second_level_table_path(0x0000_1234_5678_9000, 3)
+            == Ok(([0, 36, 209, 179, 393], 5))
+        && second_level_table_path(0x0200_0000_0000_0000, 3).is_err()
+        && second_level_table_path(0, 0).is_err()
         && second_level_table_index(0, 1, 0).is_err()
         && second_level_table_index(0, 1, 4).is_err()
         && select_second_level_aw(&decoded, 39).is_err()
