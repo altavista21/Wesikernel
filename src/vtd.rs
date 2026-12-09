@@ -24,8 +24,7 @@ static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
     [const { [const { AtomicU64::new(0) }; 256] }; crate::acpi::MAX_DMAR_UNITS];
 const MAX_DEVICE_DOMAINS: usize = 64;
 static VTD_DEVICE_DOMAINS: [[AtomicU64; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] =
-    [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] };
-        crate::acpi::MAX_DMAR_UNITS];
+    [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] }; crate::acpi::MAX_DMAR_UNITS];
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -457,7 +456,10 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) {
             continue;
         }
         let unit_index = usize::from(scope.remapping_unit_index);
-        let Some(unit) = summary.units.get_mut(unit_index).filter(|_| unit_index < summary.unit_count)
+        let Some(unit) = summary
+            .units
+            .get_mut(unit_index)
+            .filter(|_| unit_index < summary.unit_count)
         else {
             continue;
         };
@@ -479,7 +481,12 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) {
             }
         }
     }
-    for (unit_index, unit) in summary.units.iter_mut().take(summary.unit_count).enumerate() {
+    for (unit_index, unit) in summary
+        .units
+        .iter_mut()
+        .take(summary.unit_count)
+        .enumerate()
+    {
         unit.endpoint_domain_count = VTD_DEVICE_DOMAINS[unit_index]
             .iter()
             .filter(|record| record.load(Ordering::Acquire) != 0)
