@@ -157,9 +157,15 @@ pub fn validate_mmio_range(physical_base: u64, length: u64) -> Result<(), Memory
     let range_end = physical_base
         .checked_add(length)
         .ok_or(MemoryMapError::RangeOverflow)?;
-    let count = entry_count()?;
+    let (count, entries) = memory_map_entries()?;
     for index in 0..count {
-        let region = entry(index)?;
+        // SAFETY: The Limine response declares an array of count entry pointers.
+        let region_ptr = unsafe { entries.add(index as usize).read_volatile() };
+        if region_ptr.is_null() {
+            return Err(MemoryMapError::NullEntry);
+        }
+        // SAFETY: Each non-null pointer references a Limine memory-map entry.
+        let region = unsafe { region_ptr.read_volatile() };
         if region.length == 0 {
             return Err(MemoryMapError::EmptyRegion);
         }
