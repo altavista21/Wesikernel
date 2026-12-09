@@ -711,6 +711,7 @@ fn encode_context_invalidation(domain_id: Option<u16>, domain_capacity: u32) -> 
 fn validate_context_invalidation(descriptor: QiDescriptor) -> Result<(), VtdError> {
     if descriptor.high != 0
         || descriptor.low & QI_CONTEXT_RESERVED_LOW != 0
+        || descriptor.low & (0x7 << 9) != 0
         || descriptor.low & 0xf != QI_DESC_TYPE_CONTEXT
         || descriptor.low & (3 << 4) == 0
         || descriptor.low & (3 << 4) == (3 << 4)
@@ -749,6 +750,7 @@ fn encode_iotlb_invalidation(domain_id: Option<u16>, domain_capacity: u32) -> Re
 fn validate_iotlb_invalidation(descriptor: QiDescriptor) -> Result<(), VtdError> {
     if descriptor.low & QI_IOTLB_RESERVED_LOW != 0
         || descriptor.high & QI_IOTLB_RESERVED_HIGH != 0
+        || descriptor.low & (0x7 << 9) != 0
         || descriptor.low & 0xf != QI_DESC_TYPE_IOTLB
     {
         return Err(VtdError::InvalidQiDescriptor);
@@ -794,6 +796,7 @@ fn encode_invalidation_wait(status_physical: u64, status_data: u32, address_widt
 fn validate_invalidation_wait(descriptor: QiDescriptor) -> Result<(), VtdError> {
     if descriptor.low & QI_WAIT_RESERVED_LOW != 0
         || descriptor.high & QI_WAIT_RESERVED_HIGH != 0
+        || descriptor.low & (0x7 << 9) != 0
         || descriptor.low & 0xf != QI_DESC_TYPE_WAIT
         || descriptor.low & QI_WAIT_STATUS_WRITE == 0
         || descriptor.low & QI_WAIT_FENCE == 0
