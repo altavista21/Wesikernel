@@ -534,13 +534,11 @@ fn stage_qi_software_descriptors(summary: &mut VtdSummary) -> Result<(), VtdErro
         let context = encode_context_invalidation(None, domain_capacity)?;
         let iotlb = encode_iotlb_invalidation(None, domain_capacity)?;
         let mut cursor = QiQueueCursor::EMPTY;
-        enqueue_qi_descriptor(&mut cursor, context, |slot, descriptor| {
+        let descriptors = [context, iotlb];
+        let staged = enqueue_qi_batch(&mut cursor, &descriptors, |slot, descriptor| {
             stage_qi_descriptor(queue_physical, slot, descriptor)
         })?;
-        enqueue_qi_descriptor(&mut cursor, iotlb, |slot, descriptor| {
-            stage_qi_descriptor(queue_physical, slot, descriptor)
-        })?;
-        if cursor.pending() != 2 {
+        if staged != descriptors.len() || cursor.pending() != descriptors.len() {
             return Err(VtdError::InvalidQiDescriptor);
         }
         summary.units[unit_index].qi_descriptor_staging_verified = true;
@@ -1059,6 +1057,34 @@ where
     Ok(slot)
 }
 
+/// Stages a complete descriptor batch as one software transaction. If any
+/// descriptor fails validation or read-back, the cursor is restored so no
+/// partial batch can later be published by its caller.
+fn enqueue_qi_batch<F>(
+    cursor: &mut QiQueueCursor,
+    descriptors: &[QiDescriptor],
+    mut stage: F,
+) -> Result<usize, VtdError>
+where
+    F: FnMut(usize, QiDescriptor) -> Result<(), VtdError>,
+{
+    if descriptors.is_empty() {
+        return Err(VtdError::QiQueueEmpty);
+    }
+    let original_tail = cursor.tail;
+    let mut staged = 0;
+    for descriptor in descriptors.iter().copied() {
+        match enqueue_qi_descriptor(cursor, descriptor, |slot, value| stage(slot, value)) {
+            Ok(_) => staged += 1,
+            Err(error) => {
+                cursor.tail = original_tail;
+                return Err(error);
+            }
+        }
+    }
+    Ok(staged)
+}
+
 fn stage_qi_descriptor(
     queue_physical: u64,
     slot: usize,
@@ -1334,6 +1360,42 @@ pub fn self_check() -> bool {
             failed_stage == Err(VtdError::InvalidQiDescriptor)
                 && cursor.tail == 0
                 && cursor.pending() == 0
+        }
+        && {
+            let context = encode_context_invalidation(None, 128).unwrap_or(QiDescriptor::ZERO);
+            let iotlb = encode_iotlb_invalidation(None, 128).unwrap_or(QiDescriptor::ZERO);
+            let mut cursor = QiQueueCursor::EMPTY;
+            let mut stage_count = 0;
+            let successful = enqueue_qi_batch(&mut cursor, &[context, iotlb], |_slot, _value| {
+                stage_count += 1;
+                Ok(())
+            });
+            let success_verified = successful == Ok(2)
+                && stage_count == 2
+                && cursor.pending() == 2
+                && cursor.tail == 2;
+            let mut rollback_cursor = QiQueueCursor::EMPTY;
+            let mut attempts = 0;
+            let failed = enqueue_qi_batch(
+                &mut rollback_cursor,
+                &[context, iotlb],
+                |_slot, _value| {
+                    attempts += 1;
+                    if attempts == 2 {
+                        Err(VtdError::InvalidQiDescriptor)
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            let rollback_verified = failed == Err(VtdError::InvalidQiDescriptor)
+                && attempts == 2
+                && rollback_cursor.head == 0
+                && rollback_cursor.tail == 0
+                && rollback_cursor.pending() == 0;
+            let empty_batch_rejected =
+                enqueue_qi_batch(&mut cursor, &[], |_slot, _value| Ok(())).is_err();
+            success_verified && rollback_verified && empty_batch_rejected
         }
         && {
             let mut queue = QiQueueCursor::EMPTY;
