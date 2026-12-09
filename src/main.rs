@@ -402,7 +402,7 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
     let _ = serial::write_line(
-        "[OK] VT-d capability parser: version, domains, SAGAW, MGAW, and ECAP verified",
+        "[OK] VT-d capability and requester-domain self-check: version, address widths, PCI paths, and bounded domain IDs verified",
     );
 
     match security::initialize() {
@@ -451,11 +451,29 @@ pub extern "C" fn _start() -> ! {
                     unit.fault_status
                 );
             }
+            let endpoint_domains: usize = summary
+                .units
+                .iter()
+                .take(summary.unit_count)
+                .map(|unit| unit.endpoint_domain_count)
+                .sum();
+            let unresolved_scopes: usize = summary
+                .units
+                .iter()
+                .take(summary.unit_count)
+                .map(|unit| unit.unresolved_endpoint_scope_count)
+                .sum();
             let _ = writeln!(
                 serial::SerialWriter,
                 "[OK] VT-d root/context tables: {} root table(s), {} context tables per unit, all device contexts non-present",
                 summary.unit_count,
                 summary.units[0].context_table_count
+            );
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] VT-d per-device domains: {} endpoint domain ID(s) reserved, {} unresolved endpoint scope(s); contexts remain non-present",
+                endpoint_domains,
+                unresolved_scopes
             );
         }
         Ok(None) => {
