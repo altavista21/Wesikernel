@@ -393,10 +393,10 @@ fn select_second_level_aw(
 }
 
 fn encode_nonpresent_context_high(domain_id: u16, address_width: u8) -> Result<u64, VtdError> {
-    if domain_id == 0 || address_width > 4 {
+    if domain_id == 0 || !(1..=3).contains(&address_width) {
         return Err(VtdError::InvalidCapabilities);
     }
-    Ok(u64::from(domain_id) | (u64::from(address_width) << 16))
+    Ok((u64::from(domain_id) << 8) | u64::from(address_width))
 }
 
 fn requester_key(requester: PciRequesterId) -> Result<u64, VtdError> {
@@ -1092,10 +1092,11 @@ pub fn self_check() -> bool {
         && second_level_page_walk_levels(4).is_err()
         && select_second_level_aw(&decoded, 39).is_err()
         && select_second_level_aw(&decoded, 48) == Ok(2)
-        && encode_nonpresent_context_high(7, 0) == Ok(7)
-        && encode_nonpresent_context_high(7, 2) == Ok(0x0002_0007)
-        && encode_nonpresent_context_high(0, 0).is_err()
-        && encode_nonpresent_context_high(7, 5).is_err()
+        && encode_nonpresent_context_high(7, 1) == Ok(0x701)
+        && encode_nonpresent_context_high(7, 2) == Ok(0x702)
+        && encode_nonpresent_context_high(0, 2).is_err()
+        && encode_nonpresent_context_high(7, 0).is_err()
+        && encode_nonpresent_context_high(7, 4).is_err()
         && validate_qi_queue_address(0x1000, 39) == Ok(0x1000)
         && validate_qi_queue_address(0, 39).is_err()
         && validate_qi_queue_address(0x1001, 39).is_err()
