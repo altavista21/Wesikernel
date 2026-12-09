@@ -30,6 +30,8 @@ static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
     [const { [const { AtomicU64::new(0) }; 256] }; crate::acpi::MAX_DMAR_UNITS];
 const MAX_DEVICE_DOMAINS: usize = 64;
 const QI_QUEUE_ENTRIES: usize = 256;
+const QI_COMPLETION_STATUS_DATA: u32 = 0x5149_0001;
+const QI_COMPLETION_STATUS_PENDING: u32 = !QI_COMPLETION_STATUS_DATA;
 static VTD_DEVICE_DOMAINS: [[AtomicU64; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] =
     [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_QI_QUEUES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
@@ -122,6 +124,7 @@ pub struct VtdUnitInfo {
     pub second_level_aw: u8,
     pub qi_queue_physical: u64,
     pub qi_queue_entries: usize,
+    pub qi_completion_physical: u64,
     pub qi_hardware_head: u64,
     pub qi_hardware_tail: u64,
     pub qi_hardware_address: u64,
@@ -152,6 +155,7 @@ impl VtdUnitInfo {
         second_level_aw: 0,
         qi_queue_physical: 0,
         qi_queue_entries: 0,
+        qi_completion_physical: 0,
         qi_hardware_head: 0,
         qi_hardware_tail: 0,
         qi_hardware_address: 0,
@@ -385,6 +389,7 @@ fn map_and_read_unit(
         second_level_aw,
         qi_queue_physical: 0,
         qi_queue_entries: 0,
+        qi_completion_physical: 0,
         qi_hardware_head,
         qi_hardware_tail,
         qi_hardware_address,
@@ -447,8 +452,7 @@ fn write_nonpresent_context_template(
 
     // SAFETY: The context page is exclusively owned by this VT-d unit and Present stays zero.
     unsafe {
-        ptr::write_volatile(low_entry, 0);
-        ptr::write_volatile(high_entry, high);
+        ptr::write_volatile(low_entry, 0);        ptr::write_volatile(high_entry, high);
     }
 
     // SAFETY: Read back the same exclusively owned, non-present context entry.
@@ -534,8 +538,13 @@ fn stage_qi_software_descriptors(summary: &mut VtdSummary) -> Result<(), VtdErro
         let domain_capacity = summary.units[unit_index].capabilities.domain_count;
         let context = encode_context_invalidation(None, domain_capacity)?;
         let iotlb = encode_iotlb_invalidation(None, domain_capacity)?;
+        let completion = encode_invalidation_wait(
+            summary.units[unit_index].qi_completion_physical,
+            QI_COMPLETION_STATUS_DATA,
+            summary.units[unit_index].capabilities.maximum_guest_address_width,
+        )?;
         let mut cursor = QiQueueCursor::EMPTY;
-        let descriptors = [context, iotlb];
+        let descriptors = [context, iotlb, completion];
         let staged = enqueue_qi_batch(
             &mut cursor,
             &descriptors,
@@ -675,21 +684,64 @@ fn validate_qi_queue_address(physical: u64, address_width: u8) -> Result<u64, Vt
 
 fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result<(), VtdError> {
     let address_width = host_address_width.min(52);
+    let address_limit = 1_u64
+        .checked_shl(u32::from(address_width))
+        .ok_or(VtdError::TableAddressWidth)?;
     for unit_index in 0..summary.unit_count {
         if !summary.units[unit_index].capabilities.queued_invalidation {
             continue;
         }
-        let physical = crate::pmm::allocate_zeroed_frame_below(
-            1_u64
-                .checked_shl(u32::from(address_width))
-                .ok_or(VtdError::TableAddressWidth)?,
-        )
-        .map_err(VtdError::Pmm)?
-        .ok_or(VtdError::TableAllocation)?;
-        validate_qi_queue_address(physical, address_width)?;
-        VTD_QI_QUEUES[unit_index].store(physical, Ordering::Release);
-        summary.units[unit_index].qi_queue_physical = physical;
+        let queue_physical = crate::pmm::allocate_zeroed_frame_below(address_limit)
+            .map_err(VtdError::Pmm)?
+            .ok_or(VtdError::TableAllocation)?;
+        if let Err(error) = validate_qi_queue_address(queue_physical, address_width) {
+            let _ = crate::pmm::free_frame(queue_physical);
+            return Err(error);
+        }
+
+        let completion_physical = match crate::pmm::allocate_zeroed_frame_below(address_limit) {
+            Ok(Some(physical)) => physical,
+            Ok(None) => {
+                let _ = crate::pmm::free_frame(queue_physical);
+                return Err(VtdError::TableAllocation);
+            }
+            Err(error) => {
+                let _ = crate::pmm::free_frame(queue_physical);
+                return Err(VtdError::Pmm(error));
+            }
+        };
+        if let Err(error) = validate_qi_queue_address(completion_physical, address_width) {
+            let _ = crate::pmm::free_frame(completion_physical);
+            let _ = crate::pmm::free_frame(queue_physical);
+            return Err(error);
+        }
+
+        let completion_virtual =
+            match crate::hhdm::physical_range_to_virtual(completion_physical, PAGE_SIZE) {
+                Ok(address) => address as *mut u32,
+                Err(error) => {
+                    let _ = crate::pmm::free_frame(completion_physical);
+                    let _ = crate::pmm::free_frame(queue_physical);
+                    return Err(VtdError::Hhdm(error));
+                }
+            };
+        // SAFETY: The freshly allocated completion page is exclusively owned by
+        // this VT-d unit and is not visible to hardware while QI remains disabled.
+        unsafe {
+            ptr::write_volatile(completion_virtual, QI_COMPLETION_STATUS_PENDING);
+            core::sync::atomic::fence(Ordering::Release);
+        }
+        // SAFETY: Read back the status word in the exclusively owned page.
+        if unsafe { ptr::read_volatile(completion_virtual) } != QI_COMPLETION_STATUS_PENDING {
+            let _ = crate::pmm::free_frame(completion_physical);
+            let _ = crate::pmm::free_frame(queue_physical);
+            return Err(VtdError::TableAllocation);
+        }
+
+        VTD_QI_QUEUES[unit_index].store(queue_physical, Ordering::Release);
+        summary.units[unit_index].qi_queue_physical = queue_physical;
         summary.units[unit_index].qi_queue_entries = QI_QUEUE_ENTRIES;
+        summary.units[unit_index].qi_completion_physical = completion_physical;
     }
     Ok(())
 }
@@ -897,8 +949,7 @@ fn encode_context_invalidation(
 fn validate_context_invalidation(descriptor: QiDescriptor) -> Result<(), VtdError> {
     if descriptor.high != 0
         || descriptor.low & QI_CONTEXT_RESERVED_LOW != 0
-        || descriptor.low & (0x7 << 9) != 0
-        || descriptor.low & 0xf != QI_DESC_TYPE_CONTEXT
+        || descriptor.low & (0x7 << 9) != 0        || descriptor.low & 0xf != QI_DESC_TYPE_CONTEXT
         || descriptor.low & (3 << 4) == 0
         || descriptor.low & (3 << 4) == (3 << 4)
     {
@@ -1347,8 +1398,7 @@ pub fn self_check() -> bool {
         && core::mem::size_of::<QiDescriptor>() == 16
         && core::mem::align_of::<QiDescriptor>() == 16
         && QiDescriptor::ZERO.low == 0
-        && QiDescriptor::ZERO.high == 0
-        && encode_context_invalidation(None, 128) == Ok(QiDescriptor { low: 0x11, high: 0 })
+        && QiDescriptor::ZERO.high == 0        && encode_context_invalidation(None, 128) == Ok(QiDescriptor { low: 0x11, high: 0 })
         && encode_context_invalidation(Some(7), 128)
             == Ok(QiDescriptor {
                 low: 0x0007_0021,
@@ -1612,7 +1662,18 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
                 || queue != unit.qi_queue_physical
                 || unit.qi_queue_entries != QI_QUEUE_ENTRIES
                 || validate_qi_queue_address(queue, 52).is_err()
+                || unit.qi_completion_physical == 0
+                || validate_qi_queue_address(unit.qi_completion_physical, 52).is_err()
             {
+                return Err(VtdError::TableAllocation);
+            }
+            let completion_virtual = crate::hhdm::physical_range_to_virtual(
+                unit.qi_completion_physical,
+                PAGE_SIZE,
+            )
+            .map_err(VtdError::Hhdm)? as *const u32;
+            // SAFETY: The completion page is software-owned and QI is disabled.
+            if unsafe { ptr::read_volatile(completion_virtual) } != QI_COMPLETION_STATUS_PENDING {
                 return Err(VtdError::TableAllocation);
             }
             let queue_virtual = crate::hhdm::physical_range_to_virtual(queue, PAGE_SIZE)
@@ -1623,7 +1684,10 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
                     return Err(VtdError::TableAllocation);
                 }
             }
-        } else if unit.qi_queue_physical != 0 || unit.qi_queue_entries != 0 {
+        } else if unit.qi_queue_physical != 0
+            || unit.qi_queue_entries != 0
+            || unit.qi_completion_physical != 0
+        {
             return Err(VtdError::TableAllocation);
         }
     }
@@ -1643,6 +1707,9 @@ fn rollback_translation_tables(summary: &VtdSummary) {
         let qi_queue = VTD_QI_QUEUES[unit_index].swap(0, Ordering::AcqRel);
         if qi_queue != 0 {
             let _ = crate::pmm::free_frame(qi_queue);
+        }
+        if unit.qi_completion_physical != 0 {
+            let _ = crate::pmm::free_frame(unit.qi_completion_physical);
         }
         for bus in 0..unit.context_table_count.min(256) {
             let context = VTD_CONTEXT_TABLES[unit_index][bus].swap(0, Ordering::AcqRel);
