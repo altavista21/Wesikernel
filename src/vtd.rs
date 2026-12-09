@@ -452,7 +452,8 @@ fn write_nonpresent_context_template(
 
     // SAFETY: The context page is exclusively owned by this VT-d unit and Present stays zero.
     unsafe {
-        ptr::write_volatile(low_entry, 0);        ptr::write_volatile(high_entry, high);
+        ptr::write_volatile(low_entry, 0);
+        ptr::write_volatile(high_entry, high);
     }
 
     // SAFETY: Read back the same exclusively owned, non-present context entry.
@@ -541,7 +542,9 @@ fn stage_qi_software_descriptors(summary: &mut VtdSummary) -> Result<(), VtdErro
         let completion = encode_invalidation_wait(
             summary.units[unit_index].qi_completion_physical,
             QI_COMPLETION_STATUS_DATA,
-            summary.units[unit_index].capabilities.maximum_guest_address_width,
+            summary.units[unit_index]
+                .capabilities
+                .maximum_guest_address_width,
         )?;
         let mut cursor = QiQueueCursor::EMPTY;
         let descriptors = [context, iotlb, completion];
@@ -949,7 +952,8 @@ fn encode_context_invalidation(
 fn validate_context_invalidation(descriptor: QiDescriptor) -> Result<(), VtdError> {
     if descriptor.high != 0
         || descriptor.low & QI_CONTEXT_RESERVED_LOW != 0
-        || descriptor.low & (0x7 << 9) != 0        || descriptor.low & 0xf != QI_DESC_TYPE_CONTEXT
+        || descriptor.low & (0x7 << 9) != 0
+        || descriptor.low & 0xf != QI_DESC_TYPE_CONTEXT
         || descriptor.low & (3 << 4) == 0
         || descriptor.low & (3 << 4) == (3 << 4)
     {
@@ -1398,7 +1402,8 @@ pub fn self_check() -> bool {
         && core::mem::size_of::<QiDescriptor>() == 16
         && core::mem::align_of::<QiDescriptor>() == 16
         && QiDescriptor::ZERO.low == 0
-        && QiDescriptor::ZERO.high == 0        && encode_context_invalidation(None, 128) == Ok(QiDescriptor { low: 0x11, high: 0 })
+        && QiDescriptor::ZERO.high == 0
+        && encode_context_invalidation(None, 128) == Ok(QiDescriptor { low: 0x11, high: 0 })
         && encode_context_invalidation(Some(7), 128)
             == Ok(QiDescriptor {
                 low: 0x0007_0021,
@@ -1667,11 +1672,9 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
             {
                 return Err(VtdError::TableAllocation);
             }
-            let completion_virtual = crate::hhdm::physical_range_to_virtual(
-                unit.qi_completion_physical,
-                PAGE_SIZE,
-            )
-            .map_err(VtdError::Hhdm)? as *const u32;
+            let completion_virtual =
+                crate::hhdm::physical_range_to_virtual(unit.qi_completion_physical, PAGE_SIZE)
+                    .map_err(VtdError::Hhdm)? as *const u32;
             // SAFETY: The completion page is software-owned and QI is disabled.
             if unsafe { ptr::read_volatile(completion_virtual) } != QI_COMPLETION_STATUS_PENDING {
                 return Err(VtdError::TableAllocation);
