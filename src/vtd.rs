@@ -1056,7 +1056,10 @@ pub fn self_check() -> bool {
             }
             let full_rejected = full_queue.reserve_slot() == Err(VtdError::QiQueueFull);
             let wrapped_slot = {
-                let mut wrapped = QiQueueCursor { head: 255, tail: 255 };
+                let mut wrapped = QiQueueCursor {
+                    head: 255,
+                    tail: 255,
+                };
                 let reserved = wrapped.reserve_slot();
                 let completed = wrapped.complete_one();
                 reserved == Ok(255) && completed == Ok(255) && wrapped.pending() == 0
