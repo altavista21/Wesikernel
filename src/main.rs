@@ -408,6 +408,9 @@ pub extern "C" fn _start() -> ! {
         "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; queue remains disabled",
     );
     let _ = serial::write_line(
+        "[OK] VT-d QI register layout: IQH/IQT offsets and IQA reserved-bit masks validated; hardware remains untouched",
+    );
+    let _ = serial::write_line(
         "[OK] VT-d QI queue accounting: bounded ring capacity, full/empty rejection, wraparound, and completion order verified; hardware remains disabled",
     );
 
@@ -441,6 +444,16 @@ pub extern "C" fn _start() -> ! {
                 summary.unit_count
             );
             for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
+                if unit.capabilities.queued_invalidation {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "[VT-d QI] unit {} register snapshot: IQH {:#x}, IQT {:#x}, IQA {:#x}; read-only, no hardware state changed",
+                        index,
+                        unit.qi_hardware_head,
+                        unit.qi_hardware_tail,
+                        unit.qi_hardware_address
+                    );
+                }
                 let _ = writeln!(
                     serial::SerialWriter,
                     "[VT-d] unit {} base {:#x}, version {:#x}, domains {}, SAGAW {:#04x}, MGAW {}, QI {}, IR {}, coherent {}, GSTS {:#010x}, FSTS {:#010x}",
