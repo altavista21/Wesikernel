@@ -69,9 +69,7 @@ static mut LIMINE_SMP_REQUEST: LimineSmpRequest = LimineSmpRequest {
 
 fn limine_smp_response() -> Option<*mut LimineSmpResponse> {
     // SAFETY: Limine populates this request response before entering the BSP.
-    let response = unsafe {
-        core::ptr::addr_of!(LIMINE_SMP_REQUEST.response).read_volatile()
-    };
+    let response = unsafe { core::ptr::addr_of!(LIMINE_SMP_REQUEST.response).read_volatile() };
     if response.is_null() {
         None
     } else {
@@ -117,7 +115,6 @@ extern "C" fn limine_application_processor_entry(info: *mut LimineSmpInfo) -> ! 
         None => halt_application_processor(),
     }
 }
-
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -782,7 +779,10 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
         .map_err(|_| SmpError::InvalidStateTransition)?;
 
     // SAFETY: Limine specifies a release atomic store as the AP release operation.
-    goto_address.store(limine_application_processor_entry as usize, Ordering::Release);
+    goto_address.store(
+        limine_application_processor_entry as usize,
+        Ordering::Release,
+    );
 
     let result = (|| {
         for _ in 0..ONLINE_TIMEOUT_INTERVALS {
