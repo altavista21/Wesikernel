@@ -1442,13 +1442,8 @@ pub fn self_check() -> bool {
                 && rollback_cursor.head == 0
                 && rollback_cursor.tail == 0
                 && rollback_cursor.pending() == 0;
-            let empty_batch_rejected = enqueue_qi_batch(
-                &mut cursor,
-                &[],
-                |_slot, _value| Ok(()),
-                |_slot| Ok(()),
-            )
-            .is_err();
+            let empty_batch_rejected =
+                enqueue_qi_batch(&mut cursor, &[], |_slot, _value| Ok(()), |_slot| Ok(())).is_err();
             success_verified && rollback_verified && empty_batch_rejected
         }
         && {
