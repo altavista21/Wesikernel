@@ -30,6 +30,23 @@ pub fn root_table_physical(unit_index: usize) -> Option<u64> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PciRequesterId {
+    pub segment: u16,
+    pub bus: u8,
+    pub device: u8,
+    pub function: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DmarScopeResolveError {
+    UnsupportedSegment,
+    InvalidPath,
+    MissingFunction,
+    InvalidBridge,
+    InvalidBusNumbers,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VtdError {
     AlreadyInitialized,
     MissingPat,
@@ -309,7 +326,82 @@ fn decode_capabilities(
     })
 }
 
-/// Pure parser regression test for representative VT-d capability registers.
+/// Resolves an ACPI DMAR PCI endpoint or sub-hierarchy scope to its final BDF.
+/// PCI configuration mechanism #1 supports segment zero only.
+pub fn resolve_device_scope(
+    scope: &crate::acpi::DmarDeviceScope,
+) -> Result<Option<PciRequesterId>, DmarScopeResolveError> {
+    resolve_device_scope_with(scope, crate::pci::read_config)
+}
+
+fn resolve_device_scope_with<F>(
+    scope: &crate::acpi::DmarDeviceScope,
+    mut read_config: F,
+) -> Result<Option<PciRequesterId>, DmarScopeResolveError>
+where
+    F: FnMut(crate::pci::PciAddress, u8) -> Option<u32>,
+{
+    if scope.scope_type != 1 && scope.scope_type != 2 {
+        return Ok(None);
+    }
+    if scope.segment != 0 {
+        return Err(DmarScopeResolveError::UnsupportedSegment);
+    }
+    let path_count = usize::from(scope.path_count);
+    if path_count == 0 || path_count > scope.path.len() {
+        return Err(DmarScopeResolveError::InvalidPath);
+    }
+
+    let mut bus = scope.start_bus;
+    let mut requester = PciRequesterId {
+        segment: scope.segment,
+        bus,
+        device: 0,
+        function: 0,
+    };
+
+    for (index, path) in scope.path.iter().take(path_count).enumerate() {
+        let address = crate::pci::PciAddress {
+            bus,
+            device: path.device,
+            function: path.function,
+        };
+        let identity = read_config(address, 0).ok_or(DmarScopeResolveError::MissingFunction)?;
+        if identity as u16 == 0xffff || identity as u16 == 0 {
+            return Err(DmarScopeResolveError::MissingFunction);
+        }
+
+        requester = PciRequesterId {
+            segment: scope.segment,
+            bus,
+            device: path.device,
+            function: path.function,
+        };
+
+        if index + 1 < path_count {
+            let class = read_config(address, 8).ok_or(DmarScopeResolveError::InvalidBridge)?;
+            let base_class = (class >> 24) as u8;
+            let subclass = (class >> 16) as u8;
+            if base_class != 0x06 || subclass != 0x04 {
+                return Err(DmarScopeResolveError::InvalidBridge);
+            }
+
+            let buses = read_config(address, 0x18)
+                .ok_or(DmarScopeResolveError::InvalidBusNumbers)?;
+            let primary = buses as u8;
+            let secondary = (buses >> 8) as u8;
+            let subordinate = (buses >> 16) as u8;
+            if primary != bus || secondary == 0 || secondary == bus || subordinate < secondary {
+                return Err(DmarScopeResolveError::InvalidBusNumbers);
+            }
+            bus = secondary;
+        }
+    }
+
+    Ok(Some(requester))
+}
+
+/// Pure regression checks for VT-d capabilities and DMAR PCI requester resolution.
 pub fn self_check() -> bool {
     let version = 0x10;
     let capability = 3_u64 | (0b00101_u64 << 8) | (47_u64 << 16);
@@ -339,9 +431,60 @@ pub fn self_check() -> bool {
     if !decode_capabilities(version, capability, extended_capability, 39).is_err() {
         return false;
     }
-    encode_root_entry(0x0012_3000) == Ok(0x0012_3001)
-        && encode_root_entry(0).is_err()
-        && encode_root_entry(0x0012_3001).is_err()
+    if encode_root_entry(0x0012_3000) != Ok(0x0012_3001)
+        || encode_root_entry(0).is_ok()
+        || encode_root_entry(0x0012_3001).is_ok()
+    {
+        return false;
+    }
+
+    let mut scope = crate::acpi::DmarDeviceScope {
+        scope_type: 1,
+        enumeration_id: 0,
+        start_bus: 0,
+        segment: 0,
+        remapping_unit_index: 0,
+        path: [crate::acpi::DmarPciPath::EMPTY; crate::acpi::MAX_DMAR_PCI_PATH],
+        path_count: 2,
+    };
+    scope.path[0] = crate::acpi::DmarPciPath {
+        device: 1,
+        function: 0,
+    };
+    scope.path[1] = crate::acpi::DmarPciPath {
+        device: 3,
+        function: 0,
+    };
+
+    let resolved = resolve_device_scope_with(&scope, |address, offset| {
+        match (address.bus, address.device, address.function, offset) {
+            (0, 1, 0, 0) => Some(0x1234_5678),
+            (0, 1, 0, 8) => Some(0x0604_0000),
+            (0, 1, 0, 0x18) => Some(0x0002_0200),
+            (2, 3, 0, 0) => Some(0x8086_1234),
+            _ => None,
+        }
+    });
+    if resolved
+        != Ok(Some(PciRequesterId {
+            segment: 0,
+            bus: 2,
+            device: 3,
+            function: 0,
+        }))
+    {
+        return false;
+    }
+
+    let invalid_bridge = resolve_device_scope_with(&scope, |address, offset| {
+        match (address.bus, address.device, address.function, offset) {
+            (0, 1, 0, 0) => Some(0x1234_5678),
+            (0, 1, 0, 8) => Some(0x0604_0000),
+            (0, 1, 0, 0x18) => Some(0x0003_0200),
+            _ => None,
+        }
+    });
+    invalid_bridge == Err(DmarScopeResolveError::InvalidBusNumbers)
 }
 
 /// Builds inert VT-d root/context tables. Every bus receives a context table,
