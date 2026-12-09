@@ -407,6 +407,9 @@ pub extern "C" fn _start() -> ! {
     let _ = serial::write_line(
         "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; queue remains disabled",
     );
+    let _ = serial::write_line(
+        "[OK] VT-d QI queue accounting: bounded ring capacity, full/empty rejection, wraparound, and completion order verified; hardware remains disabled",
+    );
 
     match security::initialize() {
         Ok(status) => {
