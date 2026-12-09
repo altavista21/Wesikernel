@@ -548,7 +548,7 @@ pub extern "C" fn _start() -> ! {
             if staged_queues > 0 {
                 let _ = writeln!(
                     serial::SerialWriter,
-                    "[OK] VT-d QI descriptor staging: {} software queue(s), slot 0 staged and read back; IQT and hardware remain untouched",
+                    "[OK] VT-d QI descriptor staging: {} software queue(s), context and IOTLB descriptors staged and read back; IQT and hardware remain untouched",
                     staged_queues
                 );
             }

@@ -126,7 +126,7 @@ required_markers=(
     "[OK] VT-d non-present context templates:"
     "[OK] VT-d QI activation preflight: QIES clear, IQH/IQT/IQA zero, no IQE/ITE faults; hardware untouched"
     "[OK] VT-d QI queue storage:"
-    "[OK] VT-d QI descriptor staging: 1 software queue(s), slot 0 staged and read back; IQT and hardware remain untouched"
+    "[OK] VT-d QI descriptor staging: 1 software queue(s), context and IOTLB descriptors staged and read back; IQT and hardware remain untouched"
     "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; queue remains disabled"
     "[OK] VT-d QI register layout: IQH/IQT offsets and IQA reserved-bit masks validated; hardware remains untouched"
     "[OK] VT-d QI tail validation: IQT byte offsets, sequential advance, ring wrap, and full-ring rejection verified; MMIO untouched"

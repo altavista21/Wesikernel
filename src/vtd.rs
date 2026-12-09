@@ -522,18 +522,27 @@ fn decode_capabilities(
     })
 }
 
-/// Stages one validated global context-cache invalidation descriptor in each
-/// software-owned QI queue and verifies the descriptor by reading it back.
-/// IQT/IQA/GCMD are never written, so hardware cannot consume the staged entry.
+/// Stages context-cache and IOTLB invalidations in each software-owned QI
+/// queue using transactional software cursors. Nothing is published to hardware.
 fn stage_qi_software_descriptors(summary: &mut VtdSummary) -> Result<(), VtdError> {
     for unit_index in 0..summary.unit_count {
         let queue_physical = summary.units[unit_index].qi_queue_physical;
         if queue_physical == 0 {
             continue;
         }
-        let descriptor =
-            encode_context_invalidation(None, summary.units[unit_index].capabilities.domain_count)?;
-        stage_qi_descriptor(queue_physical, 0, descriptor)?;
+        let domain_capacity = summary.units[unit_index].capabilities.domain_count;
+        let context = encode_context_invalidation(None, domain_capacity)?;
+        let iotlb = encode_iotlb_invalidation(None, domain_capacity)?;
+        let mut cursor = QiQueueCursor::EMPTY;
+        enqueue_qi_descriptor(&mut cursor, context, |slot, descriptor| {
+            stage_qi_descriptor(queue_physical, slot, descriptor)
+        })?;
+        enqueue_qi_descriptor(&mut cursor, iotlb, |slot, descriptor| {
+            stage_qi_descriptor(queue_physical, slot, descriptor)
+        })?;
+        if cursor.pending() != 2 {
+            return Err(VtdError::InvalidQiDescriptor);
+        }
         summary.units[unit_index].qi_descriptor_staging_verified = true;
     }
     Ok(())
@@ -1030,6 +1039,26 @@ fn validate_qi_tail_transition(
     Ok(())
 }
 
+/// Reserves a software ring slot, stages and verifies its descriptor, and
+/// commits the cursor only after the memory operation succeeds.
+fn enqueue_qi_descriptor<F>(
+    cursor: &mut QiQueueCursor,
+    descriptor: QiDescriptor,
+    stage: F,
+) -> Result<usize, VtdError>
+where
+    F: FnOnce(usize, QiDescriptor) -> Result<(), VtdError>,
+{
+    validate_context_or_iotlb_or_wait(descriptor)?;
+    let previous_tail = cursor.tail;
+    let slot = cursor.reserve_slot()?;
+    if let Err(error) = stage(slot, descriptor) {
+        cursor.tail = previous_tail;
+        return Err(error);
+    }
+    Ok(slot)
+}
+
 fn stage_qi_descriptor(
     queue_physical: u64,
     slot: usize,
@@ -1295,6 +1324,16 @@ pub fn self_check() -> bool {
             high: 0x4000,
         })
         .is_err()
+        && {
+            let mut cursor = QiQueueCursor::EMPTY;
+            let descriptor = encode_context_invalidation(None, 128).unwrap_or(QiDescriptor::ZERO);
+            let failed_stage = enqueue_qi_descriptor(&mut cursor, descriptor, |_slot, _descriptor| {
+                Err(VtdError::InvalidQiDescriptor)
+            });
+            failed_stage == Err(VtdError::InvalidQiDescriptor)
+                && cursor.tail == 0
+                && cursor.pending() == 0
+        }
         && {
             let mut queue = QiQueueCursor::EMPTY;
             let first = queue.reserve_slot() == Ok(0);
