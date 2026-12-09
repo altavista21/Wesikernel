@@ -125,6 +125,7 @@ required_markers=(
     "[OK] VT-d non-present context templates:"
     "[OK] VT-d QI queue storage:"
     "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; queue remains disabled"
+    "[OK] VT-d QI register layout: IQH/IQT offsets and IQA reserved-bit masks validated; hardware remains untouched"
     "[OK] VT-d QI queue accounting: bounded ring capacity, full/empty rejection, wraparound, and completion order verified; hardware remains disabled"
     "[OK] VMM:"
     "[OK] security hardening:"
