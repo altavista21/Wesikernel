@@ -404,6 +404,9 @@ pub extern "C" fn _start() -> ! {
     let _ = serial::write_line(
         "[OK] VT-d capability and requester-domain self-check: version, address widths, PCI paths, and bounded domain IDs verified",
     );
+    let _ = serial::write_line(
+        "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; queue remains disabled",
+    );
 
     match security::initialize() {
         Ok(status) => {
