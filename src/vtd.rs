@@ -259,7 +259,7 @@ pub fn initialize(
         rollback_mappings(&summary)?;
         return Err(error);
     }
-    if let Err(error) = stage_qi_software_descriptors(&mut summary) {
+    if let Err(error) = stage_qi_software_descriptors(&mut summary, dmar.host_address_width) {
         rollback_translation_tables(&summary);
         rollback_mappings(&summary)?;
         return Err(error);
@@ -447,8 +447,7 @@ fn write_nonpresent_context_template(
     }
     let context_virtual = crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
         .map_err(VtdError::Hhdm)? as *mut u64;
-    let entry_index = usize::from(requester.device) * 8 + usize::from(requester.function);
-    let high = encode_nonpresent_context_high(domain_id, address_width)?;
+    let entry_index = usize::from(requester.device) * 8 + usize::from(requester.function);    let high = encode_nonpresent_context_high(domain_id, address_width)?;
     let low_entry = unsafe { context_virtual.add(entry_index * 2) };
     let high_entry = unsafe { context_virtual.add(entry_index * 2 + 1) };
 
@@ -532,7 +531,10 @@ fn decode_capabilities(
 
 /// Stages context-cache and IOTLB invalidations in each software-owned QI
 /// queue using transactional software cursors. Nothing is published to hardware.
-fn stage_qi_software_descriptors(summary: &mut VtdSummary) -> Result<(), VtdError> {
+fn stage_qi_software_descriptors(
+    summary: &mut VtdSummary,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
     for unit_index in 0..summary.unit_count {
         let queue_physical = summary.units[unit_index].qi_queue_physical;
         if queue_physical == 0 {
@@ -544,9 +546,7 @@ fn stage_qi_software_descriptors(summary: &mut VtdSummary) -> Result<(), VtdErro
         let completion = encode_invalidation_wait(
             summary.units[unit_index].qi_completion_physical,
             QI_COMPLETION_STATUS_DATA,
-            summary.units[unit_index]
-                .capabilities
-                .maximum_guest_address_width,
+            host_address_width.min(52),
         )?;
         let mut cursor = QiQueueCursor::EMPTY;
         let descriptors = [context, iotlb, completion];
@@ -897,8 +897,7 @@ impl QiDescriptor {
     const ZERO: Self = Self { low: 0, high: 0 };
 }
 
-/// Software-side cursors for a bounded legacy QI ring. Hardware head/tail
-/// registers remain untouched until descriptor memory and completion fencing
+/// Software-side cursors for a bounded legacy QI ring. Hardware head/tail/// registers remain untouched until descriptor memory and completion fencing
 /// have passed the later activation checks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct QiQueueCursor {
@@ -1397,8 +1396,7 @@ pub fn self_check() -> bool {
     first == Ok(1)
         && duplicate == Ok(1)
         && second == Ok(2)
-        && same_device_other_function == Ok(3)
-        && exhausted == Err(VtdError::DomainRegistryFull)
+        && same_device_other_function == Ok(3)        && exhausted == Err(VtdError::DomainRegistryFull)
         && second_level_page_walk_levels(0).is_err()
         && second_level_page_walk_levels(1) == Ok(3)
         && second_level_page_walk_levels(2) == Ok(4)
