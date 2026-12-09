@@ -851,6 +851,27 @@ fn second_level_page_walk_levels(address_width: u8) -> Result<u8, VtdError> {
     }
 }
 
+/// Returns the 9-bit index for one level, counting level 1 from the 4-KiB leaf.
+fn second_level_table_index(
+    io_virtual_address: u64,
+    address_width: u8,
+    level_from_leaf: u8,
+) -> Result<usize, VtdError> {
+    let levels = second_level_page_walk_levels(address_width)?;
+    if level_from_leaf == 0 || level_from_leaf > levels {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let address_bits = 12_u32 + 9_u32 * u32::from(levels);
+    let address_limit = 1_u64
+        .checked_shl(address_bits)
+        .ok_or(VtdError::InvalidSecondLevelEntry)?;
+    if io_virtual_address >= address_limit {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let shift = 12_u32 + 9_u32 * u32::from(level_from_leaf - 1);
+    Ok(((io_virtual_address >> shift) & 0x1ff) as usize)
+}
+
 fn prepare_second_level_root(
     unit_index: usize,
     domain_id: u16,
@@ -1511,6 +1532,15 @@ pub fn self_check() -> bool {
         && second_level_page_walk_levels(2) == Ok(4)
         && second_level_page_walk_levels(3) == Ok(5)
         && second_level_page_walk_levels(4).is_err()
+        && second_level_table_index(0x0000_1234_5678_9000, 2, 1) == Ok(393)
+        && second_level_table_index(0x0000_1234_5678_9000, 2, 2) == Ok(179)
+        && second_level_table_index(0x0000_1234_5678_9000, 2, 3) == Ok(209)
+        && second_level_table_index(0x0000_1234_5678_9000, 2, 4) == Ok(36)
+        && second_level_table_index(0x0000_1234_5678_9000, 2, 5).is_err()
+        && second_level_table_index(0x0000_1234_5678_9000, 3, 5) == Ok(0)
+        && second_level_table_index(0x0000_8000_0000_0000, 3, 1).is_err()
+        && second_level_table_index(0, 1, 0).is_err()
+        && second_level_table_index(0, 1, 4).is_err()
         && select_second_level_aw(&decoded, 39).is_err()
         && select_second_level_aw(&decoded, 48) == Ok(2)
         && encode_nonpresent_context_high(7, 1) == Ok(0x701)
