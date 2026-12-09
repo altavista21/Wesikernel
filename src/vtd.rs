@@ -20,6 +20,8 @@ const REGISTER_FAULT_STATUS: u64 = 0x34;
 static VTD_INITIALIZED: AtomicBool = AtomicBool::new(false);
 static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
+    [const { [const { AtomicU64::new(0) }; 256] }; crate::acpi::MAX_DMAR_UNITS];
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -72,7 +74,6 @@ pub struct VtdUnitInfo {
     pub fault_status: u32,
     pub capabilities: VtdCapabilities,
     pub root_table_physical: u64,
-    pub context_table_physical: [u64; 256],
     pub context_table_count: usize,
 }
 
@@ -94,7 +95,6 @@ impl VtdUnitInfo {
             coherent: false,
         },
         root_table_physical: 0,
-        context_table_physical: [0; 256],
         context_table_count: 0,
     };
 }
@@ -371,7 +371,7 @@ fn prepare_translation_tables(
             let context = crate::pmm::allocate_zeroed_frame_below(address_limit)
                 .map_err(VtdError::Pmm)?
                 .ok_or(VtdError::TableAllocation)?;
-            summary.units[unit_index].context_table_physical[bus] = context;
+            VTD_CONTEXT_TABLES[unit_index][bus].store(context, Ordering::Relaxed);
             summary.units[unit_index].context_table_count += 1;
 
             let root_entry = encode_root_entry(context)?;
@@ -400,7 +400,7 @@ fn encode_root_entry(context_table_physical: u64) -> Result<u64, VtdError> {
 
 /// Verifies all 256 root pointers and confirms every device context is absent.
 fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
-    for unit in summary.units.iter().take(summary.unit_count) {
+    for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         if unit.root_table_physical == 0 || unit.context_table_count != 256 {
             return Err(VtdError::TableAllocation);
         }
@@ -409,7 +409,8 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
                 .map_err(VtdError::Hhdm)? as *const u64;
 
         for bus in 0..256_usize {
-            let expected = encode_root_entry(unit.context_table_physical[bus])?;
+            let context_physical = VTD_CONTEXT_TABLES[unit_index][bus].load(Ordering::Acquire);
+            let expected = encode_root_entry(context_physical)?;
             // SAFETY: Root and context pages are exclusively owned by this VT-d unit.
             let (root_entry, root_high) = unsafe {
                 (
@@ -421,9 +422,8 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
                 return Err(VtdError::TableAllocation);
             }
 
-            let context_virtual =
-                crate::hhdm::physical_range_to_virtual(unit.context_table_physical[bus], PAGE_SIZE)
-                    .map_err(VtdError::Hhdm)? as *const u64;
+            let context_virtual = crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
+                .map_err(VtdError::Hhdm)? as *const u64;
             for entry in 0..512_usize {
                 // SAFETY: Each context table is a zeroed, exclusively owned 4 KiB page.
                 if unsafe { ptr::read_volatile(context_virtual.add(entry)) } != 0 {
@@ -437,13 +437,12 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
 
 /// Releases all table pages if construction fails before the tables are published.
 fn rollback_translation_tables(summary: &VtdSummary) {
-    for unit in summary.units.iter().take(summary.unit_count) {
-        for context in unit
-            .context_table_physical
-            .iter()
-            .take(unit.context_table_count)
-        {
-            let _ = crate::pmm::free_frame(*context);
+    for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
+        for bus in 0..unit.context_table_count.min(256) {
+            let context = VTD_CONTEXT_TABLES[unit_index][bus].swap(0, Ordering::AcqRel);
+            if context != 0 {
+                let _ = crate::pmm::free_frame(context);
+            }
         }
         if unit.root_table_physical != 0 {
             let _ = crate::pmm::free_frame(unit.root_table_physical);
