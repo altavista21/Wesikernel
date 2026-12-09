@@ -490,7 +490,10 @@ pub extern "C" fn _start() -> ! {
                 serial::SerialWriter,
                 "[OK] VT-d QI queue storage: {} zeroed {}-entry queue(s), hardware not programmed",
                 qi_queues,
-                summary.units.iter().take(summary.unit_count)
+                summary
+                    .units
+                    .iter()
+                    .take(summary.unit_count)
                     .map(|unit| unit.qi_queue_entries)
                     .max()
                     .unwrap_or(0)
