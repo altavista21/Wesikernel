@@ -82,6 +82,7 @@ pub enum VtdError {
     ContextTemplateMismatch,
     ContextTableVerification,
     InvalidQiDescriptor,
+    QiHardwareBusy,
     QiQueueFull,
     QiQueueEmpty,
     Pmm(crate::pmm::PmmError),
@@ -330,6 +331,12 @@ fn map_and_read_unit(
             {
                 vmm::unmap_page(virtual_page).map_err(VtdError::Vmm)?;
                 return Err(VtdError::InvalidCapabilities);
+            }
+            let qi_enabled = global_status & (1 << 26) != 0;
+            let qi_error = fault_status & ((1 << 4) | (1 << 6)) != 0;
+            if qi_enabled || qi_error || head != 0 || tail != 0 || address != 0 {
+                vmm::unmap_page(virtual_page).map_err(VtdError::Vmm)?;
+                return Err(VtdError::QiHardwareBusy);
             }
             (head, tail, address)
         } else {
