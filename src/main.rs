@@ -314,7 +314,7 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
     let _ = serial::write_line(
-        "[OK] ACPI DMAR parser: DRHD, RMRR, PCI scopes, and malformed input verified",
+        "[OK] ACPI DMAR parser: DRHD, RMRR, bounded PCI scope paths, and malformed input verified",
     );
     if !dma_policy::self_check() {
         let _ = serial::write_line("ERROR: DMA isolation policy self-check");
