@@ -121,6 +121,7 @@ required_markers=(
     "[OK] VT-d capability and requester-domain self-check: version, address widths, PCI paths, and bounded domain IDs verified"
     "[OK] VT-d hardware discovery:"
     "[OK] VT-d root/context tables:"
+    "[OK] VT-d second-level roots: 6 zeroed per-domain root page(s), all entries non-present; translation disabled"
     "[OK] VT-d per-device domains:"
     "[OK] VT-d non-present context templates:"
     "[OK] VT-d QI hardware register preflight: IQH/IQT/IQA read and reserved bits clear; hardware untouched"
