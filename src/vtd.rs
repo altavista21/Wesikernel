@@ -298,6 +298,8 @@ fn map_and_read_unit(
         capabilities,
         root_table_physical: 0,
         context_table_count: 0,
+        endpoint_domain_count: 0,
+        unresolved_endpoint_scope_count: 0,
     })
 }
 
