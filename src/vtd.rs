@@ -1376,18 +1376,15 @@ pub fn self_check() -> bool {
                 && cursor.tail == 2;
             let mut rollback_cursor = QiQueueCursor::EMPTY;
             let mut attempts = 0;
-            let failed = enqueue_qi_batch(
-                &mut rollback_cursor,
-                &[context, iotlb],
-                |_slot, _value| {
+            let failed =
+                enqueue_qi_batch(&mut rollback_cursor, &[context, iotlb], |_slot, _value| {
                     attempts += 1;
                     if attempts == 2 {
                         Err(VtdError::InvalidQiDescriptor)
                     } else {
                         Ok(())
                     }
-                },
-            );
+                });
             let rollback_verified = failed == Err(VtdError::InvalidQiDescriptor)
                 && attempts == 2
                 && rollback_cursor.head == 0
