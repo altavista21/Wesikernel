@@ -47,6 +47,10 @@ Provide a controlled Ring 3 task creation path with a private address space, use
 ### DRI-3: Kernel device broker
 The broker registers bounded PCI identity records, binds initialized AHCI block devices, and grants task-scoped READ/WRITE capabilities. Its block dispatcher validates the versioned request, caller capability, device binding, LBA range, transfer size, and buffer length, then performs I/O through kernel-owned staging buffers. QEMU reads a sector through the broker and confirms a READ-only capability cannot write. PCI snapshots expose no BAR addresses; MMIO, interrupts, reset, and DMA remain kernel-only. Remaining work: expose the dispatcher to Ring 3 through a validated syscall/IPC request path and add multi-task isolation tests. Move device ownership and hardware-changing operations behind broker entry points. Validate every request against the caller's capabilities. Keep PCI configuration, MMIO, DMA, and reset operations in Ring 0 initially.
 
+### DRI-4.4.3.2: QI activation preflight
+
+The read-only activation gate rejects a VT-d unit if QI is already enabled (GSTS.QIES), if IQE or ITE is pending in FSTS, or if IQH, IQT, or IQA is nonzero. This prevents the kernel from taking over a queue that may belong to firmware or contain outstanding work. No QI register is written and QI remains disabled. Hardware queue activation and descriptor submission are still pending.
+
 ### DRI-4: Isolated DMA
 - **DRI-4.1 implemented:** ACPI DMAR discovery now validates the table checksum through the common ACPI path, host physical-address width, reserved header fields, DRHD remapping-unit records, RMRR reserved-memory ranges, and bounded device-scope structures. The ACPI summary exposes sanitized remapping-unit and reserved-region metadata.
 - The boot path reports whether DMAR exists and independently verifies that user DMA remains denied. Absence of DMAR is not fatal and never enables DMA.
