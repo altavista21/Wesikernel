@@ -447,8 +447,7 @@ fn write_nonpresent_context_template(
     }
     let context_virtual = crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
         .map_err(VtdError::Hhdm)? as *mut u64;
-    let entry_index = usize::from(requester.device) * 8 + usize::from(requester.function);    let high = encode_nonpresent_context_high(domain_id, address_width)?;
-    let low_entry = unsafe { context_virtual.add(entry_index * 2) };
+    let entry_index = usize::from(requester.device) * 8 + usize::from(requester.function);    let high = encode_nonpresent_context_high(domain_id, address_width)?;    let low_entry = unsafe { context_virtual.add(entry_index * 2) };
     let high_entry = unsafe { context_virtual.add(entry_index * 2 + 1) };
 
     // SAFETY: The context page is exclusively owned by this VT-d unit and Present stays zero.
@@ -897,8 +896,7 @@ impl QiDescriptor {
     const ZERO: Self = Self { low: 0, high: 0 };
 }
 
-/// Software-side cursors for a bounded legacy QI ring. Hardware head/tail/// registers remain untouched until descriptor memory and completion fencing
-/// have passed the later activation checks.
+/// Software-side cursors for a bounded legacy QI ring. Hardware head/tail/// registers remain untouched until descriptor memory and completion fencing/// have passed the later activation checks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct QiQueueCursor {
     head: usize,
@@ -1397,8 +1395,7 @@ pub fn self_check() -> bool {
         && duplicate == Ok(1)
         && second == Ok(2)
         && same_device_other_function == Ok(3)        && exhausted == Err(VtdError::DomainRegistryFull)
-        && second_level_page_walk_levels(0).is_err()
-        && second_level_page_walk_levels(1) == Ok(3)
+        && second_level_page_walk_levels(0).is_err()        && second_level_page_walk_levels(1) == Ok(3)
         && second_level_page_walk_levels(2) == Ok(4)
         && second_level_page_walk_levels(3) == Ok(5)
         && second_level_page_walk_levels(4).is_err()
@@ -1463,6 +1460,7 @@ pub fn self_check() -> bool {
             })
         && encode_invalidation_wait(0x4001, 1, 39).is_err()
         && encode_invalidation_wait(0x8000_0000_0000, 1, 39).is_err()
+        && encode_invalidation_wait(0x8000_0000_0000, 1, 48).is_ok()
         && wait_for_qi_completion(0x1234, 0xffff, 1, || 0x1234).is_ok()
         && {
             let mut reads = 0;
