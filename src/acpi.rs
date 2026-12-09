@@ -146,6 +146,44 @@ impl LocalApicCpuInfo {
 
 pub const MAX_DMAR_UNITS: usize = 8;
 pub const MAX_DMAR_RESERVED_REGIONS: usize = 16;
+pub const MAX_DMAR_DEVICE_SCOPES: usize = 64;
+pub const MAX_DMAR_PCI_PATH: usize = 8;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DmarPciPath {
+    pub device: u8,
+    pub function: u8,
+}
+
+impl DmarPciPath {
+    const EMPTY: Self = Self {
+        device: 0,
+        function: 0,
+    };
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DmarDeviceScope {
+    pub scope_type: u8,
+    pub enumeration_id: u8,
+    pub start_bus: u8,
+    pub segment: u16,
+    pub remapping_unit_index: u8,
+    pub path: [DmarPciPath; MAX_DMAR_PCI_PATH],
+    pub path_count: u8,
+}
+
+impl DmarDeviceScope {
+    const EMPTY: Self = Self {
+        scope_type: 0,
+        enumeration_id: 0,
+        start_bus: 0,
+        segment: 0,
+        remapping_unit_index: 0,
+        path: [DmarPciPath::EMPTY; MAX_DMAR_PCI_PATH],
+        path_count: 0,
+    };
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DmarRemappingUnit {
@@ -187,6 +225,8 @@ pub struct DmarSummary {
     pub flags: u8,
     pub remapping_units: [DmarRemappingUnit; MAX_DMAR_UNITS],
     pub remapping_unit_count: usize,
+    pub device_scopes: [DmarDeviceScope; MAX_DMAR_DEVICE_SCOPES],
+    pub device_scope_count: usize,
     pub reserved_regions: [DmarReservedRegion; MAX_DMAR_RESERVED_REGIONS],
     pub reserved_region_count: usize,
 }
@@ -197,6 +237,8 @@ impl DmarSummary {
         flags: 0,
         remapping_units: [DmarRemappingUnit::EMPTY; MAX_DMAR_UNITS],
         remapping_unit_count: 0,
+        device_scopes: [DmarDeviceScope::EMPTY; MAX_DMAR_DEVICE_SCOPES],
+        device_scope_count: 0,
         reserved_regions: [DmarReservedRegion::EMPTY; MAX_DMAR_RESERVED_REGIONS],
         reserved_region_count: 0,
     };
@@ -540,9 +582,15 @@ fn parse_dmar(table: *const u8, table_length: u64) -> Result<DmarSummary, AcpiEr
                 {
                     return Err(AcpiError::InvalidDmarStructure);
                 }
-                let scope_count =
-                    parse_dmar_device_scopes(table, offset + 16, offset + structure_length)?;
-                summary.remapping_units[summary.remapping_unit_count] = DmarRemappingUnit {
+                let unit_index = summary.remapping_unit_count;
+                let scope_count = parse_dmar_device_scopes(
+                    table,
+                    offset + 16,
+                    offset + structure_length,
+                    segment,
+                    Some((unit_index, &mut summary)),
+                )?;
+                summary.remapping_units[unit_index] = DmarRemappingUnit {
                     register_base,
                     segment,
                     include_all: unit_flags & 1 != 0,
@@ -571,8 +619,13 @@ fn parse_dmar(table: *const u8, table_length: u64) -> Result<DmarSummary, AcpiEr
                 {
                     return Err(AcpiError::InvalidDmarStructure);
                 }
-                let scope_count =
-                    parse_dmar_device_scopes(table, offset + 24, offset + structure_length)?;
+                let scope_count = parse_dmar_device_scopes(
+                    table,
+                    offset + 24,
+                    offset + structure_length,
+                    segment,
+                    None,
+                )?;
                 summary.reserved_regions[summary.reserved_region_count] = DmarReservedRegion {
                     base,
                     limit_inclusive,
@@ -593,7 +646,13 @@ fn parse_dmar(table: *const u8, table_length: u64) -> Result<DmarSummary, AcpiEr
     Ok(summary)
 }
 
-fn parse_dmar_device_scopes(table: *const u8, mut offset: u64, end: u64) -> Result<u16, AcpiError> {
+fn parse_dmar_device_scopes(
+    table: *const u8,
+    mut offset: u64,
+    end: u64,
+    segment: u16,
+    mut capture: Option<(usize, &mut DmarSummary)>,
+) -> Result<u16, AcpiError> {
     let mut count = 0_u16;
     while offset < end {
         if end - offset < 6 {
@@ -611,9 +670,18 @@ fn parse_dmar_device_scopes(table: *const u8, mut offset: u64, end: u64) -> Resu
             return Err(AcpiError::InvalidDmarDeviceScope);
         }
 
+        // SAFETY: Enumeration ID and start bus are part of the six-byte scope header.
+        let enumeration_id = unsafe { table.add(offset as usize + 4).read_volatile() };
+        let start_bus = unsafe { table.add(offset as usize + 5).read_volatile() };
+        let mut path = [DmarPciPath::EMPTY; MAX_DMAR_PCI_PATH];
+        let mut path_count = 0_usize;
+
         if scope_type != 5 {
             let path_length = scope_length - 6;
-            if path_length < 2 || path_length & 1 != 0 {
+            if path_length < 2
+                || path_length & 1 != 0
+                || path_length / 2 > MAX_DMAR_PCI_PATH as u64
+            {
                 return Err(AcpiError::InvalidDmarDeviceScope);
             }
             let mut path_offset = offset + 6;
@@ -624,8 +692,28 @@ fn parse_dmar_device_scopes(table: *const u8, mut offset: u64, end: u64) -> Resu
                 if device >= 32 || function >= 8 {
                     return Err(AcpiError::InvalidDmarDeviceScope);
                 }
+                path[path_count] = DmarPciPath { device, function };
+                path_count += 1;
                 path_offset += 2;
             }
+        }
+
+        if let Some((unit_index, summary)) = capture.as_mut() {
+            if summary.device_scope_count == MAX_DMAR_DEVICE_SCOPES {
+                return Err(AcpiError::InvalidDmarDeviceScope);
+            }
+            summary.device_scopes[summary.device_scope_count] = DmarDeviceScope {
+                scope_type,
+                enumeration_id,
+                start_bus,
+                segment,
+                remapping_unit_index: u8::try_from(*unit_index)
+                    .map_err(|_| AcpiError::InvalidDmarDeviceScope)?,
+                path,
+                path_count: u8::try_from(path_count)
+                    .map_err(|_| AcpiError::InvalidDmarDeviceScope)?,
+            };
+            summary.device_scope_count += 1;
         }
 
         count = count
