@@ -669,7 +669,9 @@ fn prepare_second_level_root(
     host_address_width: u8,
 ) -> Result<(), VtdError> {
     let _levels = second_level_page_walk_levels(address_width)?;
-    let slot = usize::from(domain_id).checked_sub(1).ok_or(VtdError::InvalidDomainCapacity)?;
+    let slot = usize::from(domain_id)
+        .checked_sub(1)
+        .ok_or(VtdError::InvalidDomainCapacity)?;
     let root_slot = VTD_SECOND_LEVEL_ROOTS
         .get(unit_index)
         .and_then(|roots| roots.get(slot))
@@ -705,7 +707,11 @@ fn prepare_second_level_root(
         Ok(_) => Ok(()),
         Err(existing) => {
             let _ = crate::pmm::free_frame(physical);
-            if existing == 0 { Err(VtdError::TableAllocation) } else { Ok(()) }
+            if existing == 0 {
+                Err(VtdError::TableAllocation)
+            } else {
+                Ok(())
+            }
         }
     }
 }
@@ -1241,7 +1247,9 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
         }
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
             if record.load(Ordering::Acquire) == 0 {
-                if VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) != 0 {
+                if VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire)
+                    != 0
+                {
                     return Err(VtdError::TableAllocation);
                 }
                 continue;
