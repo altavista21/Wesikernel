@@ -17,7 +17,11 @@ const LIMINE_MEMMAP_EXECUTABLE_AND_MODULES: u64 = 6;
 const LIMINE_MEMMAP_FRAMEBUFFER: u64 = 7;
 const LIMINE_MEMMAP_RESERVED_MAPPED: u64 = 8;
 const MAX_MEMORY_MAP_ENTRIES: u64 = 16_384;
-const EMPTY_MEMORY_MAP_ENTRY: MemoryMapEntry = MemoryMapEntry { base: 0, length: 0, entry_type: 0 };
+const EMPTY_MEMORY_MAP_ENTRY: MemoryMapEntry = MemoryMapEntry {
+    base: 0,
+    length: 0,
+    entry_type: 0,
+};
 
 static MEMORY_MAP_SNAPSHOT_COUNT: AtomicU64 = AtomicU64::new(0);
 static mut MEMORY_MAP_SNAPSHOT: [MemoryMapEntry; MAX_MEMORY_MAP_ENTRIES as usize] =
@@ -95,7 +99,10 @@ pub fn initialize() -> Result<MemoryMapSummary, MemoryMapError> {
         if region.length == 0 {
             return Err(MemoryMapError::EmptyRegion);
         }
-        region.base.checked_add(region.length).ok_or(MemoryMapError::AddressOverflow)?;
+        region
+            .base
+            .checked_add(region.length)
+            .ok_or(MemoryMapError::AddressOverflow)?;
 
         // SAFETY: This static snapshot is exclusively populated during single-core boot.
         unsafe {
