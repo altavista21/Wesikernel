@@ -87,7 +87,8 @@ pub fn limine_bootstrap_available(expected_cpus: usize, bsp_apic_id: u32) -> boo
     // SAFETY: The response and CPU pointer array are owned by Limine and remain
     // valid for the lifetime of the kernel.
     let response = unsafe { &*response };
-    response.cpu_count == expected_cpus as u64
+    response.cpu_count >= expected_cpus as u64
+        && response.cpu_count <= MAX_LOCAL_APIC_CPUS as u64
         && response.bsp_lapic_id == bsp_apic_id
         && !response.cpus.is_null()
         && response.cpu_count > 0
@@ -734,7 +735,7 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
     // SAFETY: The Limine response remains valid after boot.
     let response_ref = unsafe { &*response };
     if response_ref.cpus.is_null()
-        || response_ref.cpu_count != count as u64
+        || response_ref.cpu_count < count as u64
         || response_ref.cpu_count > MAX_LOCAL_APIC_CPUS as u64
     {
         return Err(SmpError::InvalidTopology);
@@ -761,6 +762,16 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
         return Err(SmpError::InvalidTopology);
     }
 
+    // SAFETY: goto_address is naturally aligned in the Limine descriptor.
+    // Limine guarantees it is NULL until the BSP releases the parked AP.
+    let goto_address = unsafe {
+        let field = core::ptr::addr_of_mut!((*target).goto_address);
+        core::sync::atomic::AtomicUsize::from_ptr(field)
+    };
+    if goto_address.load(Ordering::Acquire) != 0 {
+        return Err(SmpError::InvalidStateTransition);
+    }
+
     slot.state
         .compare_exchange(
             CpuState::Discovered as u8,
@@ -770,13 +781,8 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
         )
         .map_err(|_| SmpError::InvalidStateTransition)?;
 
-    // SAFETY: goto_address is naturally aligned in the Limine descriptor.
-    // Limine specifies an atomic write as the AP release operation.
-    unsafe {
-        let field = core::ptr::addr_of_mut!((*target).goto_address);
-        core::sync::atomic::AtomicUsize::from_ptr(field)
-            .store(limine_application_processor_entry as usize, Ordering::Release);
-    }
+    // SAFETY: Limine specifies a release atomic store as the AP release operation.
+    goto_address.store(limine_application_processor_entry as usize, Ordering::Release);
 
     let result = (|| {
         for _ in 0..ONLINE_TIMEOUT_INTERVALS {
