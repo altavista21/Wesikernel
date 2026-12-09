@@ -539,6 +539,19 @@ pub extern "C" fn _start() -> ! {
                     .max()
                     .unwrap_or(0)
             );
+            let staged_queues = summary
+                .units
+                .iter()
+                .take(summary.unit_count)
+                .filter(|unit| unit.qi_descriptor_staging_verified)
+                .count();
+            if staged_queues > 0 {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "[OK] VT-d QI descriptor staging: {} software queue(s), slot 0 staged and read back; IQT and hardware remain untouched",
+                    staged_queues
+                );
+            }
         }
         Ok(None) => {
             let _ = serial::write_line("[VT-d DEBUG] no DMAR unit supplied");

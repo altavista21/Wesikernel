@@ -124,6 +124,7 @@ pub struct VtdUnitInfo {
     pub qi_hardware_head: u64,
     pub qi_hardware_tail: u64,
     pub qi_hardware_address: u64,
+    pub qi_descriptor_staging_verified: bool,
 }
 
 impl VtdUnitInfo {
@@ -153,6 +154,7 @@ impl VtdUnitInfo {
         qi_hardware_head: 0,
         qi_hardware_tail: 0,
         qi_hardware_address: 0,
+        qi_descriptor_staging_verified: false,
     };
 }
 
@@ -246,6 +248,11 @@ pub fn initialize(
         return Err(error);
     }
     if let Err(error) = verify_translation_tables(&summary) {
+        rollback_translation_tables(&summary);
+        rollback_mappings(&summary)?;
+        return Err(error);
+    }
+    if let Err(error) = stage_qi_software_descriptors(&mut summary) {
         rollback_translation_tables(&summary);
         rollback_mappings(&summary)?;
         return Err(error);
@@ -380,6 +387,7 @@ fn map_and_read_unit(
         qi_hardware_head,
         qi_hardware_tail,
         qi_hardware_address,
+        qi_descriptor_staging_verified: false,
     })
 }
 
@@ -512,6 +520,23 @@ fn decode_capabilities(
         queued_invalidation: extended_capability & (1 << 1) != 0,
         interrupt_remapping: extended_capability & (1 << 3) != 0,
     })
+}
+
+/// Stages one validated global context-cache invalidation descriptor in each
+/// software-owned QI queue and verifies the descriptor by reading it back.
+/// IQT/IQA/GCMD are never written, so hardware cannot consume the staged entry.
+fn stage_qi_software_descriptors(summary: &mut VtdSummary) -> Result<(), VtdError> {
+    for unit_index in 0..summary.unit_count {
+        let queue_physical = summary.units[unit_index].qi_queue_physical;
+        if queue_physical == 0 {
+            continue;
+        }
+        let descriptor =
+            encode_context_invalidation(None, summary.units[unit_index].capabilities.domain_count)?;
+        stage_qi_descriptor(queue_physical, 0, descriptor)?;
+        summary.units[unit_index].qi_descriptor_staging_verified = true;
+    }
+    Ok(())
 }
 
 /// Resolves an ACPI DMAR PCI endpoint or sub-hierarchy scope to its final BDF.
