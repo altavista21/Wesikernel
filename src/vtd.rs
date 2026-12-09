@@ -962,6 +962,56 @@ fn validate_invalidation_wait(descriptor: QiDescriptor) -> Result<(), VtdError> 
     Ok(())
 }
 
+/// Returns the byte offset of a 128-bit descriptor in the QI ring.
+fn qi_descriptor_offset(slot: usize) -> Result<u64, VtdError> {
+    if slot >= QI_QUEUE_ENTRIES {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    u64::try_from(slot)
+        .ok()
+        .and_then(|index| index.checked_mul(core::mem::size_of::<QiDescriptor>() as u64))
+        .ok_or(VtdError::InvalidQiDescriptor)
+}
+
+/// Stages one descriptor in the software-owned queue without publishing IQT.
+/// Hardware cannot consume this entry until a later, separate tail-register write.
+fn stage_qi_descriptor(
+    queue_physical: u64,
+    slot: usize,
+    descriptor: QiDescriptor,
+) -> Result<(), VtdError> {
+    validate_qi_queue_address(queue_physical, 52)?;
+    validate_context_or_iotlb_or_wait(descriptor)?;
+    let offset = qi_descriptor_offset(slot)?;
+    let virtual_address = crate::hhdm::physical_range_to_virtual(queue_physical, PAGE_SIZE)
+        .map_err(VtdError::Hhdm)? as *mut u64;
+    let low = virtual_address.wrapping_add((offset / 8) as usize);
+    // SAFETY: The queue frame is exclusively owned by this VT-d unit. The slot
+    // is bounded to the 256-entry, 4-KiB queue and is not published to hardware.
+    unsafe {
+        ptr::write_volatile(low, descriptor.low);
+        ptr::write_volatile(low.add(1), descriptor.high);
+        core::sync::atomic::fence(Ordering::Release);
+    }
+    // SAFETY: Read back the same exclusively owned slot after the release fence.
+    let (actual_low, actual_high) = unsafe {
+        (ptr::read_volatile(low), ptr::read_volatile(low.add(1)))
+    };
+    if actual_low != descriptor.low || actual_high != descriptor.high {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    Ok(())
+}
+
+fn validate_context_or_iotlb_or_wait(descriptor: QiDescriptor) -> Result<(), VtdError> {
+    match descriptor.low & 0xf {
+        QI_DESC_TYPE_CONTEXT => validate_context_invalidation(descriptor),
+        QI_DESC_TYPE_IOTLB => validate_iotlb_invalidation(descriptor),
+        QI_DESC_TYPE_WAIT => validate_invalidation_wait(descriptor),
+        _ => Err(VtdError::InvalidQiDescriptor),
+    }
+}
+
 /// Pure regression checks for VT-d capabilities, requester resolution, and domain IDs.
 pub fn self_check() -> bool {
     let version = 0x10;
@@ -1113,6 +1163,10 @@ pub fn self_check() -> bool {
         && validate_qi_queue_address(0, 39).is_err()
         && validate_qi_queue_address(0x1001, 39).is_err()
         && validate_qi_queue_address(0x8000_0000_0000, 39).is_err()
+        && qi_descriptor_offset(0) == Ok(0)
+        && qi_descriptor_offset(1) == Ok(16)
+        && qi_descriptor_offset(255) == Ok(4080)
+        && qi_descriptor_offset(256).is_err()
         && core::mem::size_of::<QiDescriptor>() == 16
         && core::mem::align_of::<QiDescriptor>() == 16
         && QiDescriptor::ZERO.low == 0
