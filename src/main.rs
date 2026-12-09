@@ -425,8 +425,10 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    let _ = serial::write_line("[VT-d DEBUG] entering hardware initialization");
     match vtd::initialize(acpi_summary.dmar.as_ref(), &pat_info) {
         Ok(Some(summary)) => {
+            let _ = serial::write_line("[VT-d DEBUG] hardware initialization completed");
             let _ = writeln!(
                 serial::SerialWriter,
                 "[OK] VT-d hardware discovery: {} remapping unit(s); translation remains disabled",
@@ -457,6 +459,7 @@ pub extern "C" fn _start() -> ! {
             );
         }
         Ok(None) => {
+            let _ = serial::write_line("[VT-d DEBUG] no DMAR unit supplied");
             let _ =
                 serial::write_line("[INFO] VT-d hardware unavailable; user DMA remains disabled");
         }
