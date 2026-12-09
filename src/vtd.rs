@@ -954,7 +954,8 @@ pub fn self_check() -> bool {
         && validate_qi_queue_address(0x8000_0000_0000, 39).is_err()
         && core::mem::size_of::<QiDescriptor>() == 16
         && core::mem::align_of::<QiDescriptor>() == 16
-        && QiDescriptor::ZERO == QiDescriptor { low: 0, high: 0 }
+        && QiDescriptor::ZERO.low == 0
+        && QiDescriptor::ZERO.high == 0
         && encode_context_invalidation(None, 128)
             == Ok(QiDescriptor { low: 0x11, high: 0 })
         && encode_context_invalidation(Some(7), 128)
