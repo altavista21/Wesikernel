@@ -724,6 +724,16 @@ pub fn self_check() -> bool {
         },
         4,
     );
+    let same_device_other_function = reserve_domain_slot(
+        &domain_records,
+        PciRequesterId {
+            segment: 0,
+            bus: 2,
+            device: 3,
+            function: 1,
+        },
+        4,
+    );
     let exhausted = reserve_domain_slot(
         &domain_records,
         PciRequesterId {
@@ -737,7 +747,13 @@ pub fn self_check() -> bool {
     first == Ok(1)
         && duplicate == Ok(1)
         && second == Ok(2)
+        && same_device_other_function == Ok(3)
         && exhausted == Err(VtdError::DomainRegistryFull)
+        && select_second_level_aw(&decoded, 39) == Ok(0)
+        && encode_nonpresent_context_high(7, 0) == Ok(7)
+        && encode_nonpresent_context_high(7, 2) == Ok(0x0002_0007)
+        && encode_nonpresent_context_high(0, 0).is_err()
+        && encode_nonpresent_context_high(7, 5).is_err()
 }
 
 /// Builds inert VT-d root/context tables. Every bus receives a context table,
