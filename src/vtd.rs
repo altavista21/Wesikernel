@@ -67,6 +67,9 @@ pub enum VtdError {
     DomainRegistryFull,
     InvalidRequester,
     InvalidDomainCapacity,
+    ContextTableMissing,
+    ContextTemplateMismatch,
+    ContextTableVerification,
     Pmm(crate::pmm::PmmError),
 }
 
@@ -367,7 +370,7 @@ fn write_nonpresent_context_template(
         .ok_or(VtdError::TableAllocation)?
         .load(Ordering::Acquire);
     if context_physical == 0 {
-        return Err(VtdError::TableAllocation);
+        return Err(VtdError::ContextTableMissing);
     }
     let context_virtual = crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
         .map_err(VtdError::Hhdm)? as *mut u64;
@@ -390,7 +393,7 @@ fn write_nonpresent_context_template(
         )
     };
     if actual_low != 0 || actual_high != high || actual_high & 1 != 0 {
-        return Err(VtdError::TableAllocation);
+        return Err(VtdError::ContextTemplateMismatch);
     }
     Ok(())
 }
@@ -854,7 +857,7 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
                     )
                 };
                 if context_low != 0 || context_high != expected_high {
-                    return Err(VtdError::TableAllocation);
+                    return Err(VtdError::ContextTableVerification);
                 }
             }
         }
