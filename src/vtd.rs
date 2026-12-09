@@ -16,6 +16,12 @@ const REGISTER_CAPABILITY: u64 = 0x08;
 const REGISTER_EXTENDED_CAPABILITY: u64 = 0x10;
 const REGISTER_GLOBAL_STATUS: u64 = 0x1c;
 const REGISTER_FAULT_STATUS: u64 = 0x34;
+const REGISTER_QI_HEAD: u64 = 0x80;
+const REGISTER_QI_TAIL: u64 = 0x88;
+const REGISTER_QI_ADDRESS: u64 = 0x90;
+const QI_POINTER_MASK: u64 = 0x0007_fff0;
+const QI_ADDRESS_MASK: u64 = 0x0000_ffff_ffff_f000;
+const QI_ADDRESS_RESERVED_MASK: u64 = !(QI_ADDRESS_MASK | (1 << 11) | 0x7);
 
 static VTD_INITIALIZED: AtomicBool = AtomicBool::new(false);
 static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
@@ -112,6 +118,9 @@ pub struct VtdUnitInfo {
     pub second_level_aw: u8,
     pub qi_queue_physical: u64,
     pub qi_queue_entries: usize,
+    pub qi_hardware_head: u64,
+    pub qi_hardware_tail: u64,
+    pub qi_hardware_address: u64,
 }
 
 impl VtdUnitInfo {
@@ -138,6 +147,9 @@ impl VtdUnitInfo {
         second_level_aw: 0,
         qi_queue_physical: 0,
         qi_queue_entries: 0,
+        qi_hardware_head: 0,
+        qi_hardware_tail: 0,
+        qi_hardware_address: 0,
     };
 }
 
@@ -305,6 +317,22 @@ fn map_and_read_unit(
     let extended_capability = read_u64(virtual_page + REGISTER_EXTENDED_CAPABILITY);
     let global_status = read_u32(virtual_page + REGISTER_GLOBAL_STATUS);
     let fault_status = read_u32(virtual_page + REGISTER_FAULT_STATUS);
+    let (qi_hardware_head, qi_hardware_tail, qi_hardware_address) =
+        if extended_capability & (1 << 1) != 0 {
+            let head = read_u64(virtual_page + REGISTER_QI_HEAD);
+            let tail = read_u64(virtual_page + REGISTER_QI_TAIL);
+            let address = read_u64(virtual_page + REGISTER_QI_ADDRESS);
+            if head & !QI_POINTER_MASK != 0
+                || tail & !QI_POINTER_MASK != 0
+                || address & QI_ADDRESS_RESERVED_MASK != 0
+            {
+                vmm::unmap_page(virtual_page).map_err(VtdError::Vmm)?;
+                return Err(VtdError::InvalidCapabilities);
+            }
+            (head, tail, address)
+        } else {
+            (0, 0, 0)
+        };
     let _ = crate::serial::write_emergency("[VT-d DEBUG] register reads completed\n");
 
     let capabilities =
@@ -340,6 +368,9 @@ fn map_and_read_unit(
         second_level_aw,
         qi_queue_physical: 0,
         qi_queue_entries: 0,
+        qi_hardware_head,
+        qi_hardware_tail,
+        qi_hardware_address,
     })
 }
 
