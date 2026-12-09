@@ -118,9 +118,10 @@ required_markers=(
     "[OK] HHDM"
     "[OK] ACPI DMAR parser: DRHD, RMRR, bounded PCI scope paths, and malformed input verified"
     "[OK] DMA policy: user DMA denied unless device isolation is verified"
-    "[OK] VT-d capability parser: version, domains, SAGAW, MGAW, and ECAP verified"
+    "[OK] VT-d capability and requester-domain self-check: version, address widths, PCI paths, and bounded domain IDs verified"
     "[OK] VT-d hardware discovery:"
-    "[OK] VT-d root/context tables:"
+    "[OK] VT-d root/context tables:",
+    "[OK] VT-d per-device domains:"
     "[OK] VMM:"
     "[OK] security hardening:"
     "[OK] Trusted driver registry frozen;"
@@ -175,4 +176,4 @@ if grep -Eq '(^|[[:space:]])(ERROR:|KERNEL PANIC:)' "$serial_log"; then
 fi
 
 cat "$serial_log"
-printf '%s\n' "QEMU smoke test passed: BSP boot, APs online, interrupt routing, LAPIC timer, DMAR parser, VT-d capability discovery, and fail-closed DMA policy verified."
+printf '%s\n' "QEMU smoke test passed: BSP boot, APs online, interrupt routing, LAPIC timer, DMAR parser, VT-d capability and requester domains, and fail-closed DMA policy verified."
