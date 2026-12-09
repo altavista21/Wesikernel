@@ -554,46 +554,13 @@ pub extern "C" fn _start() -> ! {
         }
     };
 
-    if smp_summary.application_processors > 0 {
-        match smp::prepare_trampoline_page() {
-            Ok(Some(page)) => {
-                let _ = writeln!(
-                    serial::SerialWriter,
-                    "[OK] AP trampoline page reserved at {:#x}, SIPI vector {:#04x}",
-                    page.physical_address,
-                    page.sipi_vector
-                );
-                match smp::install_trampoline_template(page) {
-                    Ok(size) => {
-                        let _ = writeln!(
-                            serial::SerialWriter,
-                            "[OK] AP trampoline template installed and verified: {} bytes",
-                            size
-                        );
-                    }
-                    Err(error) => {
-                        let _ = writeln!(
-                            serial::SerialWriter,
-                            "[WARN] AP startup remains unavailable: template install failed: {:?}",
-                            error
-                        );
-                    }
-                }
-            }
-            Ok(None) => {
-                let _ = serial::write_line(
-                    "[INFO] No application processors require a trampoline page",
-                );
-            }
-            Err(error) => {
-                let _ = writeln!(
-                    serial::SerialWriter,
-                    "[WARN] AP startup remains unavailable: {:?}",
-                    error
-                );
-            }
-        }
+    if !smp::limine_bootstrap_available(smp_summary.eligible_cpus, bsp_apic_id) {
+        let _ = serial::write_line("ERROR: Limine SMP response missing or inconsistent with ACPI topology");
+        halt_forever();
     }
+    let _ = serial::write_line(
+        "[OK] Limine SMP: secondary CPUs bootstrapped and parked with protocol-managed stacks",
+    );
 
     let _ = smp_summary;
 
