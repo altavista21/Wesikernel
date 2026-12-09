@@ -975,6 +975,36 @@ fn qi_descriptor_offset(slot: usize) -> Result<u64, VtdError> {
 
 /// Stages one descriptor in the software-owned queue without publishing IQT.
 /// Hardware cannot consume this entry until a later, separate tail-register write.
+/// Encodes the byte offset of the next QI descriptor for the IQT register.
+fn encode_qi_tail(slot: usize) -> Result<u64, VtdError> {
+    let offset = qi_descriptor_offset(slot)?;
+    if offset & !QI_POINTER_MASK != 0 {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    Ok(offset)
+}
+
+/// Validates a one-entry IQT advance without touching VT-d MMIO registers.
+fn validate_qi_tail_transition(
+    hardware_head: u64,
+    current_tail: u64,
+    next_tail: u64,
+) -> Result<(), VtdError> {
+    let decode_slot = |offset: u64| -> Result<usize, VtdError> {
+        if offset & 0xf != 0 || offset >= (QI_QUEUE_ENTRIES as u64 * 16) {
+            return Err(VtdError::InvalidQiDescriptor);
+        }
+        usize::try_from(offset / 16).map_err(|_| VtdError::InvalidQiDescriptor)
+    };
+    let head = decode_slot(hardware_head)?;
+    let tail = decode_slot(current_tail)?;
+    let next = decode_slot(next_tail)?;
+    if next != (tail + 1) % QI_QUEUE_ENTRIES || next == head {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    Ok(())
+}
+
 fn stage_qi_descriptor(
     queue_physical: u64,
     slot: usize,
@@ -1166,6 +1196,14 @@ pub fn self_check() -> bool {
         && qi_descriptor_offset(1) == Ok(16)
         && qi_descriptor_offset(255) == Ok(4080)
         && qi_descriptor_offset(256).is_err()
+        && encode_qi_tail(0) == Ok(0)
+        && encode_qi_tail(255) == Ok(4080)
+        && encode_qi_tail(256).is_err()
+        && validate_qi_tail_transition(0, 0, 16).is_ok()
+        && validate_qi_tail_transition(16, 0, 16).is_ok()
+        && validate_qi_tail_transition(0, 4080, 0).is_err()
+        && validate_qi_tail_transition(0, 0, 32).is_err()
+        && validate_qi_tail_transition(1, 0, 16).is_err()
         && core::mem::size_of::<QiDescriptor>() == 16
         && core::mem::align_of::<QiDescriptor>() == 16
         && QiDescriptor::ZERO.low == 0
