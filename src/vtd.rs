@@ -90,6 +90,7 @@ pub enum VtdError {
     QiQueueRollback,
     QiCompletionTimeout,
     QiCompletionMismatch,
+    InvalidSecondLevelEntry,
     Pmm(crate::pmm::PmmError),
 }
 
@@ -752,6 +753,61 @@ fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result
     Ok(())
 }
 
+const SECOND_LEVEL_READ: u64 = 1 << 0;
+const SECOND_LEVEL_WRITE: u64 = 1 << 1;
+const SECOND_LEVEL_PERMISSION_MASK: u64 = SECOND_LEVEL_READ | SECOND_LEVEL_WRITE;
+
+/// Encodes a 4 KiB VT-d second-level leaf. Execute permission is deliberately
+/// left clear for device DMA mappings.
+fn encode_second_level_leaf(
+    physical: u64,
+    host_address_width: u8,
+    readable: bool,
+    writable: bool,
+) -> Result<u64, VtdError> {
+    if !(39..=52).contains(&host_address_width)
+        || physical == 0
+        || physical & PAGE_MASK != 0
+        || (!readable && !writable)
+    {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let limit = 1_u64
+        .checked_shl(u32::from(host_address_width))
+        .ok_or(VtdError::InvalidSecondLevelEntry)?;
+    if physical >= limit {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let mut entry = physical;
+    if readable {
+        entry |= SECOND_LEVEL_READ;
+    }
+    if writable {
+        entry |= SECOND_LEVEL_WRITE;
+    }
+    validate_second_level_leaf(entry, host_address_width)?;
+    Ok(entry)
+}
+
+fn validate_second_level_leaf(
+    entry: u64,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
+    if !(39..=52).contains(&host_address_width) {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let limit = 1_u64
+        .checked_shl(u32::from(host_address_width))
+        .ok_or(VtdError::InvalidSecondLevelEntry)?;
+    let address_mask = (limit - 1) & !PAGE_MASK;
+    if entry & !(address_mask | SECOND_LEVEL_PERMISSION_MASK) != 0
+        || entry & SECOND_LEVEL_PERMISSION_MASK == 0
+    {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    Ok(())
+}
+
 fn second_level_page_walk_levels(address_width: u8) -> Result<u8, VtdError> {
     match address_width {
         1 => Ok(3),
@@ -1398,6 +1454,17 @@ pub fn self_check() -> bool {
         && second == Ok(2)
         && same_device_other_function == Ok(3)
         && exhausted == Err(VtdError::DomainRegistryFull)
+        && encode_second_level_leaf(0x1000, 48, true, false) == Ok(0x1001)
+        && encode_second_level_leaf(0x2000, 48, true, true) == Ok(0x2003)
+        && encode_second_level_leaf(0x3000, 48, false, true) == Ok(0x3002)
+        && encode_second_level_leaf(0, 48, true, true).is_err()
+        && encode_second_level_leaf(0x1001, 48, true, true).is_err()
+        && encode_second_level_leaf(0x1_0000_0000_0000, 48, true, true).is_err()
+        && encode_second_level_leaf(0x1000, 48, false, false).is_err()
+        && validate_second_level_leaf(0x1003, 48).is_ok()
+        && validate_second_level_leaf(0x1007, 48).is_ok()
+        && validate_second_level_leaf(0x1000, 48).is_err()
+        && validate_second_level_leaf(0x1_0000_0000_1001, 48).is_err()
         && second_level_page_walk_levels(0).is_err()
         && second_level_page_walk_levels(1) == Ok(3)
         && second_level_page_walk_levels(2) == Ok(4)
