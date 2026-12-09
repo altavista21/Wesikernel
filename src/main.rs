@@ -480,6 +480,21 @@ pub extern "C" fn _start() -> ! {
                 "[OK] VT-d non-present context templates: {} endpoint requester(s) encoded with Present=0",
                 endpoint_domains
             );
+            let qi_queues = summary
+                .units
+                .iter()
+                .take(summary.unit_count)
+                .filter(|unit| unit.qi_queue_physical != 0)
+                .count();
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] VT-d QI queue storage: {} zeroed {}-entry queue(s), hardware not programmed",
+                qi_queues,
+                summary.units.iter().take(summary.unit_count)
+                    .map(|unit| unit.qi_queue_entries)
+                    .max()
+                    .unwrap_or(0)
+            );
         }
         Ok(None) => {
             let _ = serial::write_line("[VT-d DEBUG] no DMAR unit supplied");
