@@ -555,7 +555,9 @@ pub extern "C" fn _start() -> ! {
     };
 
     if !smp::limine_bootstrap_available(smp_summary.eligible_cpus, bsp_apic_id) {
-        let _ = serial::write_line("ERROR: Limine SMP response missing or inconsistent with ACPI topology");
+        let _ = serial::write_line(
+            "ERROR: Limine SMP response missing or inconsistent with ACPI topology",
+        );
         halt_forever();
     }
     let _ = serial::write_line(
