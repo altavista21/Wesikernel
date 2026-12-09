@@ -518,7 +518,7 @@ pub extern "C" fn _start() -> ! {
                 .count();
             if qi_hardware_units > 0 {
                 let _ = serial::write_line(
-                    "[OK] VT-d QI hardware register preflight: IQH/IQT/IQA read and reserved bits clear; hardware untouched",
+                    "[OK] VT-d QI activation preflight: QIES clear, IQH/IQT/IQA zero, no IQE/ITE faults; hardware untouched",
                 );
             }
             let qi_queues = summary
