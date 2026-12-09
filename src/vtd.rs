@@ -789,10 +789,7 @@ fn encode_second_level_leaf(
     Ok(entry)
 }
 
-fn validate_second_level_leaf(
-    entry: u64,
-    host_address_width: u8,
-) -> Result<(), VtdError> {
+fn validate_second_level_leaf(entry: u64, host_address_width: u8) -> Result<(), VtdError> {
     if !(39..=52).contains(&host_address_width) {
         return Err(VtdError::InvalidSecondLevelEntry);
     }
