@@ -475,6 +475,11 @@ pub extern "C" fn _start() -> ! {
                 endpoint_domains,
                 unresolved_scopes
             );
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] VT-d non-present context templates: {} endpoint requester(s) encoded with Present=0",
+                endpoint_domains.saturating_sub(unresolved_scopes.min(endpoint_domains))
+            );
         }
         Ok(None) => {
             let _ = serial::write_line("[VT-d DEBUG] no DMAR unit supplied");
