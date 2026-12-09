@@ -382,10 +382,10 @@ fn select_second_level_aw(
     capabilities: &VtdCapabilities,
     host_address_width: u8,
 ) -> Result<u8, VtdError> {
-    const WIDTHS: [u8; 4] = [30, 39, 48, 57];
+    const WIDTHS: [u8; 4] = [0, 39, 48, 57];
     let maximum_width = host_address_width.min(capabilities.maximum_guest_address_width);
-    for (index, width) in WIDTHS.iter().enumerate().rev() {
-        if *width <= maximum_width && capabilities.sagaw_mask & (1 << index) != 0 {
+    for index in (1..WIDTHS.len()).rev() {
+        if WIDTHS[index] <= maximum_width && capabilities.sagaw_mask & (1 << index) != 0 {
             return Ok(index as u8);
         }
     }
@@ -655,7 +655,6 @@ fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result
 
 fn second_level_page_walk_levels(address_width: u8) -> Result<u8, VtdError> {
     match address_width {
-        0 => Ok(2),
         1 => Ok(3),
         2 => Ok(4),
         3 => Ok(5),
@@ -1086,12 +1085,13 @@ pub fn self_check() -> bool {
         && second == Ok(2)
         && same_device_other_function == Ok(3)
         && exhausted == Err(VtdError::DomainRegistryFull)
-        && second_level_page_walk_levels(0) == Ok(2)
+        && second_level_page_walk_levels(0).is_err()
         && second_level_page_walk_levels(1) == Ok(3)
         && second_level_page_walk_levels(2) == Ok(4)
         && second_level_page_walk_levels(3) == Ok(5)
         && second_level_page_walk_levels(4).is_err()
-        && select_second_level_aw(&decoded, 39) == Ok(0)
+        && select_second_level_aw(&decoded, 39).is_err()
+        && select_second_level_aw(&decoded, 48) == Ok(2)
         && encode_nonpresent_context_high(7, 0) == Ok(7)
         && encode_nonpresent_context_high(7, 2) == Ok(0x0002_0007)
         && encode_nonpresent_context_high(0, 0).is_err()
