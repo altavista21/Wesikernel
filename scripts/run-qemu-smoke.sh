@@ -123,7 +123,7 @@ required_markers=(
     "[OK] VT-d root/context tables:"
     "[OK] VT-d per-device domains:"
     "[OK] VT-d non-present context templates:"
-    "[OK] VT-d non-present context templates:"
+    "[OK] VT-d QI queue storage:"
     "[OK] VMM:"
     "[OK] security hardening:"
     "[OK] Trusted driver registry frozen;"
