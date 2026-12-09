@@ -1,4 +1,5 @@
 use core::ptr::addr_of;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 const LIMINE_MEMORY_MAP_REQUEST_ID: [u64; 4] = [
     0xc7b1_dd30_df4c_8b88,
@@ -16,6 +17,11 @@ const LIMINE_MEMMAP_EXECUTABLE_AND_MODULES: u64 = 6;
 const LIMINE_MEMMAP_FRAMEBUFFER: u64 = 7;
 const LIMINE_MEMMAP_RESERVED_MAPPED: u64 = 8;
 const MAX_MEMORY_MAP_ENTRIES: u64 = 16_384;
+const EMPTY_MEMORY_MAP_ENTRY: MemoryMapEntry = MemoryMapEntry { base: 0, length: 0, entry_type: 0 };
+
+static MEMORY_MAP_SNAPSHOT_COUNT: AtomicU64 = AtomicU64::new(0);
+static mut MEMORY_MAP_SNAPSHOT: [MemoryMapEntry; MAX_MEMORY_MAP_ENTRIES as usize] =
+    [EMPTY_MEMORY_MAP_ENTRY; MAX_MEMORY_MAP_ENTRIES as usize];
 
 #[repr(C)]
 struct MemoryMapRequest {
@@ -71,23 +77,33 @@ pub enum MemoryMapError {
     RangeNotMapped,
 }
 
-/// Reads and validates the memory map supplied by Limine.
+/// Copies and validates Limine's memory map before supervisor protections are enabled.
 pub fn initialize() -> Result<MemoryMapSummary, MemoryMapError> {
-    let count = entry_count()?;
+    let (count, entries) = raw_memory_map_entries()?;
     let mut usable_region_count = 0_u64;
     let mut total_usable_bytes = 0_u64;
 
     for index in 0..count {
-        let region = entry(index)?;
+        // SAFETY: Limine provides an array containing count entry pointers during boot.
+        let entry_ptr = unsafe { entries.add(index as usize).read_volatile() };
+        if entry_ptr.is_null() {
+            return Err(MemoryMapError::NullEntry);
+        }
+        // SAFETY: Each non-null pointer references one Limine memory-map entry.
+        let region = unsafe { entry_ptr.read_volatile() };
 
         if region.length == 0 {
             return Err(MemoryMapError::EmptyRegion);
         }
+        region.base.checked_add(region.length).ok_or(MemoryMapError::AddressOverflow)?;
 
-        region
-            .base
-            .checked_add(region.length)
-            .ok_or(MemoryMapError::AddressOverflow)?;
+        // SAFETY: This static snapshot is exclusively populated during single-core boot.
+        unsafe {
+            addr_of_mut!(MEMORY_MAP_SNAPSHOT)
+                .cast::<MemoryMapEntry>()
+                .add(index as usize)
+                .write(region);
+        }
 
         if region.entry_type == LIMINE_MEMMAP_USABLE {
             usable_region_count += 1;
@@ -101,6 +117,8 @@ pub fn initialize() -> Result<MemoryMapSummary, MemoryMapError> {
         return Err(MemoryMapError::NoUsableMemory);
     }
 
+    MEMORY_MAP_SNAPSHOT_COUNT.store(count, Ordering::Release);
+
     Ok(MemoryMapSummary {
         entry_count: count,
         usable_region_count,
@@ -108,29 +126,29 @@ pub fn initialize() -> Result<MemoryMapSummary, MemoryMapError> {
     })
 }
 
-/// Returns the validated number of entries in the Limine memory map.
+/// Returns the validated number of entries in the kernel-owned memory-map snapshot.
 pub fn entry_count() -> Result<u64, MemoryMapError> {
-    let (count, _) = memory_map_entries()?;
+    let count = MEMORY_MAP_SNAPSHOT_COUNT.load(Ordering::Acquire);
+    if count == 0 {
+        return Err(MemoryMapError::MissingResponse);
+    }
     Ok(count)
 }
 
-/// Returns one copied entry from the Limine memory map.
+/// Returns one copied entry from the kernel-owned memory-map snapshot.
 pub fn entry(index: u64) -> Result<MemoryMapEntry, MemoryMapError> {
-    let (count, entries) = memory_map_entries()?;
-
+    let count = entry_count()?;
     if index >= count {
         return Err(MemoryMapError::EmptyMap);
     }
 
-    // SAFETY: The validated Limine response declares an entries array of count pointers.
-    let entry_ptr = unsafe { entries.add(index as usize).read_volatile() };
-
-    if entry_ptr.is_null() {
-        return Err(MemoryMapError::NullEntry);
-    }
-
-    // SAFETY: Each non-null array element points to a protocol-defined memory-map entry.
-    Ok(unsafe { entry_ptr.read_volatile() })
+    // SAFETY: initialize() publishes only fully populated entries before the count.
+    Ok(unsafe {
+        addr_of!(MEMORY_MAP_SNAPSHOT)
+            .cast::<MemoryMapEntry>()
+            .add(index as usize)
+            .read_volatile()
+    })
 }
 
 /// Validates that a non-empty physical range is fully described by one memory-map entry.
@@ -245,7 +263,7 @@ fn containing_region(physical_base: u64, length: u64) -> Result<MemoryMapEntry, 
     Err(MemoryMapError::RangeNotDescribed)
 }
 
-fn memory_map_entries() -> Result<(u64, *mut *mut MemoryMapEntry), MemoryMapError> {
+fn raw_memory_map_entries() -> Result<(u64, *mut *mut MemoryMapEntry), MemoryMapError> {
     // SAFETY: Limine writes the response pointer before transferring control to the kernel.
     let response_ptr = unsafe { addr_of!(MEMORY_MAP_REQUEST.response).read_volatile() };
 
