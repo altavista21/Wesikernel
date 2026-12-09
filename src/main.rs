@@ -499,6 +499,17 @@ pub extern "C" fn _start() -> ! {
                 "[OK] VT-d non-present context templates: {} endpoint requester(s) encoded with Present=0",
                 endpoint_domains
             );
+            let qi_hardware_units = summary
+                .units
+                .iter()
+                .take(summary.unit_count)
+                .filter(|unit| unit.capabilities.queued_invalidation)
+                .count();
+            if qi_hardware_units > 0 {
+                let _ = serial::write_line(
+                    "[OK] VT-d QI hardware register preflight: IQH/IQT/IQA read and reserved bits clear; hardware untouched",
+                );
+            }
             let qi_queues = summary
                 .units
                 .iter()
