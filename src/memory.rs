@@ -150,6 +150,7 @@ pub fn validate_physical_range(physical_base: u64, length: u64) -> Result<(), Me
 /// not described by the firmware map is accepted as an external MMIO aperture,
 /// but any partial overlap or overlap with RAM/ACPI/bad memory is rejected.
 pub fn validate_mmio_range(physical_base: u64, length: u64) -> Result<(), MemoryMapError> {
+    let _ = crate::serial::write_line("[MMIO DEBUG] validation entered");
     if length == 0 {
         return Err(MemoryMapError::EmptyRange);
     }
@@ -158,8 +159,11 @@ pub fn validate_mmio_range(physical_base: u64, length: u64) -> Result<(), Memory
         .checked_add(length)
         .ok_or(MemoryMapError::RangeOverflow)?;
     let count = entry_count()?;
+    let _ = crate::serial::write_line("[MMIO DEBUG] memory-map count loaded");
     for index in 0..count {
+        let _ = crate::serial::write_line("[MMIO DEBUG] reading memory-map entry");
         let region = entry(index)?;
+        let _ = crate::serial::write_line("[MMIO DEBUG] memory-map entry read");
         if region.length == 0 {
             return Err(MemoryMapError::EmptyRegion);
         }
