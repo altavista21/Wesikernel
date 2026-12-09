@@ -922,9 +922,8 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
             {
                 return Err(VtdError::TableAllocation);
             }
-            let queue_virtual =
-                crate::hhdm::physical_range_to_virtual(queue, PAGE_SIZE).map_err(VtdError::Hhdm)?
-                    as *const u64;
+            let queue_virtual = crate::hhdm::physical_range_to_virtual(queue, PAGE_SIZE)
+                .map_err(VtdError::Hhdm)? as *const u64;
             for word in 0..(PAGE_SIZE as usize / core::mem::size_of::<u64>()) {
                 // SAFETY: The queue page is exclusively owned and remains unprogrammed.
                 if unsafe { ptr::read_volatile(queue_virtual.add(word)) } != 0 {
