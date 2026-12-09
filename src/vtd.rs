@@ -298,7 +298,13 @@ fn map_and_read_unit(
             }
         };
 
-    let second_level_aw = select_second_level_aw(&capabilities, host_address_width)?;
+    let second_level_aw = match select_second_level_aw(&capabilities, host_address_width) {
+        Ok(value) => value,
+        Err(error) => {
+            vmm::unmap_page(virtual_page).map_err(VtdError::Vmm)?;
+            return Err(error);
+        }
+    };
 
     Ok(VtdUnitInfo {
         register_base: physical_page,
@@ -315,6 +321,99 @@ fn map_and_read_unit(
         unresolved_endpoint_scope_count: 0,
         second_level_aw,
     })
+}
+
+fn select_second_level_aw(
+    capabilities: &VtdCapabilities,
+    host_address_width: u8,
+) -> Result<u8, VtdError> {
+    const WIDTHS: [u8; 5] = [30, 39, 48, 57, 64];
+    let maximum_width = host_address_width.min(capabilities.maximum_guest_address_width);
+    for (index, width) in WIDTHS.iter().enumerate().rev() {
+        if *width <= maximum_width && capabilities.sagaw_mask & (1 << index) != 0 {
+            return Ok(index as u8);
+        }
+    }
+    Err(VtdError::InvalidCapabilities)
+}
+
+fn encode_nonpresent_context_high(domain_id: u16, address_width: u8) -> Result<u64, VtdError> {
+    if domain_id == 0 || address_width > 4 {
+        return Err(VtdError::InvalidCapabilities);
+    }
+    Ok(u64::from(domain_id) | (u64::from(address_width) << 16))
+}
+
+fn requester_key(requester: PciRequesterId) -> Result<u64, VtdError> {
+    if requester.segment != 0 || requester.device >= 32 || requester.function >= 8 {
+        return Err(VtdError::InvalidRequester);
+    }
+    Ok((u64::from(requester.bus) << 8)
+        | (u64::from(requester.device) << 3)
+        | u64::from(requester.function)
+        | 1)
+}
+
+fn write_nonpresent_context_template(
+    unit_index: usize,
+    requester: PciRequesterId,
+    domain_id: u16,
+    address_width: u8,
+) -> Result<(), VtdError> {
+    let key = requester_key(requester)?;
+    let context_physical = VTD_CONTEXT_TABLES
+        .get(unit_index)
+        .and_then(|tables| tables.get(usize::from(requester.bus)))
+        .ok_or(VtdError::TableAllocation)?
+        .load(Ordering::Acquire);
+    if context_physical == 0 {
+        return Err(VtdError::TableAllocation);
+    }
+    let context_virtual =
+        crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE).map_err(VtdError::Hhdm)?
+            as *mut u64;
+    let entry_index = usize::from(requester.device) * 8 + usize::from(requester.function);
+    let high = encode_nonpresent_context_high(domain_id, address_width)?;
+    let low_entry = unsafe { context_virtual.add(entry_index * 2) };
+    let high_entry = unsafe { context_virtual.add(entry_index * 2 + 1) };
+
+    // SAFETY: The context page is exclusively owned by this VT-d unit and Present stays zero.
+    unsafe {
+        ptr::write_volatile(low_entry, 0);
+        ptr::write_volatile(high_entry, high);
+    }
+
+    // SAFETY: Read back the same exclusively owned, non-present context entry.
+    let (actual_low, actual_high) =
+        unsafe { (ptr::read_volatile(low_entry), ptr::read_volatile(high_entry)) };
+    if actual_low != 0 || actual_high != high || actual_high & 1 != 0 {
+        return Err(VtdError::TableAllocation);
+    }
+    let _ = key;
+    Ok(())
+}
+
+fn expected_context_high(
+    unit_index: usize,
+    bus: u8,
+    device: u8,
+    function: u8,
+    address_width: u8,
+) -> Result<u64, VtdError> {
+    for (slot, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
+        let stored = record.load(Ordering::Acquire);
+        if stored == 0 {
+            continue;
+        }
+        let encoded = stored - 1;
+        if ((encoded >> 8) & 0xff) == u64::from(bus)
+            && ((encoded >> 3) & 0x1f) == u64::from(device)
+            && (encoded & 0x7) == u64::from(function)
+        {
+            return encode_nonpresent_context_high((slot + 1) as u16, address_width);
+        }
+    }
+    Ok(0)
 }
 
 fn decode_capabilities(
@@ -440,10 +539,7 @@ fn reserve_domain_slot(
     if domain_capacity < 2 {
         return Err(VtdError::InvalidDomainCapacity);
     }
-    let key = (((u64::from(requester.bus)) << 8)
-        | ((u64::from(requester.device)) << 3)
-        | u64::from(requester.function))
-        + 1;
+    let key = requester_key(requester)?;
 
     for (index, record) in records.iter().enumerate() {
         if record.load(Ordering::Acquire) == key {
@@ -728,8 +824,13 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
             for entry in 0..256_usize {
                 let device = entry / 8;
                 let function = entry % 8;
-                let expected_high =
-                    expected_context_high(unit_index, bus as u8, device as u8, function as u8)?;
+                let expected_high = expected_context_high(
+                    unit_index,
+                    bus as u8,
+                    device as u8,
+                    function as u8,
+                    unit.second_level_aw,
+                )?;
                 // SAFETY: Each context table is exclusively owned by this VT-d unit.
                 let (context_low, context_high) = unsafe {
                     (
@@ -749,6 +850,9 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
 /// Releases all table pages if construction fails before the tables are published.
 fn rollback_translation_tables(summary: &VtdSummary) {
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
+        for record in &VTD_DEVICE_DOMAINS[unit_index] {
+            record.store(0, Ordering::Release);
+        }
         for bus in 0..unit.context_table_count.min(256) {
             let context = VTD_CONTEXT_TABLES[unit_index][bus].swap(0, Ordering::AcqRel);
             if context != 0 {
