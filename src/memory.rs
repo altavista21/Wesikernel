@@ -1,4 +1,4 @@
-use core::ptr::addr_of;
+use core::ptr::{addr_of, addr_of_mut};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const LIMINE_MEMORY_MAP_REQUEST_ID: [u64; 4] = [
@@ -182,15 +182,9 @@ pub fn validate_mmio_range(physical_base: u64, length: u64) -> Result<(), Memory
     let range_end = physical_base
         .checked_add(length)
         .ok_or(MemoryMapError::RangeOverflow)?;
-    let (count, entries) = memory_map_entries()?;
+    let count = entry_count()?;
     for index in 0..count {
-        // SAFETY: The Limine response declares an array of count entry pointers.
-        let region_ptr = unsafe { entries.add(index as usize).read_volatile() };
-        if region_ptr.is_null() {
-            return Err(MemoryMapError::NullEntry);
-        }
-        // SAFETY: Each non-null pointer references a Limine memory-map entry.
-        let region = unsafe { region_ptr.read_volatile() };
+        let region = entry(index)?;
         if region.length == 0 {
             return Err(MemoryMapError::EmptyRegion);
         }
