@@ -25,6 +25,99 @@ static TRAMPOLINE_INSTALLED: AtomicBool = AtomicBool::new(false);
 static STARTUP_LOCK: AtomicBool = AtomicBool::new(false);
 static CPUS: [CpuSlot; MAX_LOCAL_APIC_CPUS] = [const { CpuSlot::new() }; MAX_LOCAL_APIC_CPUS];
 
+// Limine starts and parks secondary CPUs before transferring control to the BSP.
+// The kernel releases each AP by atomically publishing its 64-bit entry point.
+#[repr(C)]
+struct LimineSmpInfo {
+    processor_id: u32,
+    lapic_id: u32,
+    reserved: u64,
+    goto_address: usize,
+    extra_argument: u64,
+}
+
+#[repr(C)]
+struct LimineSmpResponse {
+    revision: u64,
+    flags: u32,
+    bsp_lapic_id: u32,
+    cpu_count: u64,
+    cpus: *mut *mut LimineSmpInfo,
+}
+
+#[repr(C)]
+struct LimineSmpRequest {
+    id: [u64; 4],
+    revision: u64,
+    response: *mut LimineSmpResponse,
+    flags: u64,
+}
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static mut LIMINE_SMP_REQUEST: LimineSmpRequest = LimineSmpRequest {
+    id: [
+        0xc7b1_dd30_df4c_8b88,
+        0x0a82_e883_a194_f07b,
+        0x95a6_7b81_9a1b_857e,
+        0xa0b6_1b72_3b6a_73e0,
+    ],
+    revision: 0,
+    response: core::ptr::null_mut(),
+    flags: 0,
+};
+
+fn limine_smp_response() -> Option<*mut LimineSmpResponse> {
+    // SAFETY: Limine populates this request response before entering the BSP.
+    let response = unsafe {
+        core::ptr::addr_of!(LIMINE_SMP_REQUEST.response).read_volatile()
+    };
+    if response.is_null() {
+        None
+    } else {
+        Some(response)
+    }
+}
+
+/// Confirms that Limine supplied a valid parked-CPU set matching ACPI topology.
+pub fn limine_bootstrap_available(expected_cpus: usize, bsp_apic_id: u32) -> bool {
+    let Some(response) = limine_smp_response() else {
+        return false;
+    };
+    // SAFETY: The response and CPU pointer array are owned by Limine and remain
+    // valid for the lifetime of the kernel.
+    let response = unsafe { &*response };
+    response.cpu_count == expected_cpus as u64
+        && response.bsp_lapic_id == bsp_apic_id
+        && !response.cpus.is_null()
+        && response.cpu_count > 0
+        && response.cpu_count <= MAX_LOCAL_APIC_CPUS as u64
+}
+
+/// Limine's AP callback receives the stable per-CPU descriptor in RDI.
+extern "C" fn limine_application_processor_entry(info: *mut LimineSmpInfo) -> ! {
+    // SAFETY: Limine passes a valid descriptor pointer as specified by its SMP ABI.
+    let Some(info) = (unsafe { info.as_ref() }) else {
+        halt_application_processor();
+    };
+    let count = CPU_COUNT.load(Ordering::Acquire) as usize;
+    let mut logical_id = None;
+    for index in 1..count {
+        let slot = &CPUS[index];
+        if slot.apic_id.load(Ordering::Acquire) == info.lapic_id
+            && slot.processor_uid.load(Ordering::Acquire) == info.processor_id
+        {
+            logical_id = Some(index);
+            break;
+        }
+    }
+    match logical_id {
+        Some(index) => ap_kernel_entry(index as u64),
+        None => halt_application_processor(),
+    }
+}
+
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum CpuState {
@@ -611,9 +704,12 @@ pub fn prepare_startup(logical_id: usize) -> Result<ApStartupInfo, SmpError> {
 /// initialized the local APIC and PIT. This routine waits for the AP's
 /// per-CPU descriptor and Local APIC initialization before returning.
 /// Only one AP may be started at a time because the handoff record is shared.
+/// Releases one Limine-parked application processor into the kernel.
+///
+/// Limine has already brought the AP into the BSP's 64-bit execution state and
+/// supplied a private startup stack. The atomic goto_address publication is
+/// the protocol-defined release mechanism; no low-memory SIPI trampoline is used.
 pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
-    const INIT_ASSERT_DELAY_US: u32 = 10_000;
-    const STARTUP_IPI_DELAY_US: u32 = 200;
     const ONLINE_TIMEOUT_INTERVALS: usize = 100;
     const ONLINE_POLL_INTERVAL_US: u32 = 10_000;
 
@@ -627,30 +723,62 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
     }
 
     let _guard = StartupLockGuard::acquire()?;
-    if !TRAMPOLINE_INSTALLED.load(Ordering::Acquire) {
-        return Err(SmpError::TrampolineNotInstalled);
+    let count = cpu_count()?;
+    if logical_id == 0 || logical_id >= count {
+        return Err(SmpError::InvalidLogicalId);
     }
 
-    let page_address = TRAMPOLINE_PAGE.load(Ordering::Acquire);
-    let page = trampoline_page_info(page_address)?;
-    let startup = prepare_startup(logical_id)?;
+    let Some(response) = limine_smp_response() else {
+        return Err(SmpError::TrampolineNotInstalled);
+    };
+    // SAFETY: The Limine response remains valid after boot.
+    let response_ref = unsafe { &*response };
+    if response_ref.cpus.is_null()
+        || response_ref.cpu_count != count as u64
+        || response_ref.cpu_count > MAX_LOCAL_APIC_CPUS as u64
+    {
+        return Err(SmpError::InvalidTopology);
+    }
+
+    let slot = &CPUS[logical_id];
+    let apic_id = slot.apic_id.load(Ordering::Acquire);
+    let processor_uid = slot.processor_uid.load(Ordering::Acquire);
+    let mut target = core::ptr::null_mut();
+    for index in 0..response_ref.cpu_count as usize {
+        // SAFETY: Limine supplies an array with cpu_count valid descriptor pointers.
+        let candidate = unsafe { response_ref.cpus.add(index).read_volatile() };
+        if candidate.is_null() {
+            return Err(SmpError::InvalidTopology);
+        }
+        // SAFETY: Each candidate points to a Limine-owned CPU descriptor.
+        let descriptor = unsafe { &*candidate };
+        if descriptor.lapic_id == apic_id && descriptor.processor_id == processor_uid {
+            target = candidate;
+            break;
+        }
+    }
+    if target.is_null() {
+        return Err(SmpError::InvalidTopology);
+    }
+
+    slot.state
+        .compare_exchange(
+            CpuState::Discovered as u8,
+            CpuState::Starting as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .map_err(|_| SmpError::InvalidStateTransition)?;
+
+    // SAFETY: goto_address is naturally aligned in the Limine descriptor.
+    // Limine specifies an atomic write as the AP release operation.
+    unsafe {
+        let field = core::ptr::addr_of_mut!((*target).goto_address);
+        core::sync::atomic::AtomicUsize::from_ptr(field)
+            .store(limine_application_processor_entry as usize, Ordering::Release);
+    }
 
     let result = (|| {
-        write_trampoline_parameters(&startup)?;
-        // Publish the complete handoff record before the target receives INIT.
-        fence(Ordering::Release);
-
-        let destination =
-            u8::try_from(startup.apic_id).map_err(|_| SmpError::TrampolineParametersInvalid)?;
-        crate::apic::send_init_ipi(destination, true)?;
-        crate::pit::delay_microseconds(INIT_ASSERT_DELAY_US)?;
-        crate::apic::send_init_ipi(destination, false)?;
-        crate::pit::delay_microseconds(STARTUP_IPI_DELAY_US)?;
-
-        crate::apic::send_startup_ipi(destination, page.sipi_vector)?;
-        crate::pit::delay_microseconds(STARTUP_IPI_DELAY_US)?;
-        crate::apic::send_startup_ipi(destination, page.sipi_vector)?;
-
         for _ in 0..ONLINE_TIMEOUT_INTERVALS {
             match cpu_info(logical_id)?.state {
                 CpuState::Online => return Ok(()),
@@ -660,7 +788,6 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
             }
             crate::pit::delay_microseconds(ONLINE_POLL_INTERVAL_US)?;
         }
-
         Err(SmpError::StartupTimeout)
     })();
 
