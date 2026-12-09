@@ -269,7 +269,6 @@ fn map_and_read_unit(
         fault_status,
         capabilities,
         root_table_physical: 0,
-        context_table_physical: [0; 256],
         context_table_count: 0,
     })
 }
