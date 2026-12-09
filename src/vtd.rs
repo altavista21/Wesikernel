@@ -34,6 +34,10 @@ static VTD_DEVICE_DOMAINS: [[AtomicU64; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DM
     [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_QI_QUEUES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_SECOND_LEVEL_ROOTS: [[AtomicU64; MAX_DEVICE_DOMAINS];
+    crate::acpi::MAX_DMAR_UNITS] =
+    [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] };
+        crate::acpi::MAX_DMAR_UNITS];
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -378,7 +382,7 @@ fn select_second_level_aw(
     capabilities: &VtdCapabilities,
     host_address_width: u8,
 ) -> Result<u8, VtdError> {
-    const WIDTHS: [u8; 5] = [30, 39, 48, 57, 64];
+    const WIDTHS: [u8; 4] = [30, 39, 48, 57];
     let maximum_width = host_address_width.min(capabilities.maximum_guest_address_width);
     for (index, width) in WIDTHS.iter().enumerate().rev() {
         if *width <= maximum_width && capabilities.sagaw_mask & (1 << index) != 0 {
@@ -649,6 +653,63 @@ fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result
     Ok(())
 }
 
+fn second_level_page_walk_levels(address_width: u8) -> Result<u8, VtdError> {
+    match address_width {
+        0 => Ok(2),
+        1 => Ok(3),
+        2 => Ok(4),
+        3 => Ok(5),
+        _ => Err(VtdError::InvalidCapabilities),
+    }
+}
+
+fn prepare_second_level_root(
+    unit_index: usize,
+    domain_id: u16,
+    address_width: u8,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
+    let _levels = second_level_page_walk_levels(address_width)?;
+    let slot = usize::from(domain_id).checked_sub(1).ok_or(VtdError::InvalidDomainCapacity)?;
+    let root_slot = VTD_SECOND_LEVEL_ROOTS
+        .get(unit_index)
+        .and_then(|roots| roots.get(slot))
+        .ok_or(VtdError::DomainRegistryFull)?;
+    if root_slot.load(Ordering::Acquire) != 0 {
+        return Ok(());
+    }
+    let physical_limit = 1_u64
+        .checked_shl(u32::from(host_address_width.min(52)))
+        .ok_or(VtdError::TableAddressWidth)?;
+    let physical = crate::pmm::allocate_zeroed_frame_below(physical_limit)
+        .map_err(VtdError::Pmm)?
+        .ok_or(VtdError::TableAllocation)?;
+    if physical == 0 || physical & PAGE_MASK != 0 || physical >= physical_limit {
+        let _ = crate::pmm::free_frame(physical);
+        return Err(VtdError::TableAddressWidth);
+    }
+    let virtual_address = match crate::hhdm::physical_range_to_virtual(physical, PAGE_SIZE) {
+        Ok(address) => address as *const u64,
+        Err(error) => {
+            let _ = crate::pmm::free_frame(physical);
+            return Err(VtdError::Hhdm(error));
+        }
+    };
+    for entry in 0..(PAGE_SIZE as usize / core::mem::size_of::<u64>()) {
+        // SAFETY: This zeroed page is exclusively owned by this inactive domain root.
+        if unsafe { ptr::read_volatile(virtual_address.add(entry)) } != 0 {
+            let _ = crate::pmm::free_frame(physical);
+            return Err(VtdError::TableAllocation);
+        }
+    }
+    match root_slot.compare_exchange(0, physical, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => Ok(()),
+        Err(existing) => {
+            let _ = crate::pmm::free_frame(physical);
+            if existing == 0 { Err(VtdError::TableAllocation) } else { Ok(()) }
+        }
+    }
+}
 fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Result<(), VtdError> {
     for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
         if scope.scope_type != 1 {
@@ -670,6 +731,12 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Res
                     unit.capabilities.domain_count,
                 ) {
                     Ok(domain_id) => {
+                        prepare_second_level_root(
+                            unit_index,
+                            domain_id,
+                            unit.second_level_aw,
+                            dmar.host_address_width,
+                        )?;
                         write_nonpresent_context_template(
                             unit_index,
                             requester,
@@ -1166,6 +1233,26 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
         if unit.root_table_physical == 0 || unit.context_table_count != 256 {
             return Err(VtdError::TableAllocation);
         }
+        for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
+            if record.load(Ordering::Acquire) == 0 {
+                if VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) != 0 {
+                    return Err(VtdError::TableAllocation);
+                }
+                continue;
+            }
+            let root = VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire);
+            if root == 0 || root & PAGE_MASK != 0 {
+                return Err(VtdError::TableAllocation);
+            }
+            let root_virtual = crate::hhdm::physical_range_to_virtual(root, PAGE_SIZE)
+                .map_err(VtdError::Hhdm)? as *const u64;
+            for entry in 0..(PAGE_SIZE as usize / core::mem::size_of::<u64>()) {
+                // SAFETY: This inactive root is owned by the corresponding domain.
+                if unsafe { ptr::read_volatile(root_virtual.add(entry)) } != 0 {
+                    return Err(VtdError::TableAllocation);
+                }
+            }
+        }
         let root_virtual =
             crate::hhdm::physical_range_to_virtual(unit.root_table_physical, PAGE_SIZE)
                 .map_err(VtdError::Hhdm)? as *const u64;
@@ -1236,8 +1323,13 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
 /// Releases all table pages if construction fails before the tables are published.
 fn rollback_translation_tables(summary: &VtdSummary) {
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
-        for record in &VTD_DEVICE_DOMAINS[unit_index] {
+        for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
             record.store(0, Ordering::Release);
+            let root = VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index]
+                .swap(0, Ordering::AcqRel);
+            if root != 0 {
+                let _ = crate::pmm::free_frame(root);
+            }
         }
         let qi_queue = VTD_QI_QUEUES[unit_index].swap(0, Ordering::AcqRel);
         if qi_queue != 0 {
