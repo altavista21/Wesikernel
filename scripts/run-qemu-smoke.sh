@@ -128,7 +128,7 @@ required_markers=(
     "[OK] Local APIC initialized:"
     "[OK] IOAPIC:"
     "[OK] SMP topology:"
-    "[OK] AP trampoline template installed and verified:"
+    "[OK] Limine SMP: secondary CPUs bootstrapped and parked with protocol-managed stacks"
     "[OK] IRQ0 delivery self-check:"
     "[OK] LAPIC periodic timer self-check:"
     "[OK] SMP AP startup self-check: 4/4 CPUs online"
