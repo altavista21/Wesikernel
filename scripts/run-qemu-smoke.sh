@@ -123,6 +123,7 @@ required_markers=(
     "[OK] VT-d root/context tables:"
     "[OK] VT-d per-device domains:"
     "[OK] VT-d non-present context templates:"
+    "[OK] VT-d QI hardware register preflight: IQH/IQT/IQA read and reserved bits clear; hardware untouched"
     "[OK] VT-d QI queue storage:"
     "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; queue remains disabled"
     "[OK] VT-d QI register layout: IQH/IQT offsets and IQA reserved-bit masks validated; hardware remains untouched"
