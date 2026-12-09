@@ -73,6 +73,7 @@ pub enum VtdError {
     ContextTableMissing,
     ContextTemplateMismatch,
     ContextTableVerification,
+    InvalidQiDescriptor,
     Pmm(crate::pmm::PmmError),
 }
 
@@ -665,6 +666,145 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Res
     Ok(())
 }
 
+const QI_DESC_TYPE_CONTEXT: u64 = 0x1;
+const QI_DESC_TYPE_IOTLB: u64 = 0x2;
+const QI_DESC_TYPE_WAIT: u64 = 0x5;
+const QI_GRANULARITY_GLOBAL: u64 = 0x1;
+const QI_GRANULARITY_DOMAIN: u64 = 0x2;
+const QI_CONTEXT_RESERVED_LOW: u64 = 0xfffc_0000_0000_f1c0;
+const QI_IOTLB_RESERVED_LOW: u64 = 0xffff_ffff_0000_f100;
+const QI_IOTLB_RESERVED_HIGH: u64 = 0x0000_0000_0000_0f80;
+const QI_WAIT_RESERVED_LOW: u64 = 0xffff_ffff_ffff_f100;
+const QI_WAIT_RESERVED_HIGH: u64 = 0x3;
+const QI_WAIT_STATUS_WRITE: u64 = 1 << 5;
+const QI_WAIT_FENCE: u64 = 1 << 6;
+const QI_IOTLB_DRAIN_READS: u64 = 1 << 7;
+const QI_IOTLB_DRAIN_WRITES: u64 = 1 << 6;
+
+/// One 128-bit legacy queued-invalidation descriptor.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct QiDescriptor {
+    low: u64,
+    high: u64,
+}
+
+impl QiDescriptor {
+    const ZERO: Self = Self { low: 0, high: 0 };
+}
+
+fn encode_context_invalidation(domain_id: Option<u16>, domain_capacity: u32) -> Result<QiDescriptor, VtdError> {
+    let granularity = match domain_id {
+        None => QI_GRANULARITY_GLOBAL,
+        Some(id) if id != 0 && u32::from(id) < domain_capacity => QI_GRANULARITY_DOMAIN,
+        Some(_) => return Err(VtdError::InvalidQiDescriptor),
+    };
+    let did = u64::from(domain_id.unwrap_or(0));
+    let descriptor = QiDescriptor {
+        low: QI_DESC_TYPE_CONTEXT | (granularity << 4) | (did << 16),
+        high: 0,
+    };
+    validate_context_invalidation(descriptor)?;
+    Ok(descriptor)
+}
+
+fn validate_context_invalidation(descriptor: QiDescriptor) -> Result<(), VtdError> {
+    if descriptor.high != 0
+        || descriptor.low & QI_CONTEXT_RESERVED_LOW != 0
+        || descriptor.low & 0xf != QI_DESC_TYPE_CONTEXT
+        || descriptor.low & (3 << 4) == 0
+        || descriptor.low & (3 << 4) == (3 << 4)
+    {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    let granularity = (descriptor.low >> 4) & 3;
+    let did = ((descriptor.low >> 16) & 0xffff) as u16;
+    if (granularity == QI_GRANULARITY_GLOBAL && did != 0)
+        || (granularity == QI_GRANULARITY_DOMAIN && did == 0)
+    {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    Ok(())
+}
+
+fn encode_iotlb_invalidation(domain_id: Option<u16>, domain_capacity: u32) -> Result<QiDescriptor, VtdError> {
+    let granularity = match domain_id {
+        None => QI_GRANULARITY_GLOBAL,
+        Some(id) if id != 0 && u32::from(id) < domain_capacity => QI_GRANULARITY_DOMAIN,
+        Some(_) => return Err(VtdError::InvalidQiDescriptor),
+    };
+    let did = u64::from(domain_id.unwrap_or(0));
+    let descriptor = QiDescriptor {
+        low: QI_DESC_TYPE_IOTLB
+            | (granularity << 4)
+            | (did << 16)
+            | QI_IOTLB_DRAIN_READS
+            | QI_IOTLB_DRAIN_WRITES,
+        high: 0,
+    };
+    validate_iotlb_invalidation(descriptor)?;
+    Ok(descriptor)
+}
+
+fn validate_iotlb_invalidation(descriptor: QiDescriptor) -> Result<(), VtdError> {
+    if descriptor.low & QI_IOTLB_RESERVED_LOW != 0
+        || descriptor.high & QI_IOTLB_RESERVED_HIGH != 0
+        || descriptor.low & 0xf != QI_DESC_TYPE_IOTLB
+    {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    let granularity = (descriptor.low >> 4) & 3;
+    let did = ((descriptor.low >> 16) & 0xffff) as u16;
+    if granularity == 0
+        || granularity == 3
+        || (granularity == QI_GRANULARITY_GLOBAL && did != 0)
+        || (granularity == QI_GRANULARITY_DOMAIN && did == 0)
+        || descriptor.high != 0
+    {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    Ok(())
+}
+
+fn encode_invalidation_wait(status_physical: u64, status_data: u32, address_width: u8) -> Result<QiDescriptor, VtdError> {
+    if status_physical == 0
+        || status_physical & 3 != 0
+        || address_width == 0
+        || address_width > 52
+    {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    let address_limit = 1_u64
+        .checked_shl(u32::from(address_width))
+        .ok_or(VtdError::InvalidQiDescriptor)?;
+    if status_physical >= address_limit || status_physical & !0x000f_ffff_ffff_fffc != 0 {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    let descriptor = QiDescriptor {
+        low: (u64::from(status_data) << 32)
+            | QI_WAIT_STATUS_WRITE
+            | QI_WAIT_FENCE
+            | QI_DESC_TYPE_WAIT,
+        high: status_physical,
+    };
+    validate_invalidation_wait(descriptor)?;
+    Ok(descriptor)
+}
+
+fn validate_invalidation_wait(descriptor: QiDescriptor) -> Result<(), VtdError> {
+    if descriptor.low & QI_WAIT_RESERVED_LOW != 0
+        || descriptor.high & QI_WAIT_RESERVED_HIGH != 0
+        || descriptor.low & 0xf != QI_DESC_TYPE_WAIT
+        || descriptor.low & QI_WAIT_STATUS_WRITE == 0
+        || descriptor.low & QI_WAIT_FENCE == 0
+        || descriptor.low & (1 << 4) != 0
+        || descriptor.high == 0
+    {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    Ok(())
+}
+
 /// Pure regression checks for VT-d capabilities, requester resolution, and domain IDs.
 pub fn self_check() -> bool {
     let version = 0x10;
@@ -809,6 +949,27 @@ pub fn self_check() -> bool {
         && validate_qi_queue_address(0, 39).is_err()
         && validate_qi_queue_address(0x1001, 39).is_err()
         && validate_qi_queue_address(0x8000_0000_0000, 39).is_err()
+        && core::mem::size_of::<QiDescriptor>() == 16
+        && core::mem::align_of::<QiDescriptor>() == 16
+        && QiDescriptor::ZERO == QiDescriptor { low: 0, high: 0 }
+        && encode_context_invalidation(None, 128)
+            == Ok(QiDescriptor { low: 0x11, high: 0 })
+        && encode_context_invalidation(Some(7), 128)
+            == Ok(QiDescriptor { low: 0x0007_0021, high: 0 })
+        && encode_context_invalidation(Some(0), 128).is_err()
+        && encode_context_invalidation(Some(128), 128).is_err()
+        && validate_context_invalidation(QiDescriptor { low: 0x0007_0021 | (1 << 8), high: 0 }).is_err()
+        && encode_iotlb_invalidation(None, 128)
+            == Ok(QiDescriptor { low: 0xd2, high: 0 })
+        && encode_iotlb_invalidation(Some(7), 128)
+            == Ok(QiDescriptor { low: 0x0007_00e2, high: 0 })
+        && encode_iotlb_invalidation(Some(128), 128).is_err()
+        && validate_iotlb_invalidation(QiDescriptor { low: 0xd2, high: 1 << 11 }).is_err()
+        && encode_invalidation_wait(0x4000, 0x1234_5678, 39)
+            == Ok(QiDescriptor { low: 0x1234_5678_0000_0065, high: 0x4000 })
+        && encode_invalidation_wait(0x4001, 1, 39).is_err()
+        && encode_invalidation_wait(0x8000_0000_0000, 1, 39).is_err()
+        && validate_invalidation_wait(QiDescriptor { low: 0x65 | (1 << 12), high: 0x4000 }).is_err()
 }
 
 /// Builds inert VT-d root/context tables. Every bus receives a context table,
