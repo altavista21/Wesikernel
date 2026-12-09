@@ -88,6 +88,8 @@ pub enum VtdError {
     QiQueueFull,
     QiQueueEmpty,
     QiQueueRollback,
+    QiCompletionTimeout,
+    QiCompletionMismatch,
     Pmm(crate::pmm::PmmError),
 }
 
@@ -1038,6 +1040,34 @@ fn encode_invalidation_wait(
     Ok(descriptor)
 }
 
+/// Polls a software-provided completion value with a strict upper bound.
+/// This helper is hardware-agnostic; callers must only use it after a future
+/// QI submission path has safely published a completion-wait descriptor.
+fn wait_for_qi_completion<F>(
+    expected: u32,
+    pending: u32,
+    maximum_polls: usize,
+    mut read_status: F,
+) -> Result<(), VtdError>
+where
+    F: FnMut() -> u32,
+{
+    if expected == pending || maximum_polls == 0 {
+        return Err(VtdError::QiCompletionTimeout);
+    }
+    for _ in 0..maximum_polls {
+        let status = read_status();
+        if status == expected {
+            return Ok(());
+        }
+        if status != pending {
+            return Err(VtdError::QiCompletionMismatch);
+        }
+        core::hint::spin_loop();
+    }
+    Err(VtdError::QiCompletionTimeout)
+}
+
 fn validate_invalidation_wait(descriptor: QiDescriptor) -> Result<(), VtdError> {
     if descriptor.low & QI_WAIT_RESERVED_LOW != 0
         || descriptor.high & QI_WAIT_RESERVED_HIGH != 0
@@ -1435,6 +1465,21 @@ pub fn self_check() -> bool {
             })
         && encode_invalidation_wait(0x4001, 1, 39).is_err()
         && encode_invalidation_wait(0x8000_0000_0000, 1, 39).is_err()
+        && wait_for_qi_completion(0x1234, 0xffff, 1, || 0x1234).is_ok()
+        && {
+            let mut reads = 0;
+            wait_for_qi_completion(0x1234, 0xffff, 3, || {
+                reads += 1;
+                if reads < 3 { 0xffff } else { 0x1234 }
+            }) == Ok(())
+                && reads == 3
+        }
+        && wait_for_qi_completion(0x1234, 0xffff, 2, || 0xffff)
+            == Err(VtdError::QiCompletionTimeout)
+        && wait_for_qi_completion(0x1234, 0xffff, 2, || 0x5678)
+            == Err(VtdError::QiCompletionMismatch)
+        && wait_for_qi_completion(0x1234, 0xffff, 0, || 0x1234)
+            == Err(VtdError::QiCompletionTimeout)
         && validate_invalidation_wait(QiDescriptor {
             low: 0x65 | (1 << 12),
             high: 0x4000,
