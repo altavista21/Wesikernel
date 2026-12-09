@@ -1,3 +1,4 @@
+use core::fmt::Write;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -127,6 +128,7 @@ pub fn initialize(
         return Err(VtdError::InvalidPatMemoryType);
     }
 
+    let _ = crate::serial::write_line("[VT-d DEBUG] beginning remapping-unit discovery");
     let mut summary = VtdSummary {
         units: [VtdUnitInfo::EMPTY; crate::acpi::MAX_DMAR_UNITS],
         unit_count: 0,
@@ -143,8 +145,10 @@ pub fn initialize(
             return Err(VtdError::TooManyUnits);
         }
 
+        let _ = writeln!(crate::serial::SerialWriter, "[VT-d DEBUG] mapping unit {} at {:#x}", index, unit.register_base);
         match map_and_read_unit(unit.register_base, index, pat, dmar.host_address_width) {
             Ok(info) => {
+                let _ = writeln!(crate::serial::SerialWriter, "[VT-d DEBUG] unit {} registers read; preparing tables", index);
                 summary.units[index] = info;
                 summary.unit_count += 1;
             }
@@ -159,12 +163,14 @@ pub fn initialize(
         return Err(VtdError::InvalidCapabilities);
     }
 
+    let _ = crate::serial::write_line("[VT-d DEBUG] allocating root/context tables");
     if let Err(error) = prepare_translation_tables(&mut summary, dmar.host_address_width) {
         rollback_translation_tables(&summary);
         rollback_mappings(&summary)?;
         return Err(error);
     }
 
+    let _ = crate::serial::write_line("[VT-d DEBUG] root/context table verification passed");
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         VTD_ROOT_TABLES[index].store(unit.root_table_physical, Ordering::Release);
     }
@@ -187,6 +193,7 @@ fn map_and_read_unit(
         return Err(VtdError::InvalidRegisterBase);
     }
     memory::validate_mmio_range(physical_page, VTD_REGISTER_WINDOW_SIZE)?;
+    let _ = crate::serial::write_line("[VT-d DEBUG] MMIO range validated");
 
     match memory::validate_hhdm_range(physical_page, VTD_REGISTER_WINDOW_SIZE) {
         Ok(()) => {
@@ -225,12 +232,14 @@ fn map_and_read_unit(
         no_execute: true,
     };
     vmm::map_page(virtual_page, physical_page, flags).map_err(VtdError::Vmm)?;
+    let _ = crate::serial::write_line("[VT-d DEBUG] register page mapped");
 
     let version = read_u32(virtual_page + REGISTER_VERSION);
     let capability = read_u64(virtual_page + REGISTER_CAPABILITY);
     let extended_capability = read_u64(virtual_page + REGISTER_EXTENDED_CAPABILITY);
     let global_status = read_u32(virtual_page + REGISTER_GLOBAL_STATUS);
     let fault_status = read_u32(virtual_page + REGISTER_FAULT_STATUS);
+    let _ = crate::serial::write_line("[VT-d DEBUG] register reads completed");
 
     let capabilities =
         match decode_capabilities(version, capability, extended_capability, host_address_width) {
