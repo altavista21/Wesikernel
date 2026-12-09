@@ -124,6 +124,7 @@ required_markers=(
     "[OK] VT-d per-device domains:"
     "[OK] VT-d non-present context templates:"
     "[OK] VT-d QI queue storage:"
+    "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; queue remains disabled"
     "[OK] VMM:"
     "[OK] security hardening:"
     "[OK] Trusted driver registry frozen;"
