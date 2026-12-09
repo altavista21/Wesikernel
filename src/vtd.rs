@@ -22,6 +22,10 @@ static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
     [const { [const { AtomicU64::new(0) }; 256] }; crate::acpi::MAX_DMAR_UNITS];
+const MAX_DEVICE_DOMAINS: usize = 64;
+static VTD_DEVICE_DOMAINS: [[AtomicU64; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] =
+    [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] };
+        crate::acpi::MAX_DMAR_UNITS];
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -61,6 +65,9 @@ pub enum VtdError {
     InvalidCapabilities,
     TableAddressWidth,
     TableAllocation,
+    DomainRegistryFull,
+    InvalidRequester,
+    InvalidDomainCapacity,
     Pmm(crate::pmm::PmmError),
 }
 
@@ -92,6 +99,8 @@ pub struct VtdUnitInfo {
     pub capabilities: VtdCapabilities,
     pub root_table_physical: u64,
     pub context_table_count: usize,
+    pub endpoint_domain_count: usize,
+    pub unresolved_endpoint_scope_count: usize,
 }
 
 impl VtdUnitInfo {
@@ -113,6 +122,8 @@ impl VtdUnitInfo {
         },
         root_table_physical: 0,
         context_table_count: 0,
+        endpoint_domain_count: 0,
+        unresolved_endpoint_scope_count: 0,
     };
 }
 
@@ -195,6 +206,7 @@ pub fn initialize(
         rollback_mappings(&summary)?;
         return Err(error);
     }
+    prepare_endpoint_domains(dmar, &mut summary);
 
     let _ = crate::serial::write_emergency("[VT-d DEBUG] root/context table verification passed\n");
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
@@ -401,7 +413,77 @@ where
     Ok(Some(requester))
 }
 
-/// Pure regression checks for VT-d capabilities and DMAR PCI requester resolution.
+/// Reserves one bounded domain ID for a PCI requester without activating its context.
+fn reserve_domain_slot(
+    records: &[AtomicU64; MAX_DEVICE_DOMAINS],
+    requester: PciRequesterId,
+    domain_capacity: u32,
+) -> Result<u16, VtdError> {
+    if requester.segment != 0
+        || requester.device >= 32
+        || requester.function >= 8
+        || domain_capacity < 2
+    {
+        return Err(VtdError::InvalidRequester);
+    }
+    let key = (((u64::from(requester.bus)) << 8)
+        | ((u64::from(requester.device)) << 3)
+        | u64::from(requester.function))
+        + 1;
+
+    for (index, record) in records.iter().enumerate() {
+        if record.load(Ordering::Acquire) == key {
+            return u16::try_from(index + 1).map_err(|_| VtdError::DomainRegistryFull);
+        }
+    }
+
+    for (index, record) in records.iter().enumerate() {
+        let domain_id = index + 1;
+        if domain_id >= MAX_DEVICE_DOMAINS || domain_id as u32 >= domain_capacity {
+            return Err(VtdError::DomainRegistryFull);
+        }
+        if record
+            .compare_exchange(0, key, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            return u16::try_from(domain_id).map_err(|_| VtdError::DomainRegistryFull);
+        }
+    }
+    Err(VtdError::DomainRegistryFull)
+}
+
+fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) {
+    for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
+        if scope.scope_type != 1 {
+            continue;
+        }
+        let unit_index = usize::from(scope.remapping_unit_index);
+        let Some(unit) = summary.units.get_mut(unit_index).filter(|_| unit_index < summary.unit_count)
+        else {
+            continue;
+        };
+        match resolve_device_scope(scope) {
+            Ok(Some(requester)) => {
+                if reserve_domain_slot(
+                    &VTD_DEVICE_DOMAINS[unit_index],
+                    requester,
+                    unit.capabilities.domain_count,
+                )
+                .is_ok()
+                {
+                    unit.endpoint_domain_count += 1;
+                } else {
+                    unit.unresolved_endpoint_scope_count += 1;
+                }
+            }
+            Ok(None) | Err(_) => {
+                unit.unresolved_endpoint_scope_count += 1;
+            }
+        }
+    }
+}
+
+/// Pure regression checks for VT-d capabilities, requester resolution, and domain IDs.
 pub fn self_check() -> bool {
     let version = 0x10;
     let capability = 3_u64 | (0b00101_u64 << 8) | (47_u64 << 16);
