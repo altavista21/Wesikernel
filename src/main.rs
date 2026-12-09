@@ -411,7 +411,7 @@ pub extern "C" fn _start() -> ! {
         "[OK] VT-d QI register layout: IQH/IQT offsets and IQA reserved-bit masks validated; hardware remains untouched",
     );
     let _ = serial::write_line(
-        "[OK] VT-d QI descriptor staging: 128-bit entries use bounded 16-byte offsets and read-back verification; IQT remains untouched",
+        "[OK] VT-d QI tail validation: IQT byte offsets, sequential advance, ring wrap, and full-ring rejection verified; MMIO untouched",
     );
 
     match security::initialize() {
