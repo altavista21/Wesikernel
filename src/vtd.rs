@@ -1538,7 +1538,7 @@ pub fn self_check() -> bool {
         && second_level_table_index(0x0000_1234_5678_9000, 2, 4) == Ok(36)
         && second_level_table_index(0x0000_1234_5678_9000, 2, 5).is_err()
         && second_level_table_index(0x0000_1234_5678_9000, 3, 5) == Ok(0)
-        && second_level_table_index(0x0000_8000_0000_0000, 3, 1).is_err()
+        && second_level_table_index(0x0200_0000_0000_0000, 3, 1).is_err()
         && second_level_table_index(0, 1, 0).is_err()
         && second_level_table_index(0, 1, 4).is_err()
         && select_second_level_aw(&decoded, 39).is_err()
