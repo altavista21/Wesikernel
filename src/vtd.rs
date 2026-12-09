@@ -23,8 +23,11 @@ static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
 static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
     [const { [const { AtomicU64::new(0) }; 256] }; crate::acpi::MAX_DMAR_UNITS];
 const MAX_DEVICE_DOMAINS: usize = 64;
+const QI_QUEUE_ENTRIES: usize = 256;
 static VTD_DEVICE_DOMAINS: [[AtomicU64; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] =
     [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_QI_QUEUES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
+    [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -104,6 +107,8 @@ pub struct VtdUnitInfo {
     pub endpoint_domain_count: usize,
     pub unresolved_endpoint_scope_count: usize,
     pub second_level_aw: u8,
+    pub qi_queue_physical: u64,
+    pub qi_queue_entries: usize,
 }
 
 impl VtdUnitInfo {
@@ -128,6 +133,8 @@ impl VtdUnitInfo {
         endpoint_domain_count: 0,
         unresolved_endpoint_scope_count: 0,
         second_level_aw: 0,
+        qi_queue_physical: 0,
+        qi_queue_entries: 0,
     };
 }
 
@@ -206,6 +213,11 @@ pub fn initialize(
 
     let _ = crate::serial::write_emergency("[VT-d DEBUG] allocating root/context tables\n");
     if let Err(error) = prepare_translation_tables(&mut summary, dmar.host_address_width) {
+        rollback_translation_tables(&summary);
+        rollback_mappings(&summary)?;
+        return Err(error);
+    }
+    if let Err(error) = prepare_qi_queues(&mut summary, dmar.host_address_width) {
         rollback_translation_tables(&summary);
         rollback_mappings(&summary)?;
         return Err(error);
@@ -323,6 +335,8 @@ fn map_and_read_unit(
         endpoint_domain_count: 0,
         unresolved_endpoint_scope_count: 0,
         second_level_aw,
+        qi_queue_physical: 0,
+        qi_queue_entries: 0,
     })
 }
 
