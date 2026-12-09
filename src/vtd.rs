@@ -100,6 +100,7 @@ pub struct VtdUnitInfo {
     pub context_table_count: usize,
     pub endpoint_domain_count: usize,
     pub unresolved_endpoint_scope_count: usize,
+    pub second_level_aw: u8,
 }
 
 impl VtdUnitInfo {
@@ -123,6 +124,7 @@ impl VtdUnitInfo {
         context_table_count: 0,
         endpoint_domain_count: 0,
         unresolved_endpoint_scope_count: 0,
+        second_level_aw: 0,
     };
 }
 
@@ -205,7 +207,16 @@ pub fn initialize(
         rollback_mappings(&summary)?;
         return Err(error);
     }
-    prepare_endpoint_domains(dmar, &mut summary);
+    if let Err(error) = prepare_endpoint_domains(dmar, &mut summary) {
+        rollback_translation_tables(&summary);
+        rollback_mappings(&summary)?;
+        return Err(error);
+    }
+    if let Err(error) = verify_translation_tables(&summary) {
+        rollback_translation_tables(&summary);
+        rollback_mappings(&summary)?;
+        return Err(error);
+    }
 
     let _ = crate::serial::write_emergency("[VT-d DEBUG] root/context table verification passed\n");
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
@@ -287,6 +298,8 @@ fn map_and_read_unit(
             }
         };
 
+    let second_level_aw = select_second_level_aw(&capabilities, host_address_width)?;
+
     Ok(VtdUnitInfo {
         register_base: physical_page,
         virtual_base: virtual_page,
@@ -300,6 +313,7 @@ fn map_and_read_unit(
         context_table_count: 0,
         endpoint_domain_count: 0,
         unresolved_endpoint_scope_count: 0,
+        second_level_aw,
     })
 }
 
@@ -452,7 +466,10 @@ fn reserve_domain_slot(
     Err(VtdError::DomainRegistryFull)
 }
 
-fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) {
+fn prepare_endpoint_domains(
+    dmar: &DmarSummary,
+    summary: &mut VtdSummary,
+) -> Result<(), VtdError> {
     for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
         if scope.scope_type != 1 {
             continue;
@@ -467,15 +484,20 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) {
         };
         match resolve_device_scope(scope) {
             Ok(Some(requester)) => {
-                if reserve_domain_slot(
+                match reserve_domain_slot(
                     &VTD_DEVICE_DOMAINS[unit_index],
                     requester,
                     unit.capabilities.domain_count,
-                )
-                .is_ok()
-                {
-                } else {
-                    unit.unresolved_endpoint_scope_count += 1;
+                ) {
+                    Ok(domain_id) => {
+                        write_nonpresent_context_template(
+                            unit_index,
+                            requester,
+                            domain_id,
+                            unit.second_level_aw,
+                        )?;
+                    }
+                    Err(_) => unit.unresolved_endpoint_scope_count += 1,
                 }
             }
             Ok(None) | Err(_) => {
@@ -494,6 +516,7 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) {
             .filter(|record| record.load(Ordering::Acquire) != 0)
             .count();
     }
+    Ok(())
 }
 
 /// Pure regression checks for VT-d capabilities, requester resolution, and domain IDs.
@@ -702,9 +725,19 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
             let context_virtual =
                 crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
                     .map_err(VtdError::Hhdm)? as *const u64;
-            for entry in 0..512_usize {
-                // SAFETY: Each context table is a zeroed, exclusively owned 4 KiB page.
-                if unsafe { ptr::read_volatile(context_virtual.add(entry)) } != 0 {
+            for entry in 0..256_usize {
+                let device = entry / 8;
+                let function = entry % 8;
+                let expected_high =
+                    expected_context_high(unit_index, bus as u8, device as u8, function as u8)?;
+                // SAFETY: Each context table is exclusively owned by this VT-d unit.
+                let (context_low, context_high) = unsafe {
+                    (
+                        ptr::read_volatile(context_virtual.add(entry * 2)),
+                        ptr::read_volatile(context_virtual.add(entry * 2 + 1)),
+                    )
+                };
+                if context_low != 0 || context_high != expected_high {
                     return Err(VtdError::TableAllocation);
                 }
             }
