@@ -145,10 +145,19 @@ pub fn initialize(
             return Err(VtdError::TooManyUnits);
         }
 
-        let _ = writeln!(crate::serial::SerialWriter, "[VT-d DEBUG] mapping unit {} at {:#x}", index, unit.register_base);
+        let _ = writeln!(
+            crate::serial::SerialWriter,
+            "[VT-d DEBUG] mapping unit {} at {:#x}",
+            index,
+            unit.register_base
+        );
         match map_and_read_unit(unit.register_base, index, pat, dmar.host_address_width) {
             Ok(info) => {
-                let _ = writeln!(crate::serial::SerialWriter, "[VT-d DEBUG] unit {} registers read; preparing tables", index);
+                let _ = writeln!(
+                    crate::serial::SerialWriter,
+                    "[VT-d DEBUG] unit {} registers read; preparing tables",
+                    index
+                );
                 summary.units[index] = info;
                 summary.unit_count += 1;
             }
