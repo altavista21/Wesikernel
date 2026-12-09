@@ -118,7 +118,7 @@ required_markers=(
     "[OK] HHDM"
     "[OK] ACPI DMAR parser: DRHD, RMRR, bounded PCI scope paths, and malformed input verified"
     "[OK] DMA policy: user DMA denied unless device isolation is verified"
-    "[OK] VT-d capability and requester-domain self-check: version, address widths, PCI paths, and bounded domain IDs verified"
+    "[OK] VT-d capability and requester-domain self-check: endpoint/sub-hierarchy PCI paths, address widths, and bounded domain IDs verified"
     "[OK] VT-d hardware discovery:"
     "[OK] VT-d root/context tables:"
     "[OK] VT-d second-level roots: 6 zeroed per-domain root page(s), all entries non-present; translation disabled"

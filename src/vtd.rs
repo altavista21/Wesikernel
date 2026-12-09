@@ -748,7 +748,7 @@ fn prepare_second_level_root(
 
 fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Result<(), VtdError> {
     for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
-        if scope.scope_type != 1 {
+        if scope.scope_type != 1 && scope.scope_type != 2 {
             continue;
         }
         let unit_index = usize::from(scope.remapping_unit_index);
@@ -1134,6 +1134,28 @@ pub fn self_check() -> bool {
         }
     });
     if resolved
+        != Ok(Some(PciRequesterId {
+            segment: 0,
+            bus: 2,
+            device: 3,
+            function: 0,
+        }))
+    {
+        return false;
+    }
+
+    let mut sub_hierarchy_scope = scope;
+    sub_hierarchy_scope.scope_type = 2;
+    let sub_hierarchy_resolved = resolve_device_scope_with(&sub_hierarchy_scope, |address, offset| {
+        match (address.bus, address.device, address.function, offset) {
+            (0, 1, 0, 0) => Some(0x1234_5678),
+            (0, 1, 0, 8) => Some(0x0604_0000),
+            (0, 1, 0, 0x18) => Some(0x0002_0200),
+            (2, 3, 0, 0) => Some(0x8086_1234),
+            _ => None,
+        }
+    });
+    if sub_hierarchy_resolved
         != Ok(Some(PciRequesterId {
             segment: 0,
             bus: 2,
