@@ -386,8 +386,8 @@ where
                 return Err(DmarScopeResolveError::InvalidBridge);
             }
 
-            let buses = read_config(address, 0x18)
-                .ok_or(DmarScopeResolveError::InvalidBusNumbers)?;
+            let buses =
+                read_config(address, 0x18).ok_or(DmarScopeResolveError::InvalidBusNumbers)?;
             let primary = buses as u8;
             let secondary = (buses >> 8) as u8;
             let subordinate = (buses >> 16) as u8;
@@ -444,7 +444,10 @@ pub fn self_check() -> bool {
         start_bus: 0,
         segment: 0,
         remapping_unit_index: 0,
-        path: [crate::acpi::DmarPciPath { device: 0, function: 0 }; crate::acpi::MAX_DMAR_PCI_PATH],
+        path: [crate::acpi::DmarPciPath {
+            device: 0,
+            function: 0,
+        }; crate::acpi::MAX_DMAR_PCI_PATH],
         path_count: 2,
     };
     scope.path[0] = crate::acpi::DmarPciPath {
