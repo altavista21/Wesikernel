@@ -421,8 +421,9 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
                 return Err(VtdError::TableAllocation);
             }
 
-            let context_virtual = crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
-                .map_err(VtdError::Hhdm)? as *const u64;
+            let context_virtual =
+                crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
+                    .map_err(VtdError::Hhdm)? as *const u64;
             for entry in 0..512_usize {
                 // SAFETY: Each context table is a zeroed, exclusively owned 4 KiB page.
                 if unsafe { ptr::read_volatile(context_virtual.add(entry)) } != 0 {
