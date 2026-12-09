@@ -47,6 +47,10 @@ Provide a controlled Ring 3 task creation path with a private address space, use
 ### DRI-3: Kernel device broker
 The broker registers bounded PCI identity records, binds initialized AHCI block devices, and grants task-scoped READ/WRITE capabilities. Its block dispatcher validates the versioned request, caller capability, device binding, LBA range, transfer size, and buffer length, then performs I/O through kernel-owned staging buffers. QEMU reads a sector through the broker and confirms a READ-only capability cannot write. PCI snapshots expose no BAR addresses; MMIO, interrupts, reset, and DMA remain kernel-only. Remaining work: expose the dispatcher to Ring 3 through a validated syscall/IPC request path and add multi-task isolation tests. Move device ownership and hardware-changing operations behind broker entry points. Validate every request against the caller's capabilities. Keep PCI configuration, MMIO, DMA, and reset operations in Ring 0 initially.
 
+### DRI-4.4.3.3: descriptor staging
+
+Software can now stage validated 128-bit context-cache, IOTLB, and wait descriptors into its exclusively owned 4-KiB queue page. Slot offsets are bounded and calculated in bytes (16 bytes per descriptor); writes are followed by a release fence and read-back verification. This stage does not update IQT, enable QI, or expose the descriptor to hardware.
+
 ### DRI-4.4.3.2: QI activation preflight
 
 The read-only activation gate rejects a VT-d unit if QI is already enabled (GSTS.QIES), if IQE or ITE is pending in FSTS, or if IQH, IQT, or IQA is nonzero. This prevents the kernel from taking over a queue that may belong to firmware or contain outstanding work. No QI register is written and QI remains disabled. Hardware queue activation and descriptor submission are still pending.
