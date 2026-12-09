@@ -470,6 +470,17 @@ pub extern "C" fn _start() -> ! {
                     unit.fault_status
                 );
             }
+            let second_level_roots: usize = summary
+                .units
+                .iter()
+                .take(summary.unit_count)
+                .map(|unit| unit.endpoint_domain_count)
+                .sum();
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] VT-d second-level roots: {} zeroed per-domain root page(s), all entries non-present; translation disabled",
+                second_level_roots
+            );
             let endpoint_domains: usize = summary
                 .units
                 .iter()
