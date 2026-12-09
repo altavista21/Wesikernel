@@ -1459,7 +1459,7 @@ pub fn self_check() -> bool {
         && encode_second_level_leaf(0x1_0000_0000_0000, 48, true, true).is_err()
         && encode_second_level_leaf(0x1000, 48, false, false).is_err()
         && validate_second_level_leaf(0x1003, 48).is_ok()
-        && validate_second_level_leaf(0x1007, 48).is_ok()
+        && validate_second_level_leaf(0x1007, 48).is_err()
         && validate_second_level_leaf(0x1000, 48).is_err()
         && validate_second_level_leaf(0x1_0000_0000_1001, 48).is_err()
         && second_level_page_walk_levels(0).is_err()
