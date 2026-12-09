@@ -419,12 +419,11 @@ fn reserve_domain_slot(
     requester: PciRequesterId,
     domain_capacity: u32,
 ) -> Result<u16, VtdError> {
-    if requester.segment != 0
-        || requester.device >= 32
-        || requester.function >= 8
-        || domain_capacity < 2
-    {
+    if requester.segment != 0 || requester.device >= 32 || requester.function >= 8 {
         return Err(VtdError::InvalidRequester);
+    }
+    if domain_capacity < 2 {
+        return Err(VtdError::InvalidDomainCapacity);
     }
     let key = (((u64::from(requester.bus)) << 8)
         | ((u64::from(requester.device)) << 3)
@@ -439,7 +438,7 @@ fn reserve_domain_slot(
 
     for (index, record) in records.iter().enumerate() {
         let domain_id = index + 1;
-        if domain_id >= MAX_DEVICE_DOMAINS || domain_id as u32 >= domain_capacity {
+        if domain_id > MAX_DEVICE_DOMAINS || domain_id as u32 >= domain_capacity {
             return Err(VtdError::DomainRegistryFull);
         }
         if record
@@ -471,7 +470,6 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) {
                 )
                 .is_ok()
                 {
-                    unit.endpoint_domain_count += 1;
                 } else {
                     unit.unresolved_endpoint_scope_count += 1;
                 }
@@ -480,6 +478,12 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) {
                 unit.unresolved_endpoint_scope_count += 1;
             }
         }
+    }
+    for (unit_index, unit) in summary.units.iter_mut().take(summary.unit_count).enumerate() {
+        unit.endpoint_domain_count = VTD_DEVICE_DOMAINS[unit_index]
+            .iter()
+            .filter(|record| record.load(Ordering::Acquire) != 0)
+            .count();
     }
 }
 
@@ -569,7 +573,44 @@ pub fn self_check() -> bool {
             _ => None,
         }
     });
-    invalid_bridge == Err(DmarScopeResolveError::InvalidBusNumbers)
+    if invalid_bridge != Err(DmarScopeResolveError::InvalidBusNumbers) {
+        return false;
+    }
+
+    let domain_records: [AtomicU64; MAX_DEVICE_DOMAINS] =
+        [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS];
+    let requester = PciRequesterId {
+        segment: 0,
+        bus: 2,
+        device: 3,
+        function: 0,
+    };
+    let first = reserve_domain_slot(&domain_records, requester, 4);
+    let duplicate = reserve_domain_slot(&domain_records, requester, 4);
+    let second = reserve_domain_slot(
+        &domain_records,
+        PciRequesterId {
+            segment: 0,
+            bus: 2,
+            device: 4,
+            function: 0,
+        },
+        4,
+    );
+    let exhausted = reserve_domain_slot(
+        &domain_records,
+        PciRequesterId {
+            segment: 0,
+            bus: 2,
+            device: 5,
+            function: 0,
+        },
+        3,
+    );
+    first == Ok(1)
+        && duplicate == Ok(1)
+        && second == Ok(2)
+        && exhausted == Err(VtdError::DomainRegistryFull)
 }
 
 /// Builds inert VT-d root/context tables. Every bus receives a context table,
