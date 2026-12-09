@@ -478,7 +478,7 @@ pub extern "C" fn _start() -> ! {
             let _ = writeln!(
                 serial::SerialWriter,
                 "[OK] VT-d non-present context templates: {} endpoint requester(s) encoded with Present=0",
-                endpoint_domains.saturating_sub(unresolved_scopes.min(endpoint_domains))
+                endpoint_domains
             );
         }
         Ok(None) => {
