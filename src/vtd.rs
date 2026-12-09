@@ -369,9 +369,8 @@ fn write_nonpresent_context_template(
     if context_physical == 0 {
         return Err(VtdError::TableAllocation);
     }
-    let context_virtual =
-        crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE).map_err(VtdError::Hhdm)?
-            as *mut u64;
+    let context_virtual = crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
+        .map_err(VtdError::Hhdm)? as *mut u64;
     let entry_index = usize::from(requester.device) * 8 + usize::from(requester.function);
     let high = encode_nonpresent_context_high(domain_id, address_width)?;
     let low_entry = unsafe { context_virtual.add(entry_index * 2) };
@@ -384,8 +383,12 @@ fn write_nonpresent_context_template(
     }
 
     // SAFETY: Read back the same exclusively owned, non-present context entry.
-    let (actual_low, actual_high) =
-        unsafe { (ptr::read_volatile(low_entry), ptr::read_volatile(high_entry)) };
+    let (actual_low, actual_high) = unsafe {
+        (
+            ptr::read_volatile(low_entry),
+            ptr::read_volatile(high_entry),
+        )
+    };
     if actual_low != 0 || actual_high != high || actual_high & 1 != 0 {
         return Err(VtdError::TableAllocation);
     }
@@ -561,10 +564,7 @@ fn reserve_domain_slot(
     Err(VtdError::DomainRegistryFull)
 }
 
-fn prepare_endpoint_domains(
-    dmar: &DmarSummary,
-    summary: &mut VtdSummary,
-) -> Result<(), VtdError> {
+fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Result<(), VtdError> {
     for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
         if scope.scope_type != 1 {
             continue;
