@@ -581,6 +581,40 @@ fn reserve_domain_slot(
     Err(VtdError::DomainRegistryFull)
 }
 
+fn validate_qi_queue_address(physical: u64, address_width: u8) -> Result<u64, VtdError> {
+    if physical == 0 || physical & PAGE_MASK != 0 || address_width == 0 || address_width > 52 {
+        return Err(VtdError::TableAddressWidth);
+    }
+    let limit = 1_u64
+        .checked_shl(u32::from(address_width))
+        .ok_or(VtdError::TableAddressWidth)?;
+    if physical >= limit || physical & !0x000f_ffff_ffff_f000 != 0 {
+        return Err(VtdError::TableAddressWidth);
+    }
+    Ok(physical)
+}
+
+fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result<(), VtdError> {
+    let address_width = host_address_width.min(52);
+    for unit_index in 0..summary.unit_count {
+        if !summary.units[unit_index].capabilities.queued_invalidation {
+            continue;
+        }
+        let physical = crate::pmm::allocate_zeroed_frame_below(
+            1_u64
+                .checked_shl(u32::from(address_width))
+                .ok_or(VtdError::TableAddressWidth)?,
+        )
+        .map_err(VtdError::Pmm)?
+        .ok_or(VtdError::TableAllocation)?;
+        validate_qi_queue_address(physical, address_width)?;
+        VTD_QI_QUEUES[unit_index].store(physical, Ordering::Release);
+        summary.units[unit_index].qi_queue_physical = physical;
+        summary.units[unit_index].qi_queue_entries = QI_QUEUE_ENTRIES;
+    }
+    Ok(())
+}
+
 fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Result<(), VtdError> {
     for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
         if scope.scope_type != 1 {
@@ -812,7 +846,7 @@ fn prepare_translation_tables(
         }
     }
 
-    verify_translation_tables(summary)
+    Ok(())
 }
 
 /// Encodes a present root entry pointing at a page-aligned context table.
@@ -875,6 +909,27 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
                 }
             }
         }
+        if unit.capabilities.queued_invalidation {
+            let queue = VTD_QI_QUEUES[unit_index].load(Ordering::Acquire);
+            if queue == 0
+                || queue != unit.qi_queue_physical
+                || unit.qi_queue_entries != QI_QUEUE_ENTRIES
+                || validate_qi_queue_address(queue, 52).is_err()
+            {
+                return Err(VtdError::TableAllocation);
+            }
+            let queue_virtual =
+                crate::hhdm::physical_range_to_virtual(queue, PAGE_SIZE).map_err(VtdError::Hhdm)?
+                    as *const u64;
+            for word in 0..(PAGE_SIZE as usize / core::mem::size_of::<u64>()) {
+                // SAFETY: The queue page is exclusively owned and remains unprogrammed.
+                if unsafe { ptr::read_volatile(queue_virtual.add(word)) } != 0 {
+                    return Err(VtdError::TableAllocation);
+                }
+            }
+        } else if unit.qi_queue_physical != 0 || unit.qi_queue_entries != 0 {
+            return Err(VtdError::TableAllocation);
+        }
     }
     Ok(())
 }
@@ -884,6 +939,10 @@ fn rollback_translation_tables(summary: &VtdSummary) {
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         for record in &VTD_DEVICE_DOMAINS[unit_index] {
             record.store(0, Ordering::Release);
+        }
+        let qi_queue = VTD_QI_QUEUES[unit_index].swap(0, Ordering::AcqRel);
+        if qi_queue != 0 {
+            let _ = crate::pmm::free_frame(qi_queue);
         }
         for bus in 0..unit.context_table_count.min(256) {
             let context = VTD_CONTEXT_TABLES[unit_index][bus].swap(0, Ordering::AcqRel);
