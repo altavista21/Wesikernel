@@ -150,7 +150,6 @@ pub fn validate_physical_range(physical_base: u64, length: u64) -> Result<(), Me
 /// not described by the firmware map is accepted as an external MMIO aperture,
 /// but any partial overlap or overlap with RAM/ACPI/bad memory is rejected.
 pub fn validate_mmio_range(physical_base: u64, length: u64) -> Result<(), MemoryMapError> {
-    let _ = crate::serial::write_emergency("[MMIO DEBUG] validation entered\n");
     if length == 0 {
         return Err(MemoryMapError::EmptyRange);
     }
@@ -159,11 +158,8 @@ pub fn validate_mmio_range(physical_base: u64, length: u64) -> Result<(), Memory
         .checked_add(length)
         .ok_or(MemoryMapError::RangeOverflow)?;
     let count = entry_count()?;
-    let _ = crate::serial::write_emergency("[MMIO DEBUG] memory-map count loaded\n");
     for index in 0..count {
-        let _ = crate::serial::write_emergency("[MMIO DEBUG] reading memory-map entry\n");
         let region = entry(index)?;
-        let _ = crate::serial::write_emergency("[MMIO DEBUG] memory-map entry read\n");
         if region.length == 0 {
             return Err(MemoryMapError::EmptyRegion);
         }
@@ -244,22 +240,17 @@ fn containing_region(physical_base: u64, length: u64) -> Result<MemoryMapEntry, 
 }
 
 fn memory_map_entries() -> Result<(u64, *mut *mut MemoryMapEntry), MemoryMapError> {
-    let _ = crate::serial::write_emergency("[MMIO DEBUG] reading Limine response pointer\\n");
     // SAFETY: Limine writes the response pointer before transferring control to the kernel.
     let response_ptr = unsafe { addr_of!(MEMORY_MAP_REQUEST.response).read_volatile() };
-    let _ = crate::serial::write_emergency("[MMIO DEBUG] Limine response pointer read\\n");
 
     if response_ptr.is_null() {
         return Err(MemoryMapError::MissingResponse);
     }
 
-    let _ = crate::serial::write_emergency("[MMIO DEBUG] reading Limine entry count\\n");
     // SAFETY: A non-null response pointer is provided by the Limine memory-map protocol.
     let entry_count = unsafe { addr_of!((*response_ptr).entry_count).read_volatile() };
-    let _ = crate::serial::write_emergency("[MMIO DEBUG] Limine entry count read\\n");
     // SAFETY: The response pointer references the protocol-defined response structure.
     let entries = unsafe { addr_of!((*response_ptr).entries).read_volatile() };
-    let _ = crate::serial::write_emergency("[MMIO DEBUG] Limine entries pointer read\\n");
 
     if entry_count == 0 {
         return Err(MemoryMapError::EmptyMap);
