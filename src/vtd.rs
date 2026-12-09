@@ -34,10 +34,8 @@ static VTD_DEVICE_DOMAINS: [[AtomicU64; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DM
     [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_QI_QUEUES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
-static VTD_SECOND_LEVEL_ROOTS: [[AtomicU64; MAX_DEVICE_DOMAINS];
-    crate::acpi::MAX_DMAR_UNITS] =
-    [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] };
-        crate::acpi::MAX_DMAR_UNITS];
+static VTD_SECOND_LEVEL_ROOTS: [[AtomicU64; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] =
+    [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] }; crate::acpi::MAX_DMAR_UNITS];
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -1248,9 +1246,7 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
         }
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
             if record.load(Ordering::Acquire) == 0 {
-                if VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire)
-                    != 0
-                {
+                if VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) != 0 {
                     return Err(VtdError::TableAllocation);
                 }
                 continue;
@@ -1340,8 +1336,7 @@ fn rollback_translation_tables(summary: &VtdSummary) {
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
             record.store(0, Ordering::Release);
-            let root = VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index]
-                .swap(0, Ordering::AcqRel);
+            let root = VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].swap(0, Ordering::AcqRel);
             if root != 0 {
                 let _ = crate::pmm::free_frame(root);
             }
