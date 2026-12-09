@@ -779,7 +779,10 @@ fn encode_invalidation_wait(
     status_data: u32,
     address_width: u8,
 ) -> Result<QiDescriptor, VtdError> {
-    if status_physical == 0 || status_physical & 3 != 0 || address_width == 0 || address_width > 52
+    if status_physical == 0
+        || status_physical & 3 != 0
+        || address_width == 0
+        || address_width > 52
     {
         return Err(VtdError::InvalidQiDescriptor);
     }
