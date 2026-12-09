@@ -116,7 +116,7 @@ required_markers=(
     "Wesikernel: boot sequence started"
     "[OK] BSP GDT and TSS"
     "[OK] HHDM"
-    "[OK] ACPI DMAR parser: DRHD, RMRR, PCI scopes, and malformed input verified"
+    "[OK] ACPI DMAR parser: DRHD, RMRR, bounded PCI scope paths, and malformed input verified"
     "[OK] DMA policy: user DMA denied unless device isolation is verified"
     "[OK] VT-d capability parser: version, domains, SAGAW, MGAW, and ECAP verified"
     "[OK] VT-d hardware discovery:"
