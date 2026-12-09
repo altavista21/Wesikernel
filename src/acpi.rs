@@ -494,6 +494,13 @@ pub fn dmar_parser_self_check() -> bool {
         || parsed.reserved_region_count != 1
         || parsed.remapping_units[0].register_base != 0xfee0_0000
         || parsed.remapping_units[0].device_scope_count != 1
+        || parsed.device_scope_count != 1
+        || parsed.device_scopes[0].scope_type != 1
+        || parsed.device_scopes[0].segment != 0
+        || parsed.device_scopes[0].start_bus != 0
+        || parsed.device_scopes[0].path_count != 1
+        || parsed.device_scopes[0].path[0].device != 0
+        || parsed.device_scopes[0].path[0].function != 0
         || parsed.reserved_regions[0].base != 0x0010_0000
     {
         return false;
@@ -678,9 +685,7 @@ fn parse_dmar_device_scopes(
 
         if scope_type != 5 {
             let path_length = scope_length - 6;
-            if path_length < 2
-                || path_length & 1 != 0
-                || path_length / 2 > MAX_DMAR_PCI_PATH as u64
+            if path_length < 2 || path_length & 1 != 0 || path_length / 2 > MAX_DMAR_PCI_PATH as u64
             {
                 return Err(AcpiError::InvalidDmarDeviceScope);
             }
