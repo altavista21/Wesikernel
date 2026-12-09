@@ -74,6 +74,8 @@ pub enum VtdError {
     ContextTemplateMismatch,
     ContextTableVerification,
     InvalidQiDescriptor,
+    QiQueueFull,
+    QiQueueEmpty,
     Pmm(crate::pmm::PmmError),
 }
 
@@ -693,6 +695,42 @@ impl QiDescriptor {
     const ZERO: Self = Self { low: 0, high: 0 };
 }
 
+/// Software-side cursors for a bounded legacy QI ring. Hardware head/tail
+/// registers remain untouched until descriptor memory and completion fencing
+/// have passed the later activation checks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct QiQueueCursor {
+    head: usize,
+    tail: usize,
+}
+
+impl QiQueueCursor {
+    const EMPTY: Self = Self { head: 0, tail: 0 };
+
+    fn reserve_slot(&mut self) -> Result<usize, VtdError> {
+        let next = (self.tail + 1) % QI_QUEUE_ENTRIES;
+        if next == self.head {
+            return Err(VtdError::QiQueueFull);
+        }
+        let slot = self.tail;
+        self.tail = next;
+        Ok(slot)
+    }
+
+    fn complete_one(&mut self) -> Result<usize, VtdError> {
+        if self.head == self.tail {
+            return Err(VtdError::QiQueueEmpty);
+        }
+        let completed = self.head;
+        self.head = (self.head + 1) % QI_QUEUE_ENTRIES;
+        Ok(completed)
+    }
+
+    fn pending(&self) -> usize {
+        (self.tail + QI_QUEUE_ENTRIES - self.head) % QI_QUEUE_ENTRIES
+    }
+}
+
 fn encode_context_invalidation(
     domain_id: Option<u16>,
     domain_capacity: u32,
@@ -1000,6 +1038,39 @@ pub fn self_check() -> bool {
             high: 0x4000,
         })
         .is_err()
+        && {
+            let mut queue = QiQueueCursor::EMPTY;
+            let first = queue.reserve_slot() == Ok(0);
+            let second = queue.reserve_slot() == Ok(1);
+            let pending_before = queue.pending() == 2;
+            let complete_first = queue.complete_one() == Ok(0);
+            let complete_second = queue.complete_one() == Ok(1);
+            let empty_rejected = queue.complete_one() == Err(VtdError::QiQueueEmpty);
+            let mut full_queue = QiQueueCursor::EMPTY;
+            let mut all_slots_reserved = true;
+            for expected in 0..(QI_QUEUE_ENTRIES - 1) {
+                if full_queue.reserve_slot() != Ok(expected) {
+                    all_slots_reserved = false;
+                    break;
+                }
+            }
+            let full_rejected = full_queue.reserve_slot() == Err(VtdError::QiQueueFull);
+            let wrapped_slot = {
+                let mut wrapped = QiQueueCursor { head: 255, tail: 255 };
+                let reserved = wrapped.reserve_slot();
+                let completed = wrapped.complete_one();
+                reserved == Ok(255) && completed == Ok(255) && wrapped.pending() == 0
+            };
+            first
+                && second
+                && pending_before
+                && complete_first
+                && complete_second
+                && empty_rejected
+                && all_slots_reserved
+                && full_rejected
+                && wrapped_slot
+        }
 }
 
 /// Builds inert VT-d root/context tables. Every bus receives a context table,
