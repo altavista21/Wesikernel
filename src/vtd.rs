@@ -994,9 +994,8 @@ fn stage_qi_descriptor(
         core::sync::atomic::fence(Ordering::Release);
     }
     // SAFETY: Read back the same exclusively owned slot after the release fence.
-    let (actual_low, actual_high) = unsafe {
-        (ptr::read_volatile(low), ptr::read_volatile(low.add(1)))
-    };
+    let (actual_low, actual_high) =
+        unsafe { (ptr::read_volatile(low), ptr::read_volatile(low.add(1))) };
     if actual_low != descriptor.low || actual_high != descriptor.high {
         return Err(VtdError::InvalidQiDescriptor);
     }
