@@ -660,8 +660,13 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
 
         // The staged batch is context invalidation, IOTLB invalidation, then a
         // fenced status-write descriptor. Publish only after all memory writes.
-        let published_tail = encode_qi_tail(QI_INITIAL_BATCH_ENTRIES)?;
-        validate_qi_tail_transition(0, 0, published_tail)?;
+        let mut validated_tail = 0;
+        for slot in 1..=QI_INITIAL_BATCH_ENTRIES {
+            let next_tail = encode_qi_tail(slot)?;
+            validate_qi_tail_transition(0, validated_tail, next_tail)?;
+            validated_tail = next_tail;
+        }
+        let published_tail = validated_tail;
         core::sync::atomic::fence(Ordering::SeqCst);
         write_u64(unit.virtual_base + REGISTER_QI_TAIL, published_tail);
         if read_u64(unit.virtual_base + REGISTER_QI_TAIL) != published_tail {
