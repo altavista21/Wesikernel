@@ -84,6 +84,10 @@ pub enum CapabilityError {
     WrongOwner,
     WrongObjectKind,
     InsufficientRights,
+    SelfCheckForgedHandle,
+    SelfCheckWrongOwner,
+    SelfCheckStaleGeneration,
+    SelfCheckGenerationReuse,
 }
 
 struct CapabilitySlot {
@@ -302,5 +306,89 @@ pub fn self_check(owner: TaskId) -> Result<(), CapabilityError> {
     {
         return Err(CapabilityError::InvalidHandle);
     }
+    Ok(())
+}
+
+/// Exercises forged-handle rejection, owner isolation, and repeated generation reuse.
+pub fn adversarial_self_check(
+    owner: TaskId,
+    attacker: TaskId,
+) -> Result<(), CapabilityError> {
+    if owner == attacker
+        || CapabilityHandle::from_raw(0).is_some()
+        || CapabilityHandle::from_raw(1).is_some()
+        || CapabilityHandle::from_raw((1_u64 << SLOT_BITS) | MAX_CAPABILITIES as u64).is_some()
+    {
+        return Err(CapabilityError::SelfCheckForgedHandle);
+    }
+
+    let probe = grant(
+        owner,
+        1,
+        CapabilityObjectKind::Device,
+        CapabilityRights::READ,
+    )?;
+    let forged_raw = probe.as_raw() ^ (1_u64 << (SLOT_BITS + 1));
+    let forged = CapabilityHandle::from_raw(forged_raw)
+        .ok_or(CapabilityError::SelfCheckForgedHandle)?;
+    if with_authorized(
+        owner,
+        forged,
+        CapabilityObjectKind::Device,
+        CapabilityRights::READ,
+        |_| (),
+    ) != Err(CapabilityError::InvalidHandle)
+    {
+        let _ = revoke(owner, probe);
+        return Err(CapabilityError::SelfCheckForgedHandle);
+    }
+    if with_authorized(
+        attacker,
+        probe,
+        CapabilityObjectKind::Device,
+        CapabilityRights::READ,
+        |_| (),
+    ) != Err(CapabilityError::WrongOwner)
+    {
+        let _ = revoke(owner, probe);
+        return Err(CapabilityError::SelfCheckWrongOwner);
+    }
+    revoke(owner, probe)?;
+
+    for _ in 0..32 {
+        let stale = grant(
+            owner,
+            2,
+            CapabilityObjectKind::Device,
+            CapabilityRights::READ,
+        )?;
+        revoke(owner, stale)?;
+        let replacement = grant(
+            owner,
+            3,
+            CapabilityObjectKind::Device,
+            CapabilityRights::READ,
+        )?;
+
+        if stale.parts().0 != replacement.parts().0
+            || stale.parts().1 == replacement.parts().1
+        {
+            let _ = revoke(owner, replacement);
+            return Err(CapabilityError::SelfCheckGenerationReuse);
+        }
+        if with_authorized(
+            owner,
+            stale,
+            CapabilityObjectKind::Device,
+            CapabilityRights::READ,
+            |_| (),
+        ) != Err(CapabilityError::InvalidHandle)
+        {
+            let _ = revoke(owner, replacement);
+            return Err(CapabilityError::SelfCheckStaleGeneration);
+        }
+        revoke(owner, replacement)?;
+    }
+
     Ok(())
 }
