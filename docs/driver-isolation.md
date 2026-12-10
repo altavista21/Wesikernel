@@ -47,6 +47,12 @@ Provide a controlled Ring 3 task creation path with a private address space, use
 ### DRI-3: Kernel device broker
 The broker registers bounded PCI identity records, binds initialized AHCI block devices, and grants task-scoped READ/WRITE capabilities. Its block dispatcher validates the versioned request, caller capability, device binding, LBA range, transfer size, and buffer length, then performs I/O through kernel-owned staging buffers. QEMU reads a sector through the broker and confirms a READ-only capability cannot write. PCI snapshots expose no BAR addresses; MMIO, interrupts, reset, and DMA remain kernel-only. Remaining work: expose the dispatcher to Ring 3 through a validated syscall/IPC request path and add multi-task isolation tests. Move device ownership and hardware-changing operations behind broker entry points. Validate every request against the caller's capabilities. Keep PCI configuration, MMIO, DMA, and reset operations in Ring 0 initially.
 
+### DRI-4.4.13: Fail-closed QI submission preflight
+
+- Added a pure preflight validator requiring QI capability, coherent DMA memory, QI disabled, no QI error status, zero hardware head/tail/IQA, valid queue/completion frames, and verified descriptor staging.
+- Added positive and negative self-check cases for enabled hardware, QI fault bits, non-empty hardware head, missing staged descriptors, and non-coherent units.
+- This is a precondition gate only. It performs no MMIO writes and does not enable QI, publish IQT, or activate DMA translation. Non-coherent units remain unsupported until explicit cache-maintenance support exists.
+
 ### DRI-4.4.3.4: IQT tail validation
 
 The software now encodes 16-byte descriptor offsets for IQT and validates a one-entry sequential tail advance against the hardware head. It rejects unaligned/out-of-range offsets, skipped entries, and advances that would collide with the head (full ring). This is a software-only publication gate: it does not write IQT or enable queued invalidation.
