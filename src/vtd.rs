@@ -546,13 +546,14 @@ fn decode_capabilities(
     })
 }
 
-/// Programs an empty hardware QI queue and enables queued invalidation.
-/// IQT remains zero, so the staged software descriptors are not submitted yet.
-/// Translation and interrupt remapping remain disabled.
+/// Enables QI, submits the staged context/IOTLB invalidations, and waits for
+/// the hardware completion descriptor. Translation and interrupt remapping stay disabled.
 fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result<(), VtdError> {
     const GSTS_QI_ENABLE_STATUS: u32 = 1 << 26;
     const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
     const QI_ENABLE_TIMEOUT_ITERATIONS: usize = 1_000_000;
+    const QI_SUBMISSION_TIMEOUT_ITERATIONS: usize = 1_000_000;
+    const QI_INITIAL_BATCH_ENTRIES: usize = 3;
 
     // Preflight every unit before writing any unit, avoiding predictable partial setup.
     for unit_index in 0..summary.unit_count {
@@ -615,7 +616,6 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
         let command = encode_qi_enable_command(global_status, fault_status)?;
         let queue_address = encode_qi_address(unit.qi_queue_physical, host_address_width.min(52))?;
 
-        // QI is still disabled. Initialize the empty tail before publishing IQA.
         write_u64(unit.virtual_base + REGISTER_QI_TAIL, 0);
         if read_u64(unit.virtual_base + REGISTER_QI_TAIL) != 0 {
             return Err(VtdError::QiHardwareBusy);
@@ -625,7 +625,6 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             return Err(VtdError::QiHardwareBusy);
         }
 
-        // Ensure queue/completion memory and register programming precede GCMD.QIE.
         core::sync::atomic::fence(Ordering::SeqCst);
         write_u32(unit.virtual_base + REGISTER_GLOBAL_COMMAND, command);
 
@@ -635,6 +634,7 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             enabled_status = read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS);
             let current_faults = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
             if current_faults & FSTS_QI_ERROR != 0 {
+                let _ = recover_qi_unit(unit.virtual_base);
                 return Err(VtdError::QiHardwareBusy);
             }
             if enabled_status & GSTS_QI_ENABLE_STATUS != 0 {
@@ -644,6 +644,7 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             core::hint::spin_loop();
         }
         if !enabled {
+            let _ = recover_qi_unit(unit.virtual_base);
             return Err(VtdError::QiCompletionTimeout);
         }
 
@@ -653,22 +654,97 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             || read_u64(unit.virtual_base + REGISTER_QI_TAIL) != 0
             || read_u64(unit.virtual_base + REGISTER_QI_ADDRESS) != queue_address
         {
+            let _ = recover_qi_unit(unit.virtual_base);
             return Err(VtdError::QiHardwareBusy);
         }
 
-        unit.global_status = enabled_status;
+        // The staged batch is context invalidation, IOTLB invalidation, then a
+        // fenced status-write descriptor. Publish only after all memory writes.
+        let published_tail = encode_qi_tail(QI_INITIAL_BATCH_ENTRIES)?;
+        validate_qi_tail_transition(0, 0, published_tail)?;
+        core::sync::atomic::fence(Ordering::SeqCst);
+        write_u64(unit.virtual_base + REGISTER_QI_TAIL, published_tail);
+        if read_u64(unit.virtual_base + REGISTER_QI_TAIL) != published_tail {
+            let _ = recover_qi_unit(unit.virtual_base);
+            return Err(VtdError::QiHardwareBusy);
+        }
+
+        let completion_virtual =
+            crate::hhdm::physical_range_to_virtual(unit.qi_completion_physical, PAGE_SIZE)
+                .map_err(VtdError::Hhdm)? as *const u32;
+        let mut completion = QI_COMPLETION_STATUS_PENDING;
+        let mut completed = false;
+        for _ in 0..QI_SUBMISSION_TIMEOUT_ITERATIONS {
+            let current_faults = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
+            if current_faults & FSTS_QI_ERROR != 0 {
+                let _ = recover_qi_unit(unit.virtual_base);
+                return Err(VtdError::QiHardwareBusy);
+            }
+            // SAFETY: The completion page is pinned and hardware-owned for this
+            // published wait descriptor; volatile read observes its status write.
+            completion = unsafe { ptr::read_volatile(completion_virtual) };
+            if completion == QI_COMPLETION_STATUS_DATA {
+                completed = true;
+                break;
+            }
+            if completion != QI_COMPLETION_STATUS_PENDING {
+                let _ = recover_qi_unit(unit.virtual_base);
+                return Err(VtdError::QiCompletionMismatch);
+            }
+            core::hint::spin_loop();
+        }
+        if !completed {
+            let _ = recover_qi_unit(unit.virtual_base);
+            return Err(VtdError::QiCompletionTimeout);
+        }
+
+        let final_fault_status = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
+        let hardware_head = read_u64(unit.virtual_base + REGISTER_QI_HEAD);
+        let hardware_tail = read_u64(unit.virtual_base + REGISTER_QI_TAIL);
+        if final_fault_status & FSTS_QI_ERROR != 0
+            || hardware_head != published_tail
+            || hardware_tail != published_tail
+        {
+            let _ = recover_qi_unit(unit.virtual_base);
+            return Err(VtdError::QiCompletionMismatch);
+        }
+
+        unit.global_status = read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS);
         unit.fault_status = final_fault_status;
-        unit.qi_hardware_head = 0;
-        unit.qi_hardware_tail = 0;
+        unit.qi_hardware_head = hardware_head;
+        unit.qi_hardware_tail = hardware_tail;
         unit.qi_hardware_address = queue_address;
         let _ = writeln!(
             crate::serial::EmergencyWriter,
-            "[OK] VT-d QI enabled on unit {}; queue remains empty and DMA translation stays disabled",
+            "[OK] VT-d QI submission completed on unit {}; context and IOTLB invalidations fenced",
             unit_index
         );
     }
 
     Ok(())
+}
+
+/// Best-effort bounded recovery. Queue and completion pages are deliberately
+/// retained by the caller on every error because hardware may still reference them.
+fn recover_qi_unit(register_base: u64) -> Result<(), VtdError> {
+    const GSTS_QI_ENABLE_STATUS: u32 = 1 << 26;
+    const RECOVERY_TIMEOUT_ITERATIONS: usize = 100_000;
+
+    let status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
+    if status & GSTS_QI_ENABLE_STATUS == 0 {
+        return Ok(());
+    }
+
+    // Clear only GCMD.QIE. Never touch TES or IRES.
+    write_u32(register_base + REGISTER_GLOBAL_COMMAND, 0);
+    for _ in 0..RECOVERY_TIMEOUT_ITERATIONS {
+        let current = read_u32(register_base + REGISTER_GLOBAL_STATUS);
+        if current & GSTS_QI_ENABLE_STATUS == 0 {
+            return Ok(());
+        }
+        core::hint::spin_loop();
+    }
+    Err(VtdError::QiCompletionTimeout)
 }
 
 /// Stages context-cache and IOTLB invalidations in each software-owned QI
