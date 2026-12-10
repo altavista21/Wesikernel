@@ -751,6 +751,39 @@ fn validate_qi_submission_preconditions(
     Ok(())
 }
 
+/// Builds the only GCMD command permitted by the first QI activation path.
+/// Translation and interrupt-remapping enable bits are never echoed from GSTS.
+fn encode_qi_enable_command(global_status: u32, fault_status: u32) -> Result<u32, VtdError> {
+    const GSTS_TES: u32 = 1 << 31;
+    const GSTS_IRES: u32 = 1 << 25;
+    const GSTS_QIES: u32 = 1 << 26;
+    const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
+
+    if global_status & (GSTS_TES | GSTS_IRES | GSTS_QIES) != 0
+        || fault_status & FSTS_QI_ERROR != 0
+    {
+        return Err(VtdError::QiHardwareBusy);
+    }
+    Ok(1 << 26)
+}
+
+/// Accepts only a QI enable transition. TES and IRES must remain disabled.
+fn validate_qi_enable_result(before: u32, after: u32, fault_status: u32) -> Result<(), VtdError> {
+    const GSTS_TES: u32 = 1 << 31;
+    const GSTS_IRES: u32 = 1 << 25;
+    const GSTS_QIES: u32 = 1 << 26;
+    const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
+
+    if before & (GSTS_TES | GSTS_IRES | GSTS_QIES) != 0
+        || after & GSTS_QIES == 0
+        || after & (GSTS_TES | GSTS_IRES) != 0
+        || fault_status & FSTS_QI_ERROR != 0
+    {
+        return Err(VtdError::QiHardwareBusy);
+    }
+    Ok(())
+}
+
 fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result<(), VtdError> {
     let address_width = host_address_width.min(52);
     let address_limit = 1_u64
@@ -2228,6 +2261,18 @@ pub fn self_check() -> bool {
                 )
                 .is_err()
         }
+        && encode_qi_enable_command(0, 0) == Ok(1 << 26)
+        && encode_qi_enable_command(1 << 31, 0).is_err()
+        && encode_qi_enable_command(1 << 25, 0).is_err()
+        && encode_qi_enable_command(1 << 26, 0).is_err()
+        && encode_qi_enable_command(0, 1 << 4).is_err()
+        && encode_qi_enable_command(0, 1 << 6).is_err()
+        && validate_qi_enable_result(0, 1 << 26, 0).is_ok()
+        && validate_qi_enable_result(0, (1 << 26) | (1 << 31), 0).is_err()
+        && validate_qi_enable_result(0, (1 << 26) | (1 << 25), 0).is_err()
+        && validate_qi_enable_result(0, 0, 0).is_err()
+        && validate_qi_enable_result(1 << 26, 1 << 26, 0).is_err()
+        && validate_qi_enable_result(0, 1 << 26, 1 << 4).is_err()
         && qi_descriptor_offset(0) == Ok(0)
         && qi_descriptor_offset(1) == Ok(16)
         && qi_descriptor_offset(255) == Ok(4080)
