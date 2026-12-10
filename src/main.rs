@@ -1318,7 +1318,7 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
     let _ = serial::write_line(
-        "[OK] DRI-6 capability adversarial checks: forged handles, owner spoofing, and 32 stale-generation reuse cycles rejected",
+        "[OK] DRI-6 capability adversarial checks: 32 forged-generation variants, owner/object spoofing, and 32 stale-generation reuse cycles rejected",
     );
 
     if let Err(error) = ipc::adversarial_endpoint_self_check(task_a_id, task_b_id) {
@@ -1330,7 +1330,7 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
     let _ = serial::write_line(
-        "[OK] DRI-6 endpoint adversarial checks: generation exhaustion, owner spoofing, stale IDs, and 32 endpoint reuse cycles verified",
+        "[OK] DRI-6 endpoint adversarial checks: generation exhaustion, forged IDs, owner spoofing, stale IDs, and 32 endpoint reuse cycles verified",
     );
 
     let ap_tasks: [fn(); 3] = [
