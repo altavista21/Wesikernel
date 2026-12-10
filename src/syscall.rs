@@ -172,12 +172,15 @@ pub extern "C" fn wesikernel_syscall_handler(
                 Err(crate::ipc::IpcError::InvalidChannel)
                 | Err(crate::ipc::IpcError::BufferTooSmall)
                 | Err(crate::ipc::IpcError::DeliveryFailed)
-                | Err(crate::ipc::IpcError::EndpointOwnerMismatch) => EINVAL,
+                | Err(crate::ipc::IpcError::EndpointOwnerMismatch)
+                | Err(crate::ipc::IpcError::SelfCheckStaleEndpoint)
+                | Err(crate::ipc::IpcError::SelfCheckEndpointGeneration) => EINVAL,
                 Err(crate::ipc::IpcError::NoCurrentTask)
                 | Err(crate::ipc::IpcError::WaiterBusy)
                 | Err(crate::ipc::IpcError::WakeFailed)
                 | Err(crate::ipc::IpcError::EndpointClosed)
-                | Err(crate::ipc::IpcError::NoEndpointSlots) => EAGAIN,
+                | Err(crate::ipc::IpcError::NoEndpointSlots)
+                | Err(crate::ipc::IpcError::EndpointGenerationExhausted) => EAGAIN,
             };
         }
         SYSCALL_IPC_SEND_USER => {
@@ -406,7 +409,9 @@ pub extern "C" fn wesikernel_syscall_handler(
                     saved.rsi = 0;
                     saved.rdx = 0;
                 }
-                Err(crate::ipc::IpcError::EndpointOwnerMismatch) => {
+                Err(crate::ipc::IpcError::EndpointOwnerMismatch)
+                | Err(crate::ipc::IpcError::SelfCheckStaleEndpoint)
+                | Err(crate::ipc::IpcError::SelfCheckEndpointGeneration) => {
                     saved.rax = EINVAL;
                     saved.rsi = 0;
                     saved.rdx = 0;
@@ -418,7 +423,8 @@ pub extern "C" fn wesikernel_syscall_handler(
                 | Err(crate::ipc::IpcError::MessageTooLarge)
                 | Err(crate::ipc::IpcError::QueueFull)
                 | Err(crate::ipc::IpcError::EndpointClosed)
-                | Err(crate::ipc::IpcError::NoEndpointSlots) => {
+                | Err(crate::ipc::IpcError::NoEndpointSlots)
+                | Err(crate::ipc::IpcError::EndpointGenerationExhausted) => {
                     saved.rax = EAGAIN;
                     saved.rsi = 0;
                     saved.rdx = 0;
