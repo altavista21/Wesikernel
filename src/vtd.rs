@@ -1236,7 +1236,8 @@ fn verify_second_level_path_allocation(
                 .iter()
                 .filter(|page| page.load(Ordering::Acquire) != 0)
                 .count();
-            if reused_leaf_index != leaf_index || registered_after_reuse != registered_after_allocation
+            if reused_leaf_index != leaf_index
+                || registered_after_reuse != registered_after_allocation
             {
                 return Err(VtdError::TableAllocation);
             }
