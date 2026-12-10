@@ -2,7 +2,7 @@ core::arch::global_asm!(include_str!("ap_trampoline.S"));
 
 use core::fmt::Write;
 use core::ptr;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering, fence};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use crate::acpi::{AcpiSummary, LocalApicCpuInfo, MAX_LOCAL_APIC_CPUS};
 use crate::gdt::{self, GdtError};
@@ -780,7 +780,7 @@ pub fn start_application_processor(logical_id: usize) -> Result<(), SmpError> {
 
     // SAFETY: Limine specifies a release atomic store as the AP release operation.
     goto_address.store(
-        limine_application_processor_entry as usize,
+        limine_application_processor_entry as *const () as usize,
         Ordering::Release,
     );
 
