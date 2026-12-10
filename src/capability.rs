@@ -86,6 +86,7 @@ pub enum CapabilityError {
     InsufficientRights,
     SelfCheckForgedHandle,
     SelfCheckWrongOwner,
+    SelfCheckWrongObjectKind,
     SelfCheckStaleGeneration,
     SelfCheckGenerationReuse,
 }
@@ -327,19 +328,21 @@ pub fn adversarial_self_check(
         CapabilityObjectKind::Device,
         CapabilityRights::READ,
     )?;
-    let forged_raw = probe.as_raw() ^ (1_u64 << (SLOT_BITS + 1));
-    let forged = CapabilityHandle::from_raw(forged_raw)
-        .ok_or(CapabilityError::SelfCheckForgedHandle)?;
-    if with_authorized(
-        owner,
-        forged,
-        CapabilityObjectKind::Device,
-        CapabilityRights::READ,
-        |_| (),
-    ) != Err(CapabilityError::InvalidHandle)
-    {
-        let _ = revoke(owner, probe);
-        return Err(CapabilityError::SelfCheckForgedHandle);
+    for generation_mask in 1..=32_u64 {
+        let forged_raw = probe.as_raw() ^ (generation_mask << SLOT_BITS);
+        if let Some(forged) = CapabilityHandle::from_raw(forged_raw) {
+            if with_authorized(
+                owner,
+                forged,
+                CapabilityObjectKind::Device,
+                CapabilityRights::READ,
+                |_| (),
+            ) != Err(CapabilityError::InvalidHandle)
+            {
+                let _ = revoke(owner, probe);
+                return Err(CapabilityError::SelfCheckForgedHandle);
+            }
+        }
     }
     if with_authorized(
         attacker,
@@ -351,6 +354,17 @@ pub fn adversarial_self_check(
     {
         let _ = revoke(owner, probe);
         return Err(CapabilityError::SelfCheckWrongOwner);
+    }
+    if with_authorized(
+        owner,
+        probe,
+        CapabilityObjectKind::Interrupt,
+        CapabilityRights::READ,
+        |_| (),
+    ) != Err(CapabilityError::WrongObjectKind)
+    {
+        let _ = revoke(owner, probe);
+        return Err(CapabilityError::SelfCheckWrongObjectKind);
     }
     revoke(owner, probe)?;
 
