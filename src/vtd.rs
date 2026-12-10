@@ -717,6 +717,40 @@ fn validate_qi_address(register_value: u64, address_width: u8) -> Result<u64, Vt
     validate_qi_queue_address(register_value, address_width)
 }
 
+/// Verifies that a VT-d unit is safe to enter a future QI submission path.
+/// This deliberately does not write MMIO: queue coherency and a completely idle
+/// hardware queue are mandatory before any later activation implementation.
+fn validate_qi_submission_preconditions(
+    capabilities: &VtdCapabilities,
+    global_status: u32,
+    fault_status: u32,
+    hardware_head: u64,
+    hardware_tail: u64,
+    hardware_address: u64,
+    queue_physical: u64,
+    completion_physical: u64,
+    descriptor_staging_verified: bool,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
+    const GSTS_QI_ENABLE_STATUS: u32 = 1 << 26;
+    const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
+
+    if !capabilities.queued_invalidation
+        || !capabilities.coherent
+        || global_status & GSTS_QI_ENABLE_STATUS != 0
+        || fault_status & FSTS_QI_ERROR != 0
+        || hardware_head != 0
+        || hardware_tail != 0
+        || hardware_address != 0
+        || !descriptor_staging_verified
+    {
+        return Err(VtdError::QiHardwareBusy);
+    }
+    validate_qi_queue_address(queue_physical, host_address_width.min(52))?;
+    validate_qi_queue_address(completion_physical, host_address_width.min(52))?;
+    Ok(())
+}
+
 fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result<(), VtdError> {
     let address_width = host_address_width.min(52);
     let address_limit = 1_u64
@@ -2103,6 +2137,35 @@ pub fn self_check() -> bool {
         && validate_qi_address(0x1000 | (1 << 11), 48).is_err()
         && validate_qi_address(0x0001_0000_0000_1000, 52) == Ok(0x0001_0000_0000_1000)
         && validate_qi_address(0x10_0000_0000_1000, 52).is_err()
+        && {
+            let coherent_qi = VtdCapabilities {
+                domain_count: 128,
+                sagaw_mask: 0b1110,
+                maximum_guest_address_width: 48,
+                queued_invalidation: true,
+                interrupt_remapping: false,
+                coherent: true,
+            };
+            validate_qi_submission_preconditions(
+                &coherent_qi, 0, 0, 0, 0, 0, 0x1000, 0x2000, true, 48,
+            ).is_ok()
+                && validate_qi_submission_preconditions(
+                    &coherent_qi, 1 << 26, 0, 0, 0, 0, 0x1000, 0x2000, true, 48,
+                ).is_err()
+                && validate_qi_submission_preconditions(
+                    &coherent_qi, 0, 1 << 4, 0, 0, 0, 0x1000, 0x2000, true, 48,
+                ).is_err()
+                && validate_qi_submission_preconditions(
+                    &coherent_qi, 0, 0, 16, 0, 0, 0x1000, 0x2000, true, 48,
+                ).is_err()
+                && validate_qi_submission_preconditions(
+                    &coherent_qi, 0, 0, 0, 0, 0, 0x1000, 0x2000, false, 48,
+                ).is_err()
+                && validate_qi_submission_preconditions(
+                    &VtdCapabilities { coherent: false, ..coherent_qi },
+                    0, 0, 0, 0, 0, 0x1000, 0x2000, true, 48,
+                ).is_err()
+        }
         && qi_descriptor_offset(0) == Ok(0)
         && qi_descriptor_offset(1) == Ok(16)
         && qi_descriptor_offset(255) == Ok(4080)
