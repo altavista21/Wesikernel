@@ -957,6 +957,9 @@ fn ensure_second_level_path(
     host_address_width: u8,
 ) -> Result<usize, VtdError> {
     let (indices, levels) = second_level_table_path(io_virtual_address, address_width)?;
+    let physical_limit = 1_u64
+        .checked_shl(u32::from(host_address_width.min(52)))
+        .ok_or(VtdError::TableAddressWidth)?;
     let root = VTD_SECOND_LEVEL_ROOTS
         .get(unit_index)
         .and_then(|roots| roots.get(domain_index))
@@ -1032,9 +1035,6 @@ fn ensure_second_level_path(
             continue;
         }
 
-        let physical_limit = 1_u64
-            .checked_shl(u32::from(host_address_width.min(52)))
-            .ok_or(VtdError::TableAddressWidth)?;
         let child = match crate::pmm::allocate_zeroed_frame_below(physical_limit) {
             Ok(Some(value)) => value,
             Ok(None) => {
