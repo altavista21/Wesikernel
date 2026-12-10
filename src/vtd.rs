@@ -39,8 +39,10 @@ static VTD_QI_QUEUES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
 static VTD_SECOND_LEVEL_ROOTS: [[AtomicU64; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] =
     [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] }; crate::acpi::MAX_DMAR_UNITS];
 const MAX_SECOND_LEVEL_TABLE_PAGES: usize = 32;
-static VTD_SECOND_LEVEL_TABLE_PAGES: [[[AtomicU64; MAX_SECOND_LEVEL_TABLE_PAGES]; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] =
-    [const { [const { [const { AtomicU64::new(0) }; MAX_SECOND_LEVEL_TABLE_PAGES] }; MAX_DEVICE_DOMAINS] }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_SECOND_LEVEL_TABLE_PAGES: [[[AtomicU64; MAX_SECOND_LEVEL_TABLE_PAGES];
+    MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] = [const {
+    [const { [const { AtomicU64::new(0) }; MAX_SECOND_LEVEL_TABLE_PAGES] }; MAX_DEVICE_DOMAINS]
+}; crate::acpi::MAX_DMAR_UNITS];
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -1877,7 +1879,10 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
                 return Err(VtdError::TableAllocation);
             }
             let owned_pages = &VTD_SECOND_LEVEL_TABLE_PAGES[unit_index][domain_index];
-            if !owned_pages.iter().any(|page| page.load(Ordering::Acquire) == root) {
+            if !owned_pages
+                .iter()
+                .any(|page| page.load(Ordering::Acquire) == root)
+            {
                 return Err(VtdError::TableAllocation);
             }
             for page in owned_pages {
@@ -1979,8 +1984,7 @@ fn rollback_translation_tables(summary: &VtdSummary) {
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
             record.store(0, Ordering::Release);
-            let _ = VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index]
-                .swap(0, Ordering::AcqRel);
+            let _ = VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].swap(0, Ordering::AcqRel);
             for page in &VTD_SECOND_LEVEL_TABLE_PAGES[unit_index][domain_index] {
                 let physical = page.swap(0, Ordering::AcqRel);
                 if physical != 0 {
