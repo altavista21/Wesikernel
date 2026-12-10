@@ -381,16 +381,17 @@ pub fn create_endpoint_pair(
 
     let first_slot = &DRIVER_ENDPOINTS[free[0]];
     let second_slot = &DRIVER_ENDPOINTS[free[1]];
-    let first_generation = next_endpoint_generation(
-        first_slot.generation.load(Ordering::Relaxed),
-    )?;
-    let second_generation = next_endpoint_generation(
-        second_slot.generation.load(Ordering::Relaxed),
-    )?;
+    let first_generation = next_endpoint_generation(first_slot.generation.load(Ordering::Relaxed))?;
+    let second_generation =
+        next_endpoint_generation(second_slot.generation.load(Ordering::Relaxed))?;
     let first = EndpointId((first_generation << EndpointId::SLOT_BITS) | free[0] as u64);
     let second = EndpointId((second_generation << EndpointId::SLOT_BITS) | free[1] as u64);
-    first_slot.generation.store(first_generation, Ordering::Relaxed);
-    second_slot.generation.store(second_generation, Ordering::Relaxed);
+    first_slot
+        .generation
+        .store(first_generation, Ordering::Relaxed);
+    second_slot
+        .generation
+        .store(second_generation, Ordering::Relaxed);
     first_slot.reset_queue();
     second_slot.reset_queue();
     first_slot
@@ -618,8 +619,7 @@ pub fn adversarial_endpoint_self_check(
         || EndpointId::from_raw(0).is_some()
         || EndpointId::from_raw(1).is_some()
         || next_endpoint_generation(MAX_ENDPOINT_GENERATION).is_ok()
-        || next_endpoint_generation(MAX_ENDPOINT_GENERATION - 1)
-            != Ok(MAX_ENDPOINT_GENERATION)
+        || next_endpoint_generation(MAX_ENDPOINT_GENERATION - 1) != Ok(MAX_ENDPOINT_GENERATION)
     {
         return Err(IpcError::SelfCheckEndpointGeneration);
     }
@@ -628,12 +628,9 @@ pub fn adversarial_endpoint_self_check(
     for _ in 0..32 {
         let pair = create_endpoint_pair(first_owner, second_owner)?;
         for generation_mask in 1..=8_u64 {
-            let forged_raw =
-                pair.first.as_u64() ^ (generation_mask << EndpointId::SLOT_BITS);
+            let forged_raw = pair.first.as_u64() ^ (generation_mask << EndpointId::SLOT_BITS);
             if let Some(forged) = EndpointId::from_raw(forged_raw) {
-                if send_endpoint(first_owner, forged, b"forged")
-                    != Err(IpcError::EndpointClosed)
-                {
+                if send_endpoint(first_owner, forged, b"forged") != Err(IpcError::EndpointClosed) {
                     close_task_endpoints(first_owner);
                     close_task_endpoints(second_owner);
                     return Err(IpcError::SelfCheckStaleEndpoint);
@@ -645,8 +642,7 @@ pub fn adversarial_endpoint_self_check(
                 || pair.second == stale.second
                 || send_endpoint(first_owner, stale.first, b"stale")
                     != Err(IpcError::EndpointClosed)
-                || receive_endpoint(second_owner, stale.second)
-                    != Err(IpcError::EndpointClosed)
+                || receive_endpoint(second_owner, stale.second) != Err(IpcError::EndpointClosed)
             {
                 close_task_endpoints(first_owner);
                 close_task_endpoints(second_owner);
