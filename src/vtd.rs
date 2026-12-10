@@ -2147,24 +2147,86 @@ pub fn self_check() -> bool {
                 coherent: true,
             };
             validate_qi_submission_preconditions(
-                &coherent_qi, 0, 0, 0, 0, 0, 0x1000, 0x2000, true, 48,
-            ).is_ok()
+                &coherent_qi,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0x1000,
+                0x2000,
+                true,
+                48,
+            )
+            .is_ok()
                 && validate_qi_submission_preconditions(
-                    &coherent_qi, 1 << 26, 0, 0, 0, 0, 0x1000, 0x2000, true, 48,
-                ).is_err()
+                    &coherent_qi,
+                    1 << 26,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0x1000,
+                    0x2000,
+                    true,
+                    48,
+                )
+                .is_err()
                 && validate_qi_submission_preconditions(
-                    &coherent_qi, 0, 1 << 4, 0, 0, 0, 0x1000, 0x2000, true, 48,
-                ).is_err()
+                    &coherent_qi,
+                    0,
+                    1 << 4,
+                    0,
+                    0,
+                    0,
+                    0x1000,
+                    0x2000,
+                    true,
+                    48,
+                )
+                .is_err()
                 && validate_qi_submission_preconditions(
-                    &coherent_qi, 0, 0, 16, 0, 0, 0x1000, 0x2000, true, 48,
-                ).is_err()
+                    &coherent_qi,
+                    0,
+                    0,
+                    16,
+                    0,
+                    0,
+                    0x1000,
+                    0x2000,
+                    true,
+                    48,
+                )
+                .is_err()
                 && validate_qi_submission_preconditions(
-                    &coherent_qi, 0, 0, 0, 0, 0, 0x1000, 0x2000, false, 48,
-                ).is_err()
+                    &coherent_qi,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0x1000,
+                    0x2000,
+                    false,
+                    48,
+                )
+                .is_err()
                 && validate_qi_submission_preconditions(
-                    &VtdCapabilities { coherent: false, ..coherent_qi },
-                    0, 0, 0, 0, 0, 0x1000, 0x2000, true, 48,
-                ).is_err()
+                    &VtdCapabilities {
+                        coherent: false,
+                        ..coherent_qi
+                    },
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0x1000,
+                    0x2000,
+                    true,
+                    48,
+                )
+                .is_err()
         }
         && qi_descriptor_offset(0) == Ok(0)
         && qi_descriptor_offset(1) == Ok(16)
