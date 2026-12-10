@@ -1089,7 +1089,16 @@ fn ensure_second_level_path(
                 return Err(VtdError::Hhdm(error));
             }
         };
-        let entry = encode_second_level_table_pointer(child_pages[index], host_address_width)?;
+        let entry = match encode_second_level_table_pointer(child_pages[index], host_address_width) {
+            Ok(value) => value,
+            Err(error) => {
+                rollback_second_level_path(
+                    unit_index, domain_index, &new_pages, new_page_count,
+                    &parent_pages, &parent_indices, published_count,
+                );
+                return Err(error);
+            }
+        };
         // SAFETY: Parent and child pages are exclusively owned and remain inactive.
         unsafe { ptr::write_volatile(parent_virtual.add(parent_indices[index]), entry) };
         // SAFETY: Read back the entry just written to this owned inactive page.
@@ -1103,7 +1112,7 @@ fn ensure_second_level_path(
         published_count += 1;
     }
 
-    Ok(*indices.last().unwrap_or(&0))
+    Ok(indices[usize::from(levels - 1)])
 }
 
 /// Reverses newly published links, unregisters their pages, and frees them.
