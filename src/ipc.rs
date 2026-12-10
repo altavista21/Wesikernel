@@ -627,6 +627,19 @@ pub fn adversarial_endpoint_self_check(
     let mut previous: Option<EndpointPair> = None;
     for _ in 0..32 {
         let pair = create_endpoint_pair(first_owner, second_owner)?;
+        for generation_mask in 1..=8_u64 {
+            let forged_raw =
+                pair.first.as_u64() ^ (generation_mask << EndpointId::SLOT_BITS);
+            if let Some(forged) = EndpointId::from_raw(forged_raw) {
+                if send_endpoint(first_owner, forged, b"forged")
+                    != Err(IpcError::EndpointClosed)
+                {
+                    close_task_endpoints(first_owner);
+                    close_task_endpoints(second_owner);
+                    return Err(IpcError::SelfCheckStaleEndpoint);
+                }
+            }
+        }
         if let Some(stale) = previous {
             if pair.first == stale.first
                 || pair.second == stale.second
