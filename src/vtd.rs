@@ -660,13 +660,8 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
 
         // The staged batch is context invalidation, IOTLB invalidation, then a
         // fenced status-write descriptor. Publish only after all memory writes.
-        let mut validated_tail = 0;
-        for slot in 1..=QI_INITIAL_BATCH_ENTRIES {
-            let next_tail = encode_qi_tail(slot)?;
-            validate_qi_tail_transition(0, validated_tail, next_tail)?;
-            validated_tail = next_tail;
-        }
-        let published_tail = validated_tail;
+        let published_tail =
+            validate_qi_batch_tail_transition(0, 0, QI_INITIAL_BATCH_ENTRIES)?;
         core::sync::atomic::fence(Ordering::SeqCst);
         write_u64(unit.virtual_base + REGISTER_QI_TAIL, published_tail);
         if read_u64(unit.virtual_base + REGISTER_QI_TAIL) != published_tail {
@@ -2049,6 +2044,25 @@ fn validate_qi_tail_transition(
     Ok(())
 }
 
+/// Validates a bounded multi-entry IQT advance as consecutive one-slot steps.
+fn validate_qi_batch_tail_transition(
+    hardware_head: u64,
+    current_tail: u64,
+    entry_count: usize,
+) -> Result<u64, VtdError> {
+    if entry_count == 0 || entry_count >= QI_QUEUE_ENTRIES {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    let mut tail = current_tail;
+    for _ in 0..entry_count {
+        let current_slot = usize::try_from(tail / 16).map_err(|_| VtdError::InvalidQiDescriptor)?;
+        let next_tail = encode_qi_tail((current_slot + 1) % QI_QUEUE_ENTRIES)?;
+        validate_qi_tail_transition(hardware_head, tail, next_tail)?;
+        tail = next_tail;
+    }
+    Ok(tail)
+}
+
 /// Reserves a software ring slot, stages and verifies its descriptor, and
 /// commits the cursor only after the memory operation succeeds.
 fn enqueue_qi_descriptor<F>(
@@ -2373,6 +2387,10 @@ pub fn self_check() -> bool {
         && encode_qi_address(0, 48).is_err()
         && encode_qi_address(0x1001, 48).is_err()
         && encode_qi_address(0x0001_0000_0000_1000, 52) == Ok(0x0001_0000_0000_1000)
+        && validate_qi_batch_tail_transition(0, 0, 3) == Ok(48)
+        && validate_qi_batch_tail_transition(0, 0, 0).is_err()
+        && validate_qi_batch_tail_transition(0, 0, QI_QUEUE_ENTRIES).is_err()
+        && validate_qi_batch_tail_transition(32, 0, 2).is_err()
         && encode_qi_address(0x10_0000_0000_0000, 52).is_err()
         && validate_qi_address(0x1000, 48) == Ok(0x1000)
         && validate_qi_address(0x1800, 48).is_err()
