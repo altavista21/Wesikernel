@@ -979,15 +979,15 @@ fn ensure_second_level_path(
             match crate::hhdm::physical_range_to_virtual(parent_physical, PAGE_SIZE) {
                 Ok(address) => address as *mut u64,
                 Err(error) => {
-                rollback_second_level_path(
-                    unit_index,
-                    domain_index,
-                    &new_pages,
-                    new_page_count,
-                    &parent_pages,
-                    &parent_indices,
-                    published_count,
-                );
+                    rollback_second_level_path(
+                        unit_index,
+                        domain_index,
+                        &new_pages,
+                        new_page_count,
+                        &parent_pages,
+                        &parent_indices,
+                        published_count,
+                    );
                     return Err(VtdError::Hhdm(error));
                 }
             };
@@ -1133,15 +1133,15 @@ fn ensure_second_level_path(
             match crate::hhdm::physical_range_to_virtual(parent_pages[index], PAGE_SIZE) {
                 Ok(address) => address as *mut u64,
                 Err(error) => {
-                rollback_second_level_path(
-                    unit_index,
-                    domain_index,
-                    &new_pages,
-                    new_page_count,
-                    &parent_pages,
-                    &parent_indices,
-                    published_count,
-                );
+                    rollback_second_level_path(
+                        unit_index,
+                        domain_index,
+                        &new_pages,
+                        new_page_count,
+                        &parent_pages,
+                        &parent_indices,
+                        published_count,
+                    );
                     return Err(VtdError::Hhdm(error));
                 }
             };
