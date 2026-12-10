@@ -14,6 +14,7 @@ const VTD_REGISTER_WINDOW_SIZE: u64 = PAGE_SIZE;
 const REGISTER_VERSION: u64 = 0x00;
 const REGISTER_CAPABILITY: u64 = 0x08;
 const REGISTER_EXTENDED_CAPABILITY: u64 = 0x10;
+const REGISTER_GLOBAL_COMMAND: u64 = 0x18;
 const REGISTER_GLOBAL_STATUS: u64 = 0x1c;
 const REGISTER_FAULT_STATUS: u64 = 0x34;
 const REGISTER_QI_HEAD: u64 = 0x80;
@@ -275,6 +276,10 @@ pub fn initialize(
         rollback_mappings(&summary)?;
         return Err(error);
     }
+
+    // QI activation is deliberately the final hardware-facing initialization step.
+    // On failure, retain all queue/table memory because hardware may have observed IQA.
+    activate_qi_queues(&mut summary, dmar.host_address_width)?;
 
     let _ = crate::serial::write_emergency("[VT-d DEBUG] root/context table verification passed\n");
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
@@ -539,6 +544,116 @@ fn decode_capabilities(
         queued_invalidation: extended_capability & (1 << 1) != 0,
         interrupt_remapping: extended_capability & (1 << 3) != 0,
     })
+}
+
+/// Programs an empty hardware QI queue and enables queued invalidation.
+/// IQT remains zero, so the staged software descriptors are not submitted yet.
+/// Translation and interrupt remapping remain disabled.
+fn activate_qi_queues(
+    summary: &mut VtdSummary,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
+    const GSTS_QI_ENABLE_STATUS: u32 = 1 << 26;
+    const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
+    const QI_ENABLE_TIMEOUT_ITERATIONS: usize = 1_000_000;
+
+    // Preflight every unit before writing any unit, avoiding predictable partial setup.
+    for unit_index in 0..summary.unit_count {
+        let unit = &summary.units[unit_index];
+        if unit.qi_queue_physical == 0 {
+            continue;
+        }
+        let global_status = read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS);
+        let fault_status = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
+        let hardware_head = read_u64(unit.virtual_base + REGISTER_QI_HEAD);
+        let hardware_tail = read_u64(unit.virtual_base + REGISTER_QI_TAIL);
+        let hardware_address = read_u64(unit.virtual_base + REGISTER_QI_ADDRESS);
+        validate_qi_submission_preconditions(
+            &unit.capabilities,
+            global_status,
+            fault_status,
+            hardware_head,
+            hardware_tail,
+            hardware_address,
+            unit.qi_queue_physical,
+            unit.qi_completion_physical,
+            unit.qi_descriptor_staging_verified,
+            host_address_width,
+        )?;
+        let _ = encode_qi_enable_command(global_status, fault_status)?;
+        if unit.qi_queue_entries != QI_QUEUE_ENTRIES {
+            return Err(VtdError::InvalidQiDescriptor);
+        }
+    }
+
+    for unit_index in 0..summary.unit_count {
+        let unit = &mut summary.units[unit_index];
+        if unit.qi_queue_physical == 0 {
+            continue;
+        }
+
+        let global_status = read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS);
+        let fault_status = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
+        let command = encode_qi_enable_command(global_status, fault_status)?;
+        let queue_address = encode_qi_address(
+            unit.qi_queue_physical,
+            host_address_width.min(52),
+        )?;
+
+        // QI is still disabled. Initialize the empty tail before publishing IQA.
+        write_u64(unit.virtual_base + REGISTER_QI_TAIL, 0);
+        if read_u64(unit.virtual_base + REGISTER_QI_TAIL) != 0 {
+            return Err(VtdError::QiHardwareBusy);
+        }
+        write_u64(unit.virtual_base + REGISTER_QI_ADDRESS, queue_address);
+        if read_u64(unit.virtual_base + REGISTER_QI_ADDRESS) != queue_address {
+            return Err(VtdError::QiHardwareBusy);
+        }
+
+        // Ensure queue/completion memory and register programming precede GCMD.QIE.
+        core::sync::atomic::fence(Ordering::SeqCst);
+        write_u32(unit.virtual_base + REGISTER_GLOBAL_COMMAND, command);
+
+        let mut enabled_status = 0;
+        let mut enabled = false;
+        for _ in 0..QI_ENABLE_TIMEOUT_ITERATIONS {
+            enabled_status = read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS);
+            let current_faults = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
+            if current_faults & FSTS_QI_ERROR != 0 {
+                return Err(VtdError::QiHardwareBusy);
+            }
+            if enabled_status & GSTS_QI_ENABLE_STATUS != 0 {
+                enabled = true;
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        if !enabled {
+            return Err(VtdError::QiCompletionTimeout);
+        }
+
+        let final_fault_status = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
+        validate_qi_enable_result(global_status, enabled_status, final_fault_status)?;
+        if read_u64(unit.virtual_base + REGISTER_QI_HEAD) != 0
+            || read_u64(unit.virtual_base + REGISTER_QI_TAIL) != 0
+            || read_u64(unit.virtual_base + REGISTER_QI_ADDRESS) != queue_address
+        {
+            return Err(VtdError::QiHardwareBusy);
+        }
+
+        unit.global_status = enabled_status;
+        unit.fault_status = final_fault_status;
+        unit.qi_hardware_head = 0;
+        unit.qi_hardware_tail = 0;
+        unit.qi_hardware_address = queue_address;
+        let _ = writeln!(
+            crate::serial::EmergencyWriter,
+            "[OK] VT-d QI enabled on unit {}; queue remains empty and DMA translation stays disabled",
+            unit_index
+        );
+    }
+
+    Ok(())
 }
 
 /// Stages context-cache and IOTLB invalidations in each software-owned QI
@@ -2663,7 +2778,19 @@ fn read_u32(address: u64) -> u32 {
 }
 
 #[inline]
+fn write_u32(address: u64, value: u32) {
+    // SAFETY: The caller mapped the VT-d register page as uncached device MMIO.
+    unsafe { ptr::write_volatile(address as *mut u32, value) }
+}
+
+#[inline]
 fn read_u64(address: u64) -> u64 {
     // SAFETY: The caller mapped the VT-d register page as uncached device MMIO.
     unsafe { ptr::read_volatile(address as *const u64) }
+}
+
+#[inline]
+fn write_u64(address: u64, value: u64) {
+    // SAFETY: The caller mapped the VT-d register page as uncached device MMIO.
+    unsafe { ptr::write_volatile(address as *mut u64, value) }
 }
