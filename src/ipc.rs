@@ -19,7 +19,10 @@ impl EndpointId {
     }
 
     pub const fn from_raw(raw: u64) -> Option<Self> {
-        if raw == 0 || (raw as usize & ((1 << Self::SLOT_BITS) - 1)) >= DRIVER_ENDPOINT_COUNT {
+        if raw == 0
+            || raw >> Self::SLOT_BITS == 0
+            || (raw as usize & ((1 << Self::SLOT_BITS) - 1)) >= DRIVER_ENDPOINT_COUNT
+        {
             None
         } else {
             Some(Self(raw))
@@ -90,6 +93,9 @@ pub enum IpcError {
     EndpointClosed,
     EndpointOwnerMismatch,
     NoEndpointSlots,
+    EndpointGenerationExhausted,
+    SelfCheckStaleEndpoint,
+    SelfCheckEndpointGeneration,
 }
 
 struct Queue {
@@ -299,6 +305,15 @@ impl DriverEndpoint {
 
 static DRIVER_ENDPOINTS: [DriverEndpoint; DRIVER_ENDPOINT_COUNT] =
     [const { DriverEndpoint::new() }; DRIVER_ENDPOINT_COUNT];
+
+const MAX_ENDPOINT_GENERATION: u64 = u64::MAX >> EndpointId::SLOT_BITS;
+
+fn next_endpoint_generation(current: u64) -> Result<u64, IpcError> {
+    current
+        .checked_add(1)
+        .filter(|generation| *generation <= MAX_ENDPOINT_GENERATION)
+        .ok_or(IpcError::EndpointGenerationExhausted)
+}
 static ENDPOINT_REGISTRY_LOCK: AtomicBool = AtomicBool::new(false);
 
 struct EndpointRegistryGuard {
@@ -364,19 +379,18 @@ pub fn create_endpoint_pair(
         return Err(IpcError::NoEndpointSlots);
     }
 
-    let first_generation = DRIVER_ENDPOINTS[free[0]]
-        .generation
-        .fetch_add(1, Ordering::AcqRel)
-        .wrapping_add(1);
-    let second_generation = DRIVER_ENDPOINTS[free[1]]
-        .generation
-        .fetch_add(1, Ordering::AcqRel)
-        .wrapping_add(1);
-    let first = EndpointId((first_generation << EndpointId::SLOT_BITS) | free[0] as u64);
-    let second = EndpointId((second_generation << EndpointId::SLOT_BITS) | free[1] as u64);
-
     let first_slot = &DRIVER_ENDPOINTS[free[0]];
     let second_slot = &DRIVER_ENDPOINTS[free[1]];
+    let first_generation = next_endpoint_generation(
+        first_slot.generation.load(Ordering::Relaxed),
+    )?;
+    let second_generation = next_endpoint_generation(
+        second_slot.generation.load(Ordering::Relaxed),
+    )?;
+    let first = EndpointId((first_generation << EndpointId::SLOT_BITS) | free[0] as u64);
+    let second = EndpointId((second_generation << EndpointId::SLOT_BITS) | free[1] as u64);
+    first_slot.generation.store(first_generation, Ordering::Relaxed);
+    second_slot.generation.store(second_generation, Ordering::Relaxed);
     first_slot.reset_queue();
     second_slot.reset_queue();
     first_slot
@@ -593,4 +607,67 @@ pub fn receive_with(
     }
     let channel = CHANNELS.get(channel_id.0).ok_or(IpcError::InvalidChannel)?;
     channel.receive_with(maximum_length, deliver)
+}
+
+/// Stress-tests endpoint generation reuse, stale IDs, ownership, and close behavior.
+pub fn adversarial_endpoint_self_check(
+    first_owner: crate::scheduler::TaskId,
+    second_owner: crate::scheduler::TaskId,
+) -> Result<(), IpcError> {
+    if first_owner == second_owner
+        || EndpointId::from_raw(0).is_some()
+        || EndpointId::from_raw(1).is_some()
+        || next_endpoint_generation(MAX_ENDPOINT_GENERATION).is_ok()
+        || next_endpoint_generation(MAX_ENDPOINT_GENERATION - 1)
+            != Ok(MAX_ENDPOINT_GENERATION)
+    {
+        return Err(IpcError::SelfCheckEndpointGeneration);
+    }
+
+    let mut previous: Option<EndpointPair> = None;
+    for _ in 0..32 {
+        let pair = create_endpoint_pair(first_owner, second_owner)?;
+        if let Some(stale) = previous {
+            if pair.first == stale.first
+                || pair.second == stale.second
+                || send_endpoint(first_owner, stale.first, b"stale")
+                    != Err(IpcError::EndpointClosed)
+                || receive_endpoint(second_owner, stale.second)
+                    != Err(IpcError::EndpointClosed)
+            {
+                close_task_endpoints(first_owner);
+                close_task_endpoints(second_owner);
+                return Err(IpcError::SelfCheckStaleEndpoint);
+            }
+        }
+
+        if send_endpoint(second_owner, pair.first, b"forbidden")
+            != Err(IpcError::EndpointOwnerMismatch)
+            || send_endpoint(first_owner, pair.first, b"probe").is_err()
+        {
+            close_task_endpoints(first_owner);
+            close_task_endpoints(second_owner);
+            return Err(IpcError::EndpointOwnerMismatch);
+        }
+        match receive_endpoint(second_owner, pair.second) {
+            Ok(Some(message)) if message.as_bytes() == b"probe" => {}
+            _ => {
+                close_task_endpoints(first_owner);
+                close_task_endpoints(second_owner);
+                return Err(IpcError::SelfCheckStaleEndpoint);
+            }
+        }
+
+        close_task_endpoints(first_owner);
+        if send_endpoint(first_owner, pair.first, b"closed") != Err(IpcError::EndpointClosed)
+            || receive_endpoint(second_owner, pair.second) != Err(IpcError::EndpointClosed)
+        {
+            close_task_endpoints(second_owner);
+            return Err(IpcError::SelfCheckStaleEndpoint);
+        }
+        close_task_endpoints(second_owner);
+        previous = Some(pair);
+    }
+
+    Ok(())
 }
