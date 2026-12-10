@@ -25,6 +25,7 @@ const QI_ADDRESS_MASK: u64 = 0x000f_ffff_ffff_f000;
 const QI_ADDRESS_RESERVED_MASK: u64 = !(QI_ADDRESS_MASK | (1 << 11) | 0x7);
 
 static VTD_INITIALIZED: AtomicBool = AtomicBool::new(false);
+static VTD_DMA_MAPPING_LOCK: AtomicBool = AtomicBool::new(false);
 static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
@@ -97,6 +98,9 @@ pub enum VtdError {
     QiCompletionTimeout,
     QiCompletionMismatch,
     InvalidSecondLevelEntry,
+    DmaDomainUnavailable,
+    DmaMappingExists,
+    DmaMappingMissing,
     Pmm(crate::pmm::PmmError),
 }
 
@@ -1475,6 +1479,203 @@ fn ensure_second_level_path(
     }
 
     Ok(indices[usize::from(levels - 1)])
+}
+
+struct DmaMappingGuard;
+
+impl DmaMappingGuard {
+    fn acquire() -> Self {
+        while VTD_DMA_MAPPING_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Self
+    }
+}
+
+impl Drop for DmaMappingGuard {
+    fn drop(&mut self) {
+        VTD_DMA_MAPPING_LOCK.store(false, Ordering::Release);
+    }
+}
+
+/// Resolves a leaf slot and verifies that every traversed table belongs to the domain.
+fn second_level_leaf_slot(
+    unit_index: usize,
+    domain_index: usize,
+    io_virtual_address: u64,
+    address_width: u8,
+    host_address_width: u8,
+) -> Result<*mut u64, VtdError> {
+    let (indices, levels) = second_level_table_path(io_virtual_address, address_width)?;
+    let root = VTD_SECOND_LEVEL_ROOTS
+        .get(unit_index)
+        .and_then(|roots| roots.get(domain_index))
+        .ok_or(VtdError::DomainRegistryFull)?
+        .load(Ordering::Acquire);
+    if root == 0 || root & PAGE_MASK != 0 {
+        return Err(VtdError::TableAllocation);
+    }
+
+    let mut table_physical = root;
+    for depth in 0..usize::from(levels - 1) {
+        let table_virtual = crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)
+            .map_err(VtdError::Hhdm)? as *const u64;
+        // SAFETY: This page is the domain root or a validated owned child table.
+        let entry = unsafe { ptr::read_volatile(table_virtual.add(indices[depth])) };
+        validate_second_level_table_pointer(entry, host_address_width)?;
+        let child = entry & !PAGE_MASK;
+        let owned = VTD_SECOND_LEVEL_TABLE_PAGES
+            .get(unit_index)
+            .and_then(|domains| domains.get(domain_index))
+            .is_some_and(|pages| pages.iter().any(|page| page.load(Ordering::Acquire) == child));
+        if !owned {
+            return Err(VtdError::TableAllocation);
+        }
+        table_physical = child;
+    }
+
+    let leaf_virtual = crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)
+        .map_err(VtdError::Hhdm)? as *mut u64;
+    // SAFETY: The leaf table was reached only through domain-owned table links.
+    Ok(unsafe { leaf_virtual.add(indices[usize::from(levels - 1)]) })
+}
+
+/// Stages one 4 KiB DMA page in a reserved, non-present device domain.
+///
+/// This only prepares the second-level page tables. Device contexts remain
+/// non-present, so the device cannot use the mapping until a separately
+/// verified activation and invalidation path is implemented. The caller must
+/// keep the physical frame allocated and pinned for the entire mapping lifetime.
+pub fn stage_dma_page_mapping(
+    unit_index: usize,
+    domain_id: u16,
+    io_virtual_address: u64,
+    physical_address: u64,
+    address_width: u8,
+    host_address_width: u8,
+    readable: bool,
+    writable: bool,
+) -> Result<(), VtdError> {
+    if !VTD_INITIALIZED.load(Ordering::Acquire)
+        || domain_id == 0
+        || io_virtual_address == 0
+        || io_virtual_address & PAGE_MASK != 0
+        || physical_address == 0
+        || physical_address & PAGE_MASK != 0
+    {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let domain_index = usize::from(domain_id - 1);
+    let record = VTD_DEVICE_DOMAINS
+        .get(unit_index)
+        .and_then(|domains| domains.get(domain_index))
+        .ok_or(VtdError::DomainRegistryFull)?;
+    if record.load(Ordering::Acquire) == 0
+        || VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) == 0
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+
+    let _guard = DmaMappingGuard::acquire();
+    let leaf_index = ensure_second_level_path(
+        unit_index,
+        domain_index,
+        io_virtual_address,
+        address_width,
+        host_address_width,
+    )?;
+    let leaf = second_level_leaf_slot(
+        unit_index,
+        domain_index,
+        io_virtual_address,
+        address_width,
+        host_address_width,
+    )?;
+    // SAFETY: The leaf slot belongs to this domain and is serialized by the mapping lock.
+    if unsafe { ptr::read_volatile(leaf) } != 0 {
+        return Err(VtdError::DmaMappingExists);
+    }
+    let entry = encode_second_level_leaf(
+        physical_address,
+        host_address_width,
+        readable,
+        writable,
+    )?;
+    // SAFETY: This mapping is staged under a non-present context; publish only after validation.
+    unsafe {
+        ptr::write_volatile(leaf, entry);
+        core::sync::atomic::fence(Ordering::Release);
+    }
+    // SAFETY: Verify the exact leaf value after publication.
+    if unsafe { ptr::read_volatile(leaf) } != entry {
+        // SAFETY: The device context is non-present, so no hardware walker can consume this slot.
+        unsafe { ptr::write_volatile(leaf, 0) };
+        if unsafe { ptr::read_volatile(leaf) } != 0 {
+            return Err(VtdError::TableAllocation);
+        }
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let _ = leaf_index;
+    Ok(())
+}
+
+/// Removes one staged 4 KiB DMA page from a non-present device domain.
+///
+/// Because the context is deliberately non-present, no device transaction can
+/// be in flight through this mapping. This function therefore does not claim
+/// to provide live-device DMA fencing or safe frame reclamation.
+pub fn remove_staged_dma_page_mapping(
+    unit_index: usize,
+    domain_id: u16,
+    io_virtual_address: u64,
+    address_width: u8,
+    host_address_width: u8,
+) -> Result<u64, VtdError> {
+    if !VTD_INITIALIZED.load(Ordering::Acquire)
+        || domain_id == 0
+        || io_virtual_address == 0
+        || io_virtual_address & PAGE_MASK != 0
+    {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let domain_index = usize::from(domain_id - 1);
+    let record = VTD_DEVICE_DOMAINS
+        .get(unit_index)
+        .and_then(|domains| domains.get(domain_index))
+        .ok_or(VtdError::DomainRegistryFull)?;
+    if record.load(Ordering::Acquire) == 0
+        || VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) == 0
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+
+    let _guard = DmaMappingGuard::acquire();
+    let leaf = second_level_leaf_slot(
+        unit_index,
+        domain_index,
+        io_virtual_address,
+        address_width,
+        host_address_width,
+    )?;
+    // SAFETY: The leaf slot belongs to this domain and is serialized by the mapping lock.
+    let entry = unsafe { ptr::read_volatile(leaf) };
+    if entry == 0 {
+        return Err(VtdError::DmaMappingMissing);
+    }
+    validate_second_level_leaf(entry, host_address_width)?;
+    // SAFETY: Contexts remain non-present; clear the staged mapping before returning its frame.
+    unsafe {
+        ptr::write_volatile(leaf, 0);
+        core::sync::atomic::fence(Ordering::SeqCst);
+    }
+    // SAFETY: Confirm the translation is absent from the software-owned inactive table.
+    if unsafe { ptr::read_volatile(leaf) } != 0 {
+        return Err(VtdError::TableAllocation);
+    }
+    Ok(entry & !PAGE_MASK)
 }
 
 /// Installs and removes a temporary leaf mapping in an inactive domain.
