@@ -1217,9 +1217,8 @@ fn verify_second_level_leaf_mapping(
 
         let mut table_physical = root;
         for depth in 0..usize::from(levels - 1) {
-            let table_virtual =
-                crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)
-                    .map_err(VtdError::Hhdm)? as *const u64;
+            let table_virtual = crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)
+                .map_err(VtdError::Hhdm)? as *const u64;
             // SAFETY: The root and every traversed child are owned inactive tables.
             let entry = unsafe { ptr::read_volatile(table_virtual.add(indices[depth])) };
             validate_second_level_table_pointer(entry, host_address_width)?;
@@ -1238,9 +1237,8 @@ fn verify_second_level_leaf_mapping(
             table_physical = child;
         }
 
-        let leaf_virtual =
-            crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)
-                .map_err(VtdError::Hhdm)? as *mut u64;
+        let leaf_virtual = crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)
+            .map_err(VtdError::Hhdm)? as *mut u64;
         let leaf = unsafe { leaf_virtual.add(indices[usize::from(levels - 1)]) };
         // SAFETY: The leaf table is an owned inactive page and this slot is inspected first.
         if unsafe { ptr::read_volatile(leaf) } != 0 {
