@@ -664,8 +664,7 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
 
         // The staged batch is context invalidation, IOTLB invalidation, then a
         // fenced status-write descriptor. Publish only after all memory writes.
-        let published_tail =
-            validate_qi_batch_tail_transition(0, 0, QI_INITIAL_BATCH_ENTRIES)?;
+        let published_tail = validate_qi_batch_tail_transition(0, 0, QI_INITIAL_BATCH_ENTRIES)?;
         core::sync::atomic::fence(Ordering::SeqCst);
         write_u64(unit.virtual_base + REGISTER_QI_TAIL, published_tail);
         if read_u64(unit.virtual_base + REGISTER_QI_TAIL) != published_tail {
@@ -1530,7 +1529,11 @@ fn second_level_leaf_slot(
         let owned = VTD_SECOND_LEVEL_TABLE_PAGES
             .get(unit_index)
             .and_then(|domains| domains.get(domain_index))
-            .is_some_and(|pages| pages.iter().any(|page| page.load(Ordering::Acquire) == child));
+            .is_some_and(|pages| {
+                pages
+                    .iter()
+                    .any(|page| page.load(Ordering::Acquire) == child)
+            });
         if !owned {
             return Err(VtdError::TableAllocation);
         }
@@ -1598,12 +1601,7 @@ pub fn stage_dma_page_mapping(
     if unsafe { ptr::read_volatile(leaf) } != 0 {
         return Err(VtdError::DmaMappingExists);
     }
-    let entry = encode_second_level_leaf(
-        physical_address,
-        host_address_width,
-        readable,
-        writable,
-    )?;
+    let entry = encode_second_level_leaf(physical_address, host_address_width, readable, writable)?;
     // SAFETY: This mapping is staged under a non-present context; publish only after validation.
     unsafe {
         ptr::write_volatile(leaf, entry);
