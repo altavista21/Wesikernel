@@ -565,6 +565,19 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
         let hardware_head = read_u64(unit.virtual_base + REGISTER_QI_HEAD);
         let hardware_tail = read_u64(unit.virtual_base + REGISTER_QI_TAIL);
         let hardware_address = read_u64(unit.virtual_base + REGISTER_QI_ADDRESS);
+        let _ = writeln!(
+            crate::serial::EmergencyWriter,
+            "[VT-d DEBUG] QI preflight unit {}: coherent={} QI={} GSTS={:#010x} FSTS={:#010x} IQH={:#018x} IQT={:#018x} IQA={:#018x} staged={}",
+            unit_index,
+            unit.capabilities.coherent,
+            unit.capabilities.queued_invalidation,
+            global_status,
+            fault_status,
+            hardware_head,
+            hardware_tail,
+            hardware_address,
+            unit.qi_descriptor_staging_verified
+        );
         validate_qi_submission_preconditions(
             &unit.capabilities,
             global_status,
