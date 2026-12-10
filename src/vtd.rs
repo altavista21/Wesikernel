@@ -38,6 +38,9 @@ static VTD_QI_QUEUES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_SECOND_LEVEL_ROOTS: [[AtomicU64; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] =
     [const { [const { AtomicU64::new(0) }; MAX_DEVICE_DOMAINS] }; crate::acpi::MAX_DMAR_UNITS];
+const MAX_SECOND_LEVEL_TABLE_PAGES: usize = 32;
+static VTD_SECOND_LEVEL_TABLE_PAGES: [[[AtomicU64; MAX_SECOND_LEVEL_TABLE_PAGES]; MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] =
+    [const { [const { [const { AtomicU64::new(0) }; MAX_SECOND_LEVEL_TABLE_PAGES] }; MAX_DEVICE_DOMAINS] }; crate::acpi::MAX_DMAR_UNITS];
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -888,6 +891,57 @@ fn second_level_table_path(
     Ok((indices, levels))
 }
 
+/// Records ownership of a second-level page before it can be linked into a table.
+fn register_second_level_table_page(
+    unit_index: usize,
+    domain_index: usize,
+    physical: u64,
+) -> Result<(), VtdError> {
+    if physical == 0 || physical & PAGE_MASK != 0 {
+        return Err(VtdError::TableAddressWidth);
+    }
+    let pages = VTD_SECOND_LEVEL_TABLE_PAGES
+        .get(unit_index)
+        .and_then(|domains| domains.get(domain_index))
+        .ok_or(VtdError::DomainRegistryFull)?;
+    for slot in pages {
+        let current = slot.load(Ordering::Acquire);
+        if current == physical {
+            return Err(VtdError::TableAllocation);
+        }
+    }
+    for slot in pages {
+        if slot
+            .compare_exchange(0, physical, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    Err(VtdError::DomainRegistryFull)
+}
+
+/// Removes a page from the ownership registry after a failed publication.
+fn unregister_second_level_table_page(
+    unit_index: usize,
+    domain_index: usize,
+    physical: u64,
+) -> Result<(), VtdError> {
+    let pages = VTD_SECOND_LEVEL_TABLE_PAGES
+        .get(unit_index)
+        .and_then(|domains| domains.get(domain_index))
+        .ok_or(VtdError::DomainRegistryFull)?;
+    for slot in pages {
+        if slot
+            .compare_exchange(physical, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    Err(VtdError::TableAllocation)
+}
+
 fn prepare_second_level_root(
     unit_index: usize,
     domain_id: u16,
@@ -929,9 +983,15 @@ fn prepare_second_level_root(
             return Err(VtdError::TableAllocation);
         }
     }
+    let domain_index = slot;
+    if let Err(error) = register_second_level_table_page(unit_index, domain_index, physical) {
+        let _ = crate::pmm::free_frame(physical);
+        return Err(error);
+    }
     match root_slot.compare_exchange(0, physical, Ordering::AcqRel, Ordering::Acquire) {
         Ok(_) => Ok(()),
         Err(existing) => {
+            let _ = unregister_second_level_table_page(unit_index, domain_index, physical);
             let _ = crate::pmm::free_frame(physical);
             if existing == 0 {
                 Err(VtdError::TableAllocation)
@@ -1803,7 +1863,11 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
         }
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
             if record.load(Ordering::Acquire) == 0 {
-                if VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) != 0 {
+                if VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) != 0
+                    || VTD_SECOND_LEVEL_TABLE_PAGES[unit_index][domain_index]
+                        .iter()
+                        .any(|page| page.load(Ordering::Acquire) != 0)
+                {
                     return Err(VtdError::TableAllocation);
                 }
                 continue;
@@ -1811,6 +1875,16 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
             let root = VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire);
             if root == 0 || root & PAGE_MASK != 0 {
                 return Err(VtdError::TableAllocation);
+            }
+            let owned_pages = &VTD_SECOND_LEVEL_TABLE_PAGES[unit_index][domain_index];
+            if !owned_pages.iter().any(|page| page.load(Ordering::Acquire) == root) {
+                return Err(VtdError::TableAllocation);
+            }
+            for page in owned_pages {
+                let physical = page.load(Ordering::Acquire);
+                if physical != 0 && (physical & PAGE_MASK != 0 || physical == 0) {
+                    return Err(VtdError::TableAllocation);
+                }
             }
             let root_virtual = crate::hhdm::physical_range_to_virtual(root, PAGE_SIZE)
                 .map_err(VtdError::Hhdm)? as *const u64;
@@ -1905,9 +1979,13 @@ fn rollback_translation_tables(summary: &VtdSummary) {
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
             record.store(0, Ordering::Release);
-            let root = VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].swap(0, Ordering::AcqRel);
-            if root != 0 {
-                let _ = crate::pmm::free_frame(root);
+            let _ = VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index]
+                .swap(0, Ordering::AcqRel);
+            for page in &VTD_SECOND_LEVEL_TABLE_PAGES[unit_index][domain_index] {
+                let physical = page.swap(0, Ordering::AcqRel);
+                if physical != 0 {
+                    let _ = crate::pmm::free_frame(physical);
+                }
             }
         }
         let qi_queue = VTD_QI_QUEUES[unit_index].swap(0, Ordering::AcqRel);
