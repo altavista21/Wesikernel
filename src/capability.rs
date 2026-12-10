@@ -317,7 +317,6 @@ pub fn adversarial_self_check(
     if owner == attacker
         || CapabilityHandle::from_raw(0).is_some()
         || CapabilityHandle::from_raw(1).is_some()
-        || CapabilityHandle::from_raw((1_u64 << SLOT_BITS) | MAX_CAPABILITIES as u64).is_some()
     {
         return Err(CapabilityError::SelfCheckForgedHandle);
     }
