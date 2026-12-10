@@ -699,6 +699,24 @@ fn validate_qi_queue_address(physical: u64, address_width: u8) -> Result<u64, Vt
     Ok(physical)
 }
 
+/// Encodes the IQA register for one 4-KiB page containing 256 legacy
+/// 128-bit descriptors. QS=0 selects one page and DW=0 selects 128-bit entries.
+fn encode_qi_address(queue_physical: u64, address_width: u8) -> Result<u64, VtdError> {
+    let physical = validate_qi_queue_address(queue_physical, address_width)?;
+    let register_value = physical;
+    if register_value & ((1 << 11) | (0x7 << 3) | 0x7) != 0 {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    Ok(register_value)
+}
+
+fn validate_qi_address(register_value: u64, address_width: u8) -> Result<u64, VtdError> {
+    if register_value & ((1 << 11) | (0x7 << 3) | 0x7) != 0 {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+    validate_qi_queue_address(register_value & QI_ADDRESS_MASK, address_width)
+}
+
 fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result<(), VtdError> {
     let address_width = host_address_width.min(52);
     let address_limit = 1_u64
@@ -2074,6 +2092,14 @@ pub fn self_check() -> bool {
         && validate_qi_queue_address(0, 39).is_err()
         && validate_qi_queue_address(0x1001, 39).is_err()
         && validate_qi_queue_address(0x8000_0000_0000, 39).is_err()
+        && encode_qi_address(0x1000, 48) == Ok(0x1000)
+        && encode_qi_address(0, 48).is_err()
+        && encode_qi_address(0x1001, 48).is_err()
+        && encode_qi_address(0x1_0000_0000_0000, 52).is_err()
+        && validate_qi_address(0x1000, 48) == Ok(0x1000)
+        && validate_qi_address(0x1800, 48).is_err()
+        && validate_qi_address(0x1008, 48).is_err()
+        && validate_qi_address(0x1000 | (1 << 11), 48).is_err()
         && qi_descriptor_offset(0) == Ok(0)
         && qi_descriptor_offset(1) == Ok(16)
         && qi_descriptor_offset(255) == Ok(4080)
