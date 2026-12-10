@@ -1187,6 +1187,101 @@ fn ensure_second_level_path(
     Ok(indices[usize::from(levels - 1)])
 }
 
+/// Installs and removes a temporary leaf mapping in an inactive domain.
+///
+/// The mapped frame is allocated by the PMM and is released only after the
+/// leaf entry has been cleared and verified. No device context is made present.
+fn verify_second_level_leaf_mapping(
+    unit_index: usize,
+    domain_index: usize,
+    io_virtual_address: u64,
+    address_width: u8,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
+    let physical_limit = 1_u64
+        .checked_shl(u32::from(host_address_width))
+        .ok_or(VtdError::TableAddressWidth)?;
+    let physical = crate::pmm::allocate_zeroed_frame_below(physical_limit)?
+        .ok_or(VtdError::TableAllocation)?;
+    let result = (|| {
+        let (indices, levels) = second_level_table_path(io_virtual_address, address_width)?;
+        let root = VTD_SECOND_LEVEL_ROOTS
+            .get(unit_index)
+            .and_then(|roots| roots.get(domain_index))
+            .ok_or(VtdError::DomainRegistryFull)?
+            .load(Ordering::Acquire);
+        if root == 0 || root & PAGE_MASK != 0 {
+            return Err(VtdError::TableAllocation);
+        }
+
+        let mut table_physical = root;
+        for depth in 0..usize::from(levels - 1) {
+            let table_virtual =
+                crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)?
+                    as *const u64;
+            // SAFETY: The root and every traversed child are owned inactive tables.
+            let entry = unsafe { ptr::read_volatile(table_virtual.add(indices[depth])) };
+            validate_second_level_table_pointer(entry, host_address_width)?;
+            let child = entry & !PAGE_MASK;
+            let owned = VTD_SECOND_LEVEL_TABLE_PAGES
+                .get(unit_index)
+                .and_then(|domains| domains.get(domain_index))
+                .is_some_and(|pages| {
+                    pages
+                        .iter()
+                        .any(|page| page.load(Ordering::Acquire) == child)
+                });
+            if !owned {
+                return Err(VtdError::TableAllocation);
+            }
+            table_physical = child;
+        }
+
+        let leaf_virtual =
+            crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)? as *mut u64;
+        let leaf = unsafe { leaf_virtual.add(indices[usize::from(levels - 1)]) };
+        // SAFETY: The leaf table is an owned inactive page and this slot is inspected first.
+        if unsafe { ptr::read_volatile(leaf) } != 0 {
+            return Err(VtdError::InvalidSecondLevelEntry);
+        }
+        let entry = encode_second_level_leaf(physical, host_address_width, true, true)?;
+        // SAFETY: The leaf table is owned by this inactive domain hierarchy.
+        unsafe { ptr::write_volatile(leaf, entry) };
+        // SAFETY: Read back the leaf entry just published above.
+        if unsafe { ptr::read_volatile(leaf) } != entry {
+            // SAFETY: Clear only the entry written by this verification attempt.
+            unsafe { ptr::write_volatile(leaf, 0) };
+            if unsafe { ptr::read_volatile(leaf) } != 0 {
+                return Err(VtdError::TableAllocation);
+            }
+            return Err(VtdError::InvalidSecondLevelEntry);
+        }
+
+        // SAFETY: Remove the exact temporary mapping from the inactive leaf table.
+        unsafe { ptr::write_volatile(leaf, 0) };
+        // SAFETY: Verify that the temporary mapping is no longer present.
+        if unsafe { ptr::read_volatile(leaf) } != 0 {
+            return Err(VtdError::TableAllocation);
+        }
+        Ok(())
+    })();
+
+    if result.is_ok() {
+        crate::pmm::free_frame(physical)?;
+        let _ = writeln!(
+            crate::serial::EmergencyWriter,
+            "[OK] VT-d second-level leaf: temporary IOVA mapping installed, verified, and removed for unit {}, domain {}",
+            unit_index,
+            domain_index + 1
+        );
+        Ok(())
+    } else {
+        // A failed cleanup may leave a leaf entry referring to this frame.
+        // Keep the frame allocated rather than risk a dangling translation.
+        result
+    }
+}
+
 /// Exercises allocation and reuse of an inactive IOVA path for one reserved
 /// endpoint domain. The resulting non-leaf tables remain owned but unattached
 /// to any present device context; no IOVA leaf mapping is installed.
@@ -1244,11 +1339,18 @@ fn verify_second_level_path_allocation(
 
             let _ = writeln!(
                 crate::serial::EmergencyWriter,
-                "[OK] VT-d second-level path: unit {}, domain {}, {} levels allocated and reused; no leaf mapping or translation activation",
+                "[OK] VT-d second-level path: unit {}, domain {}, {} levels allocated and reused",
                 unit_index,
                 domain_index + 1,
                 levels
             );
+            verify_second_level_leaf_mapping(
+                unit_index,
+                domain_index,
+                TEST_IOVA,
+                unit.second_level_aw,
+                host_address_width,
+            )?;
             return Ok(());
         }
     }
