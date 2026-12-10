@@ -311,10 +311,7 @@ pub fn self_check(owner: TaskId) -> Result<(), CapabilityError> {
 }
 
 /// Exercises forged-handle rejection, owner isolation, and repeated generation reuse.
-pub fn adversarial_self_check(
-    owner: TaskId,
-    attacker: TaskId,
-) -> Result<(), CapabilityError> {
+pub fn adversarial_self_check(owner: TaskId, attacker: TaskId) -> Result<(), CapabilityError> {
     if owner == attacker
         || CapabilityHandle::from_raw(0).is_some()
         || CapabilityHandle::from_raw(1).is_some()
@@ -383,9 +380,7 @@ pub fn adversarial_self_check(
             CapabilityRights::READ,
         )?;
 
-        if stale.parts().0 != replacement.parts().0
-            || stale.parts().1 == replacement.parts().1
-        {
+        if stale.parts().0 != replacement.parts().0 || stale.parts().1 == replacement.parts().1 {
             let _ = revoke(owner, replacement);
             return Err(CapabilityError::SelfCheckGenerationReuse);
         }
