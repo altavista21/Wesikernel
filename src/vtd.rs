@@ -560,6 +560,14 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
         if unit.qi_queue_physical == 0 {
             continue;
         }
+        if !unit.capabilities.coherent {
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[WARN] VT-d unit {} QI activation skipped: queue memory coherency is not guaranteed; DMA translation remains disabled",
+                unit_index
+            );
+            continue;
+        }
         let global_status = read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS);
         let fault_status = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
         let hardware_head = read_u64(unit.virtual_base + REGISTER_QI_HEAD);
@@ -598,7 +606,7 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
 
     for unit_index in 0..summary.unit_count {
         let unit = &mut summary.units[unit_index];
-        if unit.qi_queue_physical == 0 {
+        if unit.qi_queue_physical == 0 || !unit.capabilities.coherent {
             continue;
         }
 
