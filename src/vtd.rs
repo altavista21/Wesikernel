@@ -549,10 +549,7 @@ fn decode_capabilities(
 /// Programs an empty hardware QI queue and enables queued invalidation.
 /// IQT remains zero, so the staged software descriptors are not submitted yet.
 /// Translation and interrupt remapping remain disabled.
-fn activate_qi_queues(
-    summary: &mut VtdSummary,
-    host_address_width: u8,
-) -> Result<(), VtdError> {
+fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result<(), VtdError> {
     const GSTS_QI_ENABLE_STATUS: u32 = 1 << 26;
     const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
     const QI_ENABLE_TIMEOUT_ITERATIONS: usize = 1_000_000;
@@ -595,10 +592,7 @@ fn activate_qi_queues(
         let global_status = read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS);
         let fault_status = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
         let command = encode_qi_enable_command(global_status, fault_status)?;
-        let queue_address = encode_qi_address(
-            unit.qi_queue_physical,
-            host_address_width.min(52),
-        )?;
+        let queue_address = encode_qi_address(unit.qi_queue_physical, host_address_width.min(52))?;
 
         // QI is still disabled. Initialize the empty tail before publishing IQA.
         write_u64(unit.virtual_base + REGISTER_QI_TAIL, 0);
