@@ -944,6 +944,190 @@ fn unregister_second_level_table_page(
     Err(VtdError::TableAllocation)
 }
 
+/// Ensures every non-leaf table on an IOVA path exists.
+///
+/// Newly allocated pages are registered before any parent entry is published.
+/// If allocation, registration, or read-back fails, published links are cleared
+/// in reverse order and every page allocated by this call is released.
+fn ensure_second_level_path(
+    unit_index: usize,
+    domain_index: usize,
+    io_virtual_address: u64,
+    address_width: u8,
+    host_address_width: u8,
+) -> Result<usize, VtdError> {
+    let (indices, levels) = second_level_table_path(io_virtual_address, address_width)?;
+    let root = VTD_SECOND_LEVEL_ROOTS
+        .get(unit_index)
+        .and_then(|roots| roots.get(domain_index))
+        .ok_or(VtdError::DomainRegistryFull)?
+        .load(Ordering::Acquire);
+    if root == 0 || root & PAGE_MASK != 0 {
+        return Err(VtdError::TableAllocation);
+    }
+
+    let mut new_pages = [0_u64; 4];
+    let mut new_page_count = 0_usize;
+    let mut parent_pages = [0_u64; 4];
+    let mut parent_indices = [0_usize; 4];
+    let mut child_pages = [0_u64; 4];
+    let mut published_count = 0_usize;
+    let mut parent_physical = root;
+
+    for depth in 0..usize::from(levels - 1) {
+        let parent_virtual = match crate::hhdm::physical_range_to_virtual(parent_physical, PAGE_SIZE) {
+            Ok(address) => address as *mut u64,
+            Err(error) => {
+                rollback_second_level_path(
+                    unit_index, domain_index, &new_pages, new_page_count,
+                    &parent_pages, &parent_indices, published_count,
+                );
+                return Err(VtdError::Hhdm(error));
+            }
+        };
+        let index = indices[depth];
+        // SAFETY: The parent page is owned by this inactive domain hierarchy.
+        let existing = unsafe { ptr::read_volatile(parent_virtual.add(index)) };
+        if existing != 0 {
+            if validate_second_level_table_pointer(existing, host_address_width).is_err() {
+                rollback_second_level_path(
+                    unit_index, domain_index, &new_pages, new_page_count,
+                    &parent_pages, &parent_indices, published_count,
+                );
+                return Err(VtdError::InvalidSecondLevelEntry);
+            }
+            let child = existing & !PAGE_MASK;
+            let owned = VTD_SECOND_LEVEL_TABLE_PAGES
+                .get(unit_index)
+                .and_then(|domains| domains.get(domain_index))
+                .is_some_and(|pages| pages.iter().any(|page| page.load(Ordering::Acquire) == child));
+            if !owned {
+                rollback_second_level_path(
+                    unit_index, domain_index, &new_pages, new_page_count,
+                    &parent_pages, &parent_indices, published_count,
+                );
+                return Err(VtdError::TableAllocation);
+            }
+            parent_physical = child;
+            continue;
+        }
+
+        let physical_limit = 1_u64
+            .checked_shl(u32::from(host_address_width.min(52)))
+            .ok_or(VtdError::TableAddressWidth)?;
+        let child = match crate::pmm::allocate_zeroed_frame_below(physical_limit) {
+            Ok(Some(value)) => value,
+            Ok(None) => {
+                rollback_second_level_path(
+                    unit_index, domain_index, &new_pages, new_page_count,
+                    &parent_pages, &parent_indices, published_count,
+                );
+                return Err(VtdError::TableAllocation);
+            }
+            Err(error) => {
+                rollback_second_level_path(
+                    unit_index, domain_index, &new_pages, new_page_count,
+                    &parent_pages, &parent_indices, published_count,
+                );
+                return Err(VtdError::Pmm(error));
+            }
+        };
+        if child == 0 || child & PAGE_MASK != 0 || child >= physical_limit {
+            let _ = crate::pmm::free_frame(child);
+            rollback_second_level_path(
+                unit_index, domain_index, &new_pages, new_page_count,
+                &parent_pages, &parent_indices, published_count,
+            );
+            return Err(VtdError::TableAddressWidth);
+        }
+        let child_virtual = match crate::hhdm::physical_range_to_virtual(child, PAGE_SIZE) {
+            Ok(address) => address as *const u64,
+            Err(error) => {
+                let _ = crate::pmm::free_frame(child);
+                rollback_second_level_path(
+                    unit_index, domain_index, &new_pages, new_page_count,
+                    &parent_pages, &parent_indices, published_count,
+                );
+                return Err(VtdError::Hhdm(error));
+            }
+        };
+        let zeroed = (0..(PAGE_SIZE as usize / core::mem::size_of::<u64>()))
+            .all(|entry| unsafe { ptr::read_volatile(child_virtual.add(entry)) } == 0);
+        if !zeroed {
+            let _ = crate::pmm::free_frame(child);
+            rollback_second_level_path(
+                unit_index, domain_index, &new_pages, new_page_count,
+                &parent_pages, &parent_indices, published_count,
+            );
+            return Err(VtdError::TableAllocation);
+        }
+        if let Err(error) = register_second_level_table_page(unit_index, domain_index, child) {
+            let _ = crate::pmm::free_frame(child);
+            rollback_second_level_path(
+                unit_index, domain_index, &new_pages, new_page_count,
+                &parent_pages, &parent_indices, published_count,
+            );
+            return Err(error);
+        }
+
+        new_pages[new_page_count] = child;
+        parent_pages[new_page_count] = parent_physical;
+        parent_indices[new_page_count] = index;
+        child_pages[new_page_count] = child;
+        new_page_count += 1;
+        parent_physical = child;
+    }
+
+    for index in 0..new_page_count {
+        let parent_virtual = match crate::hhdm::physical_range_to_virtual(parent_pages[index], PAGE_SIZE) {
+            Ok(address) => address as *mut u64,
+            Err(error) => {
+                rollback_second_level_path(
+                    unit_index, domain_index, &new_pages, new_page_count,
+                    &parent_pages, &parent_indices, published_count,
+                );
+                return Err(VtdError::Hhdm(error));
+            }
+        };
+        let entry = encode_second_level_table_pointer(child_pages[index], host_address_width)?;
+        // SAFETY: Parent and child pages are exclusively owned and remain inactive.
+        unsafe { ptr::write_volatile(parent_virtual.add(parent_indices[index]), entry) };
+        // SAFETY: Read back the entry just written to this owned inactive page.
+        if unsafe { ptr::read_volatile(parent_virtual.add(parent_indices[index])) } != entry {
+            rollback_second_level_path(
+                unit_index, domain_index, &new_pages, new_page_count,
+                &parent_pages, &parent_indices, published_count + 1,
+            );
+            return Err(VtdError::TableAllocation);
+        }
+        published_count += 1;
+    }
+
+    Ok(*indices.last().unwrap_or(&0))
+}
+
+/// Reverses newly published links, unregisters their pages, and frees them.
+fn rollback_second_level_path(
+    unit_index: usize,
+    domain_index: usize,
+    new_pages: &[u64; 4],
+    new_page_count: usize,
+    parent_pages: &[u64; 4],
+    parent_indices: &[usize; 4],
+    published_count: usize,
+) {
+    for index in (0..published_count.min(new_page_count)).rev() {
+        if let Ok(address) = crate::hhdm::physical_range_to_virtual(parent_pages[index], PAGE_SIZE) {
+            // SAFETY: This link was published by this transaction into an owned page.
+            unsafe { ptr::write_volatile((address as *mut u64).add(parent_indices[index]), 0) };
+        }
+    }
+    for physical in new_pages.iter().take(new_page_count).rev() {
+        let _ = unregister_second_level_table_page(unit_index, domain_index, *physical);
+        let _ = crate::pmm::free_frame(*physical);
+    }
+}
+
 fn prepare_second_level_root(
     unit_index: usize,
     domain_id: u16,
