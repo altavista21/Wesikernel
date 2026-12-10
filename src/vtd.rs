@@ -270,6 +270,11 @@ pub fn initialize(
         rollback_mappings(&summary)?;
         return Err(error);
     }
+    if let Err(error) = verify_second_level_path_allocation(&summary, dmar.host_address_width) {
+        rollback_translation_tables(&summary);
+        rollback_mappings(&summary)?;
+        return Err(error);
+    }
 
     let _ = crate::serial::write_emergency("[VT-d DEBUG] root/context table verification passed\n");
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
@@ -1180,6 +1185,77 @@ fn ensure_second_level_path(
     }
 
     Ok(indices[usize::from(levels - 1)])
+}
+
+/// Exercises allocation and reuse of an inactive IOVA path for one reserved
+/// endpoint domain. The resulting non-leaf tables remain owned but unattached
+/// to any present device context; no IOVA leaf mapping is installed.
+fn verify_second_level_path_allocation(
+    summary: &VtdSummary,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
+    const TEST_IOVA: u64 = 0x0000_0012_3456_7000;
+
+    for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
+        for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
+            if record.load(Ordering::Acquire) == 0
+                || VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) == 0
+            {
+                continue;
+            }
+
+            let (_, levels) = second_level_table_path(TEST_IOVA, unit.second_level_aw)?;
+            let registered_before = VTD_SECOND_LEVEL_TABLE_PAGES[unit_index][domain_index]
+                .iter()
+                .filter(|page| page.load(Ordering::Acquire) != 0)
+                .count();
+            let leaf_index = ensure_second_level_path(
+                unit_index,
+                domain_index,
+                TEST_IOVA,
+                unit.second_level_aw,
+                host_address_width,
+            )?;
+            let registered_after_allocation = VTD_SECOND_LEVEL_TABLE_PAGES[unit_index]
+                [domain_index]
+                .iter()
+                .filter(|page| page.load(Ordering::Acquire) != 0)
+                .count();
+            if registered_after_allocation != registered_before + usize::from(levels - 1) {
+                return Err(VtdError::TableAllocation);
+            }
+
+            let reused_leaf_index = ensure_second_level_path(
+                unit_index,
+                domain_index,
+                TEST_IOVA,
+                unit.second_level_aw,
+                host_address_width,
+            )?;
+            let registered_after_reuse = VTD_SECOND_LEVEL_TABLE_PAGES[unit_index][domain_index]
+                .iter()
+                .filter(|page| page.load(Ordering::Acquire) != 0)
+                .count();
+            if reused_leaf_index != leaf_index || registered_after_reuse != registered_after_allocation
+            {
+                return Err(VtdError::TableAllocation);
+            }
+
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[OK] VT-d second-level path: unit {}, domain {}, {} levels allocated and reused; no leaf mapping or translation activation",
+                unit_index,
+                domain_index + 1,
+                levels
+            );
+            return Ok(());
+        }
+    }
+
+    let _ = crate::serial::write_emergency(
+        "[INFO] VT-d second-level path allocation skipped: no reserved endpoint domain\n",
+    );
+    Ok(())
 }
 
 /// Reverses newly published links, unregisters their pages, and frees them.
