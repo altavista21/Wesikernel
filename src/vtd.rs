@@ -1201,7 +1201,8 @@ fn verify_second_level_leaf_mapping(
     let physical_limit = 1_u64
         .checked_shl(u32::from(host_address_width))
         .ok_or(VtdError::TableAddressWidth)?;
-    let physical = crate::pmm::allocate_zeroed_frame_below(physical_limit)?
+    let physical = crate::pmm::allocate_zeroed_frame_below(physical_limit)
+        .map_err(VtdError::Pmm)?
         .ok_or(VtdError::TableAllocation)?;
     let result = (|| {
         let (indices, levels) = second_level_table_path(io_virtual_address, address_width)?;
@@ -1217,7 +1218,8 @@ fn verify_second_level_leaf_mapping(
         let mut table_physical = root;
         for depth in 0..usize::from(levels - 1) {
             let table_virtual =
-                crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)? as *const u64;
+                crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)
+                    .map_err(VtdError::Hhdm)? as *const u64;
             // SAFETY: The root and every traversed child are owned inactive tables.
             let entry = unsafe { ptr::read_volatile(table_virtual.add(indices[depth])) };
             validate_second_level_table_pointer(entry, host_address_width)?;
@@ -1237,7 +1239,8 @@ fn verify_second_level_leaf_mapping(
         }
 
         let leaf_virtual =
-            crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)? as *mut u64;
+            crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)
+                .map_err(VtdError::Hhdm)? as *mut u64;
         let leaf = unsafe { leaf_virtual.add(indices[usize::from(levels - 1)]) };
         // SAFETY: The leaf table is an owned inactive page and this slot is inspected first.
         if unsafe { ptr::read_volatile(leaf) } != 0 {
@@ -1266,7 +1269,7 @@ fn verify_second_level_leaf_mapping(
     })();
 
     if result.is_ok() {
-        crate::pmm::free_frame(physical)?;
+        crate::pmm::free_frame(physical).map_err(VtdError::Pmm)?;
         let _ = writeln!(
             crate::serial::EmergencyWriter,
             "[OK] VT-d second-level leaf: temporary IOVA mapping installed, verified, and removed for unit {}, domain {}",
