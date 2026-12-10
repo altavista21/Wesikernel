@@ -68,6 +68,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/limine-binary"
           tar -xzf "$RUNNER_TEMP/limine-binary.tar.gz" -C "$RUNNER_TEMP/limine-binary"
 
+      - name: Build bootable BIOS and UEFI ISO
+        run: bash scripts/build-iso.sh target/x86_64-unknown-none/release/wesikernel "$RUNNER_TEMP/limine-binary" dist/wesikernel.iso
+
       - name: Boot kernel and verify serial diagnostics in QEMU
         run: bash scripts/run-qemu-smoke.sh target/x86_64-unknown-none/release/wesikernel "$RUNNER_TEMP/limine-binary"
 
@@ -76,6 +79,15 @@ jobs:
         with:
           name: wesikernel-elf
           path: target/x86_64-unknown-none/release/wesikernel
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload bootable Wesikernel ISO
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wesikernel-boot-iso
+          path: dist/wesikernel.iso
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
