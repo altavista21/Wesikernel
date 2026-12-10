@@ -759,8 +759,7 @@ fn encode_qi_enable_command(global_status: u32, fault_status: u32) -> Result<u32
     const GSTS_QIES: u32 = 1 << 26;
     const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
 
-    if global_status & (GSTS_TES | GSTS_IRES | GSTS_QIES) != 0
-        || fault_status & FSTS_QI_ERROR != 0
+    if global_status & (GSTS_TES | GSTS_IRES | GSTS_QIES) != 0 || fault_status & FSTS_QI_ERROR != 0
     {
         return Err(VtdError::QiHardwareBusy);
     }
