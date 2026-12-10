@@ -975,24 +975,35 @@ fn ensure_second_level_path(
     let mut parent_physical = root;
 
     for depth in 0..usize::from(levels - 1) {
-        let parent_virtual = match crate::hhdm::physical_range_to_virtual(parent_physical, PAGE_SIZE) {
-            Ok(address) => address as *mut u64,
-            Err(error) => {
+        let parent_virtual =
+            match crate::hhdm::physical_range_to_virtual(parent_physical, PAGE_SIZE) {
+                Ok(address) => address as *mut u64,
+                Err(error) => {
                 rollback_second_level_path(
-                    unit_index, domain_index, &new_pages, new_page_count,
-                    &parent_pages, &parent_indices, published_count,
+                    unit_index,
+                    domain_index,
+                    &new_pages,
+                    new_page_count,
+                    &parent_pages,
+                    &parent_indices,
+                    published_count,
                 );
-                return Err(VtdError::Hhdm(error));
-            }
-        };
+                    return Err(VtdError::Hhdm(error));
+                }
+            };
         let index = indices[depth];
         // SAFETY: The parent page is owned by this inactive domain hierarchy.
         let existing = unsafe { ptr::read_volatile(parent_virtual.add(index)) };
         if existing != 0 {
             if validate_second_level_table_pointer(existing, host_address_width).is_err() {
                 rollback_second_level_path(
-                    unit_index, domain_index, &new_pages, new_page_count,
-                    &parent_pages, &parent_indices, published_count,
+                    unit_index,
+                    domain_index,
+                    &new_pages,
+                    new_page_count,
+                    &parent_pages,
+                    &parent_indices,
+                    published_count,
                 );
                 return Err(VtdError::InvalidSecondLevelEntry);
             }
@@ -1000,11 +1011,20 @@ fn ensure_second_level_path(
             let owned = VTD_SECOND_LEVEL_TABLE_PAGES
                 .get(unit_index)
                 .and_then(|domains| domains.get(domain_index))
-                .is_some_and(|pages| pages.iter().any(|page| page.load(Ordering::Acquire) == child));
+                .is_some_and(|pages| {
+                    pages
+                        .iter()
+                        .any(|page| page.load(Ordering::Acquire) == child)
+                });
             if !owned {
                 rollback_second_level_path(
-                    unit_index, domain_index, &new_pages, new_page_count,
-                    &parent_pages, &parent_indices, published_count,
+                    unit_index,
+                    domain_index,
+                    &new_pages,
+                    new_page_count,
+                    &parent_pages,
+                    &parent_indices,
+                    published_count,
                 );
                 return Err(VtdError::TableAllocation);
             }
@@ -1019,15 +1039,25 @@ fn ensure_second_level_path(
             Ok(Some(value)) => value,
             Ok(None) => {
                 rollback_second_level_path(
-                    unit_index, domain_index, &new_pages, new_page_count,
-                    &parent_pages, &parent_indices, published_count,
+                    unit_index,
+                    domain_index,
+                    &new_pages,
+                    new_page_count,
+                    &parent_pages,
+                    &parent_indices,
+                    published_count,
                 );
                 return Err(VtdError::TableAllocation);
             }
             Err(error) => {
                 rollback_second_level_path(
-                    unit_index, domain_index, &new_pages, new_page_count,
-                    &parent_pages, &parent_indices, published_count,
+                    unit_index,
+                    domain_index,
+                    &new_pages,
+                    new_page_count,
+                    &parent_pages,
+                    &parent_indices,
+                    published_count,
                 );
                 return Err(VtdError::Pmm(error));
             }
@@ -1035,8 +1065,13 @@ fn ensure_second_level_path(
         if child == 0 || child & PAGE_MASK != 0 || child >= physical_limit {
             let _ = crate::pmm::free_frame(child);
             rollback_second_level_path(
-                unit_index, domain_index, &new_pages, new_page_count,
-                &parent_pages, &parent_indices, published_count,
+                unit_index,
+                domain_index,
+                &new_pages,
+                new_page_count,
+                &parent_pages,
+                &parent_indices,
+                published_count,
             );
             return Err(VtdError::TableAddressWidth);
         }
@@ -1045,8 +1080,13 @@ fn ensure_second_level_path(
             Err(error) => {
                 let _ = crate::pmm::free_frame(child);
                 rollback_second_level_path(
-                    unit_index, domain_index, &new_pages, new_page_count,
-                    &parent_pages, &parent_indices, published_count,
+                    unit_index,
+                    domain_index,
+                    &new_pages,
+                    new_page_count,
+                    &parent_pages,
+                    &parent_indices,
+                    published_count,
                 );
                 return Err(VtdError::Hhdm(error));
             }
@@ -1056,16 +1096,26 @@ fn ensure_second_level_path(
         if !zeroed {
             let _ = crate::pmm::free_frame(child);
             rollback_second_level_path(
-                unit_index, domain_index, &new_pages, new_page_count,
-                &parent_pages, &parent_indices, published_count,
+                unit_index,
+                domain_index,
+                &new_pages,
+                new_page_count,
+                &parent_pages,
+                &parent_indices,
+                published_count,
             );
             return Err(VtdError::TableAllocation);
         }
         if let Err(error) = register_second_level_table_page(unit_index, domain_index, child) {
             let _ = crate::pmm::free_frame(child);
             rollback_second_level_path(
-                unit_index, domain_index, &new_pages, new_page_count,
-                &parent_pages, &parent_indices, published_count,
+                unit_index,
+                domain_index,
+                &new_pages,
+                new_page_count,
+                &parent_pages,
+                &parent_indices,
+                published_count,
             );
             return Err(error);
         }
@@ -1079,22 +1129,34 @@ fn ensure_second_level_path(
     }
 
     for index in 0..new_page_count {
-        let parent_virtual = match crate::hhdm::physical_range_to_virtual(parent_pages[index], PAGE_SIZE) {
-            Ok(address) => address as *mut u64,
-            Err(error) => {
+        let parent_virtual =
+            match crate::hhdm::physical_range_to_virtual(parent_pages[index], PAGE_SIZE) {
+                Ok(address) => address as *mut u64,
+                Err(error) => {
                 rollback_second_level_path(
-                    unit_index, domain_index, &new_pages, new_page_count,
-                    &parent_pages, &parent_indices, published_count,
+                    unit_index,
+                    domain_index,
+                    &new_pages,
+                    new_page_count,
+                    &parent_pages,
+                    &parent_indices,
+                    published_count,
                 );
-                return Err(VtdError::Hhdm(error));
-            }
-        };
-        let entry = match encode_second_level_table_pointer(child_pages[index], host_address_width) {
+                    return Err(VtdError::Hhdm(error));
+                }
+            };
+        let entry = match encode_second_level_table_pointer(child_pages[index], host_address_width)
+        {
             Ok(value) => value,
             Err(error) => {
                 rollback_second_level_path(
-                    unit_index, domain_index, &new_pages, new_page_count,
-                    &parent_pages, &parent_indices, published_count,
+                    unit_index,
+                    domain_index,
+                    &new_pages,
+                    new_page_count,
+                    &parent_pages,
+                    &parent_indices,
+                    published_count,
                 );
                 return Err(error);
             }
@@ -1126,7 +1188,8 @@ fn rollback_second_level_path(
     published_count: usize,
 ) {
     for index in (0..published_count.min(new_page_count)).rev() {
-        if let Ok(address) = crate::hhdm::physical_range_to_virtual(parent_pages[index], PAGE_SIZE) {
+        if let Ok(address) = crate::hhdm::physical_range_to_virtual(parent_pages[index], PAGE_SIZE)
+        {
             // SAFETY: This link was published by this transaction into an owned page.
             unsafe { ptr::write_volatile((address as *mut u64).add(parent_indices[index]), 0) };
         }
