@@ -1166,8 +1166,13 @@ fn ensure_second_level_path(
         // SAFETY: Read back the entry just written to this owned inactive page.
         if unsafe { ptr::read_volatile(parent_virtual.add(parent_indices[index])) } != entry {
             rollback_second_level_path(
-                unit_index, domain_index, &new_pages, new_page_count,
-                &parent_pages, &parent_indices, published_count + 1,
+                unit_index,
+                domain_index,
+                &new_pages,
+                new_page_count,
+                &parent_pages,
+                &parent_indices,
+                published_count + 1,
             );
             return Err(VtdError::TableAllocation);
         }
