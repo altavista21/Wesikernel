@@ -2647,36 +2647,34 @@ fn prepare_second_level_root(
     }
 }
 
-/// Converts an inclusive RMRR byte range into a checked, page-aligned identity-map range.
-/// The returned end is exclusive. This validates arithmetic only; it does not map memory.
+/// Validates an inclusive, page-aligned RMRR range and returns its exclusive end.
+/// Intel VT-d RMRR base and limit fields describe complete 4-KiB pages; silently
+/// rounding malformed firmware ranges would grant DMA access to unreserved memory.
 fn rmrr_identity_page_range(
     base: u64,
     limit_inclusive: u64,
     host_address_width: u8,
 ) -> Result<(u64, u64), VtdError> {
-    if host_address_width == 0 || host_address_width > 64 || base > limit_inclusive {
+    if !(39..=52).contains(&host_address_width)
+        || base > limit_inclusive
+        || base & PAGE_MASK != 0
+        || limit_inclusive & PAGE_MASK != PAGE_MASK
+    {
         return Err(VtdError::TableAddressWidth);
     }
-    let address_limit = if host_address_width == 64 {
-        u64::MAX
-    } else {
-        1_u64 << host_address_width
-    };
+    let address_limit = 1_u64
+        .checked_shl(u32::from(host_address_width))
+        .ok_or(VtdError::TableAddressWidth)?;
     if base >= address_limit || limit_inclusive >= address_limit {
         return Err(VtdError::TableAddressWidth);
     }
-    let start = base & !PAGE_MASK;
-    let end_inclusive_exclusive = limit_inclusive
+    let end = limit_inclusive
         .checked_add(1)
         .ok_or(VtdError::TableAddressWidth)?;
-    let end = end_inclusive_exclusive
-        .checked_add(PAGE_MASK)
-        .ok_or(VtdError::TableAddressWidth)?
-        & !PAGE_MASK;
-    if end <= start || end > address_limit {
+    if end <= base || end > address_limit || end & PAGE_MASK != 0 {
         return Err(VtdError::TableAddressWidth);
     }
-    Ok((start, end))
+    Ok((base, end))
 }
 
 /// Resolves every PCI requester named by an RMRR to exactly one DRHD unit.
@@ -3202,12 +3200,15 @@ pub fn self_check() -> bool {
     if !dma_mapping_registry_self_check() {
         return false;
     }
-    if rmrr_identity_page_range(0x1003, 0x2fff, 48) != Ok((0x1000, 0x3000))
+    if rmrr_identity_page_range(0x1000, 0x2fff, 48) != Ok((0x1000, 0x3000))
         || rmrr_identity_page_range(0x2000, 0x2fff, 48) != Ok((0x2000, 0x3000))
+        || rmrr_identity_page_range(0x1003, 0x2fff, 48).is_ok()
+        || rmrr_identity_page_range(0x1000, 0x2ffe, 48).is_ok()
         || rmrr_identity_page_range(0x3000, 0x2fff, 48).is_ok()
         || rmrr_identity_page_range(0x1000, 0x0fff, 48).is_ok()
-        || rmrr_identity_page_range(0x1000, u64::MAX, 64).is_ok()
-        || rmrr_identity_page_range(0x1000, 0x1fff, 12).is_ok()
+        || rmrr_identity_page_range(0x1000, u64::MAX, 52).is_ok()
+        || rmrr_identity_page_range(0x1000, 0x1fff, 38).is_ok()
+        || rmrr_identity_page_range(0x1000, 0x1fff, 53).is_ok()
     {
         return false;
     }
