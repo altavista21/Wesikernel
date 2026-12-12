@@ -1765,28 +1765,26 @@ pub extern "C" fn _start() -> ! {
     run_ring3_ipc_blocking_test();
 
     match ahci::quiesce_registered_qemu_test_controller() {
-        Ok(Some(proof)) => {
-            match vtd::revoke_requester_context_after_quiesce(&proof) {
-                Ok(true) => {
-                    let _ = serial::write_line(
-                        "[OK] AHCI quiescence proof consumed; requester context and IOTLB invalidations fenced",
-                    );
-                }
-                Ok(false) => {
-                    let _ = serial::write_line(
-                        "[OK] AHCI quiescence verified; VT-d was not initialized, no requester context was active",
-                    );
-                }
-                Err(error) => {
-                    let _ = writeln!(
-                        serial::SerialWriter,
-                        "ERROR: VT-d requester revocation failed; DMA buffers remain pinned: {:?}",
-                        error
-                    );
-                    halt_forever();
-                }
+        Ok(Some(proof)) => match vtd::revoke_requester_context_after_quiesce(&proof) {
+            Ok(true) => {
+                let _ = serial::write_line(
+                    "[OK] AHCI quiescence proof consumed; requester context and IOTLB invalidations fenced",
+                );
             }
-        }
+            Ok(false) => {
+                let _ = serial::write_line(
+                    "[OK] AHCI quiescence verified; VT-d was not initialized, no requester context was active",
+                );
+            }
+            Err(error) => {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: VT-d requester revocation failed; DMA buffers remain pinned: {:?}",
+                    error
+                );
+                halt_forever();
+            }
+        },
         Ok(None) => {}
         Err(error) => {
             let _ = writeln!(
