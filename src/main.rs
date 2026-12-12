@@ -534,7 +534,7 @@ pub extern "C" fn _start() -> ! {
             if qi_hardware_units > 0 {
                 let _ = writeln!(
                     serial::SerialWriter,
-                    "[OK] VT-d QI activation: {} of {} coherent-capable queue(s) active; initial context/IOTLB invalidation batch completed",
+                    "[OK] VT-d QI activation: {} of {} QI-capable unit(s) active; initial context/IOTLB invalidation batch completed",
                     qi_active_units,
                     qi_hardware_units
                 );
@@ -547,7 +547,7 @@ pub extern "C" fn _start() -> ! {
                 .count();
             let _ = writeln!(
                 serial::SerialWriter,
-                "[OK] VT-d QI queue storage: {} zeroed {}-entry queue(s), active queues pinned for hardware lifetime",
+                "[OK] VT-d QI queue storage: {} zeroed {}-entry queue(s) pinned; non-coherent units remain inactive",
                 qi_queues,
                 summary
                     .units
@@ -561,7 +561,9 @@ pub extern "C" fn _start() -> ! {
                 .units
                 .iter()
                 .take(summary.unit_count)
-                .filter(|unit| unit.qi_descriptor_staging_verified)
+                .filter(|unit| {
+                    unit.qi_descriptor_staging_verified && unit.global_status & (1 << 26) != 0
+                })
                 .count();
             if staged_queues > 0 {
                 let _ = writeln!(
