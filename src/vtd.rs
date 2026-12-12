@@ -3061,21 +3061,17 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Res
             crate::pci::read_config,
             &mut requesters,
         ) {
-            Ok(requester_count) => {
+            Ok(requester_count) if requester_count != 0 => {
                 for requester in requesters.iter().take(requester_count) {
-                    if prepare_requester_domain(
+                    prepare_requester_domain(
                         summary,
                         unit_index,
                         *requester,
                         dmar.host_address_width,
-                    )
-                    .is_err()
-                    {
-                        summary.units[unit_index].unresolved_endpoint_scope_count += 1;
-                    }
+                    )?;
                 }
             }
-            Err(_) => {
+            Ok(_) | Err(_) => {
                 summary.units[unit_index].unresolved_endpoint_scope_count += 1;
             }
         }
