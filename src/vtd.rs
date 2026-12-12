@@ -1273,6 +1273,7 @@ where
     }
 
     let mut bus = scope.start_bus;
+    let mut parent_subordinate = u8::MAX;
     let mut requester = PciRequesterId {
         segment: scope.segment,
         bus,
@@ -1281,6 +1282,9 @@ where
     };
 
     for (index, path) in scope.path.iter().take(path_count).enumerate() {
+        if bus > parent_subordinate {
+            return Err(DmarScopeResolveError::InvalidBusNumbers);
+        }
         let address = crate::pci::PciAddress {
             bus,
             device: path.device,
@@ -1311,9 +1315,15 @@ where
             let primary = buses as u8;
             let secondary = (buses >> 8) as u8;
             let subordinate = (buses >> 16) as u8;
-            if primary != bus || secondary == 0 || secondary == bus || subordinate < secondary {
+            if primary != bus
+                || secondary == 0
+                || secondary == bus
+                || subordinate < secondary
+                || subordinate > parent_subordinate
+            {
                 return Err(DmarScopeResolveError::InvalidBusNumbers);
             }
+            parent_subordinate = subordinate;
             bus = secondary;
         }
     }
@@ -3301,6 +3311,7 @@ where
     }
 
     let mut bus = scope.start_bus;
+    let mut parent_subordinate = u8::MAX;
     let mut bridge = crate::pci::PciAddress {
         bus,
         device: 0,
@@ -3308,6 +3319,9 @@ where
     };
 
     for (index, path) in scope.path.iter().take(path_count).enumerate() {
+        if bus > parent_subordinate {
+            return Err(DmarScopeResolveError::InvalidBusNumbers);
+        }
         bridge = crate::pci::PciAddress {
             bus,
             device: path.device,
@@ -3325,9 +3339,15 @@ where
         let primary = buses as u8;
         let secondary = (buses >> 8) as u8;
         let subordinate = (buses >> 16) as u8;
-        if primary != bus || secondary == 0 || secondary == bus || subordinate < secondary {
+        if primary != bus
+            || secondary == 0
+            || secondary == bus
+            || subordinate < secondary
+            || subordinate > parent_subordinate
+        {
             return Err(DmarScopeResolveError::InvalidBusNumbers);
         }
+        parent_subordinate = subordinate;
         if index + 1 < path_count {
             bus = secondary;
         } else {
@@ -4251,6 +4271,25 @@ pub fn self_check() -> bool {
         &mut downstream_requesters,
     );
     if invalid_sub_hierarchy != Err(DmarScopeResolveError::InvalidBusNumbers) {
+        return false;
+    }
+
+    let mut nested_scope = downstream_scope;
+    nested_scope.path_count = 2;
+    let nested_bridge_outside_parent = resolve_device_scope_requesters_with(
+        &nested_scope,
+        |address, offset| match (address.bus, address.device, address.function, offset) {
+            (0, 1, 0, 0) => Some(0x1234_5678),
+            (0, 1, 0, 8) => Some(0x0604_0000),
+            (0, 1, 0, 0x18) => Some(0x0002_0200),
+            (2, 2, 0, 0) => Some(0x1234_5678),
+            (2, 2, 0, 8) => Some(0x0604_0000),
+            (2, 2, 0, 0x18) => Some(0x0003_0302),
+            _ => None,
+        },
+        &mut downstream_requesters,
+    );
+    if nested_bridge_outside_parent != Err(DmarScopeResolveError::InvalidBusNumbers) {
         return false;
     }
 
