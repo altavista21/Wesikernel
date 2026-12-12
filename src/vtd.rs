@@ -2694,8 +2694,8 @@ fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdErr
                 {
                     continue;
                 }
-                let resolved = resolve_device_scope(drhd_scope)
-                    .map_err(|_| VtdError::DmaDomainUnavailable)?;
+                let resolved =
+                    resolve_device_scope(drhd_scope).map_err(|_| VtdError::DmaDomainUnavailable)?;
                 if resolved == Some(requester) {
                     if explicit_owner.replace(unit_index).is_some() {
                         return Err(VtdError::DmaDomainUnavailable);
