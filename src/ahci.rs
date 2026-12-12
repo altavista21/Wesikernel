@@ -711,8 +711,7 @@ pub fn register_qemu_test_controller_for_late_quiesce(controller: AhciController
 
 /// Quiesces the registered QEMU test controller after all disk I/O tests.
 /// Returns false when no QEMU test controller was registered.
-pub fn quiesce_registered_qemu_test_controller(
-) -> Result<Option<AhciQuiesceToken>, AhciError> {
+pub fn quiesce_registered_qemu_test_controller() -> Result<Option<AhciQuiesceToken>, AhciError> {
     if !AHCI_QEMU_TEST_QUIESCE_PENDING.swap(false, Ordering::AcqRel) {
         return Ok(None);
     }
