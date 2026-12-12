@@ -690,11 +690,26 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
         }
 
         write_u64(unit.virtual_base + REGISTER_QI_TAIL, 0);
-        if read_u64(unit.virtual_base + REGISTER_QI_TAIL) != 0 {
+        let initial_tail = read_u64(unit.virtual_base + REGISTER_QI_TAIL);
+        if initial_tail != 0 {
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[VT-d DEBUG] QI unit {} rejected IQT reset: readback={:#x}",
+                unit_index,
+                initial_tail
+            );
             return Err(VtdError::QiHardwareBusy);
         }
         write_u64(unit.virtual_base + REGISTER_QI_ADDRESS, queue_address);
-        if read_u64(unit.virtual_base + REGISTER_QI_ADDRESS) != queue_address {
+        let address_readback = read_u64(unit.virtual_base + REGISTER_QI_ADDRESS);
+        if address_readback != queue_address {
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[VT-d DEBUG] QI unit {} rejected IQA: expected={:#x} readback={:#x}",
+                unit_index,
+                queue_address,
+                address_readback
+            );
             return Err(VtdError::QiHardwareBusy);
         }
 
@@ -717,16 +732,41 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             core::hint::spin_loop();
         }
         if !enabled {
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[VT-d DEBUG] QI unit {} enable timed out: GSTS={:#x} FSTS={:#x}",
+                unit_index,
+                enabled_status,
+                read_u32(unit.virtual_base + REGISTER_FAULT_STATUS)
+            );
             let _ = recover_qi_unit(unit.virtual_base);
             return Err(VtdError::QiCompletionTimeout);
         }
 
         let final_fault_status = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
-        validate_qi_enable_result(global_status, enabled_status, final_fault_status)?;
-        if read_u64(unit.virtual_base + REGISTER_QI_HEAD) != 0
-            || read_u64(unit.virtual_base + REGISTER_QI_TAIL) != 0
-            || read_u64(unit.virtual_base + REGISTER_QI_ADDRESS) != queue_address
-        {
+        if let Err(error) = validate_qi_enable_result(global_status, enabled_status, final_fault_status) {
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[VT-d DEBUG] QI unit {} enable result rejected: before={:#x} after={:#x} FSTS={:#x}",
+                unit_index,
+                global_status,
+                enabled_status,
+                final_fault_status
+            );
+            return Err(error);
+        }
+        let initial_head = read_u64(unit.virtual_base + REGISTER_QI_HEAD);
+        let initial_tail = read_u64(unit.virtual_base + REGISTER_QI_TAIL);
+        let initial_address = read_u64(unit.virtual_base + REGISTER_QI_ADDRESS);
+        if initial_head != 0 || initial_tail != 0 || initial_address != queue_address {
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[VT-d DEBUG] QI unit {} initial register mismatch: IQH={:#x} IQT={:#x} IQA={:#x}",
+                unit_index,
+                initial_head,
+                initial_tail,
+                initial_address
+            );
             let _ = recover_qi_unit(unit.virtual_base);
             return Err(VtdError::QiHardwareBusy);
         }
@@ -736,7 +776,15 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
         let published_tail = validate_qi_batch_tail_transition(0, 0, QI_INITIAL_BATCH_ENTRIES)?;
         core::sync::atomic::fence(Ordering::SeqCst);
         write_u64(unit.virtual_base + REGISTER_QI_TAIL, published_tail);
-        if read_u64(unit.virtual_base + REGISTER_QI_TAIL) != published_tail {
+        let published_tail_readback = read_u64(unit.virtual_base + REGISTER_QI_TAIL);
+        if published_tail_readback != published_tail {
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[VT-d DEBUG] QI unit {} rejected initial tail publish: expected={:#x} readback={:#x}",
+                unit_index,
+                published_tail,
+                published_tail_readback
+            );
             let _ = recover_qi_unit(unit.virtual_base);
             return Err(VtdError::QiHardwareBusy);
         }
