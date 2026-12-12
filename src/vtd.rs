@@ -2897,6 +2897,143 @@ fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdErr
     Ok(resolved_count)
 }
 
+fn registered_domain_owner(
+    requester: PciRequesterId,
+) -> Result<Option<(usize, u16)>, VtdError> {
+    let key = requester_key(requester)?;
+    let mut owner = None;
+    for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
+        let capacity = VTD_DOMAIN_CAPACITIES[unit_index].load(Ordering::Acquire);
+        if capacity == 0 {
+            continue;
+        }
+        for domain_index in 0..MAX_DEVICE_DOMAINS {
+            if VTD_DEVICE_DOMAINS[unit_index][domain_index].load(Ordering::Acquire) != key {
+                continue;
+            }
+            let domain_id =
+                u16::try_from(domain_index + 1).map_err(|_| VtdError::DomainRegistryFull)?;
+            if u64::from(domain_id) >= capacity || owner.is_some() {
+                return Err(VtdError::DmaDomainUnavailable);
+            }
+            owner = Some((unit_index, domain_id));
+        }
+    }
+    Ok(owner)
+}
+
+fn prepare_requester_domain(
+    summary: &mut VtdSummary,
+    unit_index: usize,
+    requester: PciRequesterId,
+    host_address_width: u8,
+) -> Result<u16, VtdError> {
+    let unit = summary
+        .units
+        .get(unit_index)
+        .copied()
+        .filter(|_| unit_index < summary.unit_count)
+        .ok_or(VtdError::DmaDomainUnavailable)?;
+    let domain_id = reserve_domain_slot(
+        &VTD_DEVICE_DOMAINS[unit_index],
+        requester,
+        unit.capabilities.domain_count,
+    )?;
+    prepare_second_level_root(
+        unit_index,
+        domain_id,
+        unit.second_level_aw,
+        host_address_width,
+    )?;
+    write_nonpresent_context_template(
+        unit_index,
+        requester,
+        domain_id,
+        unit.second_level_aw,
+    )?;
+    Ok(domain_id)
+}
+
+/// Assigns uncovered segment-zero PCI requesters to one unique include-all DRHD.
+/// Explicit DRHD scope assignments take precedence. No context is made present.
+fn prepare_include_all_domains(
+    dmar: &DmarSummary,
+    summary: &mut VtdSummary,
+) -> Result<(), VtdError> {
+    let mut include_all_unit = None;
+    for (unit_index, unit) in dmar
+        .remapping_units
+        .iter()
+        .take(dmar.remapping_unit_count)
+        .enumerate()
+    {
+        if !unit.include_all {
+            continue;
+        }
+        if unit.segment != 0 || include_all_unit.replace(unit_index).is_some() {
+            return Err(VtdError::DmaDomainUnavailable);
+        }
+    }
+    let Some(include_all_unit) = include_all_unit else {
+        return Ok(());
+    };
+
+    for bus in 0..=u8::MAX {
+        for device in 0..32_u8 {
+            let function_zero = crate::pci::PciAddress {
+                bus,
+                device,
+                function: 0,
+            };
+            let identity_zero = match crate::pci::read_config(function_zero, 0) {
+                Some(value) if value as u16 != u16::MAX && value as u16 != 0 => value,
+                _ => continue,
+            };
+            let header = crate::pci::read_config(function_zero, 0x0c)
+                .ok_or(VtdError::DmaDomainUnavailable)?;
+            let function_limit = if ((header >> 16) as u8 & 0x80) != 0 {
+                8_u8
+            } else {
+                1_u8
+            };
+            for function in 0..function_limit {
+                let address = crate::pci::PciAddress {
+                    bus,
+                    device,
+                    function,
+                };
+                let identity = if function == 0 {
+                    Some(identity_zero)
+                } else {
+                    crate::pci::read_config(address, 0)
+                };
+                let Some(identity) = identity else {
+                    continue;
+                };
+                if identity as u16 == u16::MAX || identity as u16 == 0 {
+                    continue;
+                }
+                let requester = PciRequesterId {
+                    segment: 0,
+                    bus,
+                    device,
+                    function,
+                };
+                if registered_domain_owner(requester)?.is_some() {
+                    continue;
+                }
+                prepare_requester_domain(
+                    summary,
+                    include_all_unit,
+                    requester,
+                    dmar.host_address_width,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Result<(), VtdError> {
     let rmrr_requester_count = validate_rmrr_requester_ownership(dmar)?;
     let _ = writeln!(
@@ -2904,47 +3041,48 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Res
         "[VT-d] resolved {} RMRR PCI requester scope(s); identity mappings remain disabled",
         rmrr_requester_count
     );
+
     for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
         if scope.rmrr_region_index.is_some() || (scope.scope_type != 1 && scope.scope_type != 2) {
             continue;
         }
         let unit_index = usize::from(scope.remapping_unit_index);
-        let Some(unit) = summary
-            .units
-            .get_mut(unit_index)
-            .filter(|_| unit_index < summary.unit_count)
-        else {
+        if unit_index >= summary.unit_count {
             continue;
-        };
-        match resolve_device_scope(scope) {
-            Ok(Some(requester)) => {
-                match reserve_domain_slot(
-                    &VTD_DEVICE_DOMAINS[unit_index],
-                    requester,
-                    unit.capabilities.domain_count,
-                ) {
-                    Ok(domain_id) => {
-                        prepare_second_level_root(
-                            unit_index,
-                            domain_id,
-                            unit.second_level_aw,
-                            dmar.host_address_width,
-                        )?;
-                        write_nonpresent_context_template(
-                            unit_index,
-                            requester,
-                            domain_id,
-                            unit.second_level_aw,
-                        )?;
+        }
+        let mut requesters = [PciRequesterId {
+            segment: 0,
+            bus: 0,
+            device: 0,
+            function: 0,
+        }; MAX_DEVICE_DOMAINS];
+        match resolve_device_scope_requesters_with(
+            scope,
+            crate::pci::read_config,
+            &mut requesters,
+        ) {
+            Ok(requester_count) => {
+                for requester in requesters.iter().take(requester_count) {
+                    if prepare_requester_domain(
+                        summary,
+                        unit_index,
+                        *requester,
+                        dmar.host_address_width,
+                    )
+                    .is_err()
+                    {
+                        summary.units[unit_index].unresolved_endpoint_scope_count += 1;
                     }
-                    Err(_) => unit.unresolved_endpoint_scope_count += 1,
                 }
             }
-            Ok(None) | Err(_) => {
-                unit.unresolved_endpoint_scope_count += 1;
+            Err(_) => {
+                summary.units[unit_index].unresolved_endpoint_scope_count += 1;
             }
         }
     }
+
+    prepare_include_all_domains(dmar, summary)?;
+
     for (unit_index, unit) in summary
         .units
         .iter_mut()
