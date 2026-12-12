@@ -292,7 +292,7 @@ pub fn initialize(
         rollback_mappings(&summary)?;
         return Err(error);
     }
-    if let Err(error) = verify_translation_tables(&summary) {
+    if let Err(error) = verify_translation_tables(&summary, dmar.host_address_width) {
         rollback_translation_tables(&summary);
         rollback_mappings(&summary)?;
         return Err(error);
@@ -4267,7 +4267,10 @@ fn encode_root_entry(context_table_physical: u64) -> Result<u64, VtdError> {
 }
 
 /// Verifies all 256 root pointers and confirms every device context is absent.
-fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
+fn verify_translation_tables(
+    summary: &VtdSummary,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         if unit.root_table_physical == 0
             || unit.context_table_count != 256
