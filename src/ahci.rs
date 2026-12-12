@@ -135,7 +135,7 @@ impl AhciQuiesceToken {
         if AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire) != self.window.physical_base {
             return false;
         }
-        let command = match pci::read_config(self.requester, 0x04) {
+        let pci_command = match pci::read_config(self.requester, 0x04) {
             Some(value) => value as u16,
             None => return false,
         };
@@ -155,15 +155,15 @@ impl AhciQuiesceToken {
                 Ok(value) => value,
                 Err(_) => return false,
             };
-            let command = match read_mmio_register(&self.window, base + 0x18) {
+            let port_command = match read_mmio_register(&self.window, base + 0x18) {
                 Ok(value) => value,
                 Err(_) => return false,
             };
             if !quiescence_registers_are_idle(
-                command,
+                pci_command,
                 command_issue,
                 sata_active,
-                command,
+                port_command,
             ) {
                 return false;
             }
