@@ -205,8 +205,8 @@ fn verify_fat32_multicluster_file(path: &[u8]) -> Result<(), &'static str> {
     if metadata.size != 16_384 {
         return Err("FAT32 multi-cluster file size mismatch");
     }
-    let mut file =
-        vfs::open(path, vfs::OpenFlags::READ_ONLY).map_err(|_| "FAT32 multi-cluster open failed")?;
+    let mut file = vfs::open(path, vfs::OpenFlags::READ_ONLY)
+        .map_err(|_| "FAT32 multi-cluster open failed")?;
     let mut contents = [0xff_u8; 2048];
     let length = file
         .read(4000, &mut contents)
