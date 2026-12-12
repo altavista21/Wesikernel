@@ -1223,7 +1223,9 @@ pub fn initialize_sata_device(
         })
     })();
 
-    if initialization.is_err() {
+    if initialization.is_err()
+        && AHCI_DMA_STATE[port_index].load(Ordering::Acquire) != AHCI_DMA_STATE_EMPTY
+    {
         quarantine_failed_initialization(window, controller.pci_address, port_base, port_index);
     }
     initialization
