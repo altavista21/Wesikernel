@@ -76,8 +76,17 @@ xorriso -as mkisofs \
 
 disk_image="$work_dir/wesikernel-sata-1.raw"
 disk_image_2="$work_dir/wesikernel-sata-2.raw"
-truncate -s 16M "$disk_image"
+truncate -s 128M "$disk_image"
 truncate -s 16M "$disk_image_2"
+
+mkfs.fat -F 32 -n WESIKERNEL "$disk_image"
+printf '%s\n' "Wesikernel FAT32 short-name test" > "$work_dir/hello.txt"
+printf '%s\n' "Wesikernel FAT32 long-name test" > "$work_dir/long-name.txt"
+printf '%s\n' "Wesikernel FAT32 nested-directory test" > "$work_dir/inside.txt"
+mcopy -i "$disk_image" "$work_dir/hello.txt" ::HELLO.TXT
+mcopy -i "$disk_image" "$work_dir/long-name.txt" "::Long Filename.txt"
+mmd -i "$disk_image" ::/docs
+mcopy -i "$disk_image" "$work_dir/inside.txt" ::/docs/inside.txt
 
 serial_log="$work_dir/serial.log"
 set +e
@@ -156,6 +165,7 @@ required_markers=(
     "USER TASK FAULT: vector=6"
     "[OK] Ring 3 exception isolation: UD2 task terminated, capabilities revoked, survivor completed, memory reclaimed"
     "[OK] Ring 3 blocking IPC: receiver blocked, sender woke it, payload and identity verified"
+    "[OK] FAT32 QEMU integration: mount, short/LFN lookup, directory enumeration, nested read, NotFound, and read-only policy verified"
     "[OK] AHCI command engine:"
     "[OK] AHCI IDENTIFY DEVICE:"
     "[OK] AHCI block device registered:"
