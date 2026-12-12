@@ -2145,18 +2145,18 @@ fn verify_runtime_dma_page(
     };
     let expected =
         match encode_second_level_leaf(physical_address, host_address_width, readable, writable) {
-        Ok(entry) => entry,
-        Err(_) => {
-            let _ = cleanup_runtime_dma_page(
-                unit_index,
-                domain_id,
-                io_virtual_address,
-                address_width,
-                host_address_width,
-            );
-            return false;
-        }
-    };
+            Ok(entry) => entry,
+            Err(_) => {
+                let _ = cleanup_runtime_dma_page(
+                    unit_index,
+                    domain_id,
+                    io_virtual_address,
+                    address_width,
+                    host_address_width,
+                );
+                return false;
+            }
+        };
     // SAFETY: The leaf belongs to this inactive domain and the mapping lock
     // has serialized the self-check's map and unmap operations.
     if unsafe { ptr::read_volatile(leaf) } != expected {
@@ -2177,9 +2177,7 @@ fn verify_runtime_dma_page(
         address_width,
         host_address_width,
     ) {
-        Ok(removed) if removed == physical_address => {
-            release_vtd_frame(physical_address).is_ok()
-        }
+        Ok(removed) if removed == physical_address => release_vtd_frame(physical_address).is_ok(),
         _ => false,
     }
 }
