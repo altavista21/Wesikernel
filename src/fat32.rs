@@ -148,14 +148,24 @@ pub fn mount(
     volume
         .total_sectors
         .store(geometry.total_sectors, Ordering::Relaxed);
-    volume.fat_start.store(geometry.fat_start, Ordering::Relaxed);
-    volume.fat_sectors.store(geometry.fat_sectors, Ordering::Relaxed);
-    volume.data_start.store(geometry.data_start, Ordering::Relaxed);
+    volume
+        .fat_start
+        .store(geometry.fat_start, Ordering::Relaxed);
+    volume
+        .fat_sectors
+        .store(geometry.fat_sectors, Ordering::Relaxed);
+    volume
+        .data_start
+        .store(geometry.data_start, Ordering::Relaxed);
     volume
         .sectors_per_cluster
         .store(geometry.sectors_per_cluster, Ordering::Relaxed);
-    volume.root_cluster.store(geometry.root_cluster, Ordering::Relaxed);
-    volume.cluster_count.store(geometry.cluster_count, Ordering::Relaxed);
+    volume
+        .root_cluster
+        .store(geometry.root_cluster, Ordering::Relaxed);
+    volume
+        .cluster_count
+        .store(geometry.cluster_count, Ordering::Relaxed);
     volume.state.store(2, Ordering::Release);
 
     let context = volume as *const Fat32Volume as usize;
