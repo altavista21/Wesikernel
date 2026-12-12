@@ -124,9 +124,10 @@ required_markers=(
     "[OK] VT-d second-level roots: 6 zeroed per-domain root page(s), all entries non-present; translation disabled"
     "[OK] VT-d per-device domains:"
     "[OK] VT-d non-present context templates:"
-    "[OK] VT-d QI activation preflight: QIES clear, IQH/IQT/IQA zero, no IQE/ITE faults; hardware untouched"
+    "[OK] VT-d QI activation:"
     "[OK] VT-d QI queue storage:"
-    "[OK] VT-d QI descriptor staging: 1 software queue(s), context and IOTLB descriptors staged and read back; IQT and hardware remain untouched"
+    "[OK] VT-d QI descriptor staging:"
+    "[OK] VT-d runtime DMA mappings: read-only/write-only/read-write pages, domain IOTLB invalidation, unmap fence, and PMM release verified"
     "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; queue remains disabled"
     "[OK] VT-d QI register layout: IQH/IQT offsets and IQA reserved-bit masks validated; hardware remains untouched"
     "[OK] VT-d QI tail validation: IQT byte offsets, sequential advance, ring wrap, and full-ring rejection verified; MMIO untouched"
@@ -186,4 +187,4 @@ if grep -Eq '(^|[[:space:]])(ERROR:|KERNEL PANIC:)' "$serial_log"; then
 fi
 
 cat "$serial_log"
-printf '%s\n' "QEMU smoke test passed: BSP boot, APs online, interrupt routing, LAPIC timer, DMAR parser, VT-d capability and requester domains, and fail-closed DMA policy verified."
+printf '%s\n' "QEMU smoke test passed: BSP/AP boot, interrupts, scheduler, DMAR, runtime QI invalidation fences, staged per-page DMA permissions, safe unmap, and fail-closed device DMA policy verified."
