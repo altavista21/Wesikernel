@@ -624,7 +624,11 @@ fn vfs_open(context: usize, path: &[u8], flags: OpenFlags) -> Result<u64, VfsErr
     }
     let volume = volume_from_context(context).map_err(map_error)?;
     let (device, geometry) = volume.geometry().map_err(map_error)?;
-    if flags.write && block::info(device as usize).map_err(|_| VfsError::Io)?.read_only {
+    if flags.write
+        && block::info(device as usize)
+            .map_err(|_| VfsError::Io)?
+            .read_only
+    {
         return Err(VfsError::PermissionDenied);
     }
     let entry = resolve_path(device, &geometry, path).map_err(map_error)?;
@@ -700,12 +704,7 @@ fn vfs_read(
     Ok(copied)
 }
 
-fn vfs_write(
-    context: usize,
-    handle: u64,
-    offset: u64,
-    buffer: &[u8],
-) -> Result<usize, VfsError> {
+fn vfs_write(context: usize, handle: u64, offset: u64, buffer: &[u8]) -> Result<usize, VfsError> {
     let volume = volume_from_context(context).map_err(map_error)?;
     let (device, geometry) = volume.geometry().map_err(map_error)?;
     let first_cluster = (handle >> 32) as u32;
