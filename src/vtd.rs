@@ -341,10 +341,7 @@ pub fn initialize(
 /// Loads each prepared root table and waits for the hardware RTPS acknowledgement.
 /// This does not enable DMA translation: every requester context remains non-present
 /// and GCMD.TE / GCMD.IRE are deliberately left clear.
-fn activate_root_tables(
-    summary: &mut VtdSummary,
-    host_address_width: u8,
-) -> Result<(), VtdError> {
+fn activate_root_tables(summary: &mut VtdSummary, host_address_width: u8) -> Result<(), VtdError> {
     const GCMD_SRTP: u32 = 1 << 30;
     const GSTS_RTPS: u32 = 1 << 30;
     const GSTS_TES: u32 = 1 << 31;
