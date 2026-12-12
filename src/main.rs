@@ -181,9 +181,10 @@ fn run_fat32_qemu_self_test(
     if vfs::stat(b"/fat32/missing.txt") != Err(vfs::VfsError::NotFound) {
         return Err("FAT32 missing path did not return NotFound");
     }
-    if vfs::open(b"/fat32/HELLO.TXT", vfs::OpenFlags::READ_WRITE)
-        != Err(vfs::VfsError::PermissionDenied)
-    {
+    if !matches!(
+        vfs::open(b"/fat32/HELLO.TXT", vfs::OpenFlags::READ_WRITE),
+        Err(vfs::VfsError::PermissionDenied)
+    ) {
         return Err("FAT32 write access was not denied");
     }
 
