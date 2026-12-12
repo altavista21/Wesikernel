@@ -383,6 +383,12 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    if !pmm::pin_state_self_check() {
+        let _ = serial::write_line("ERROR: PMM frame pin-state self-check");
+        halt_forever();
+    }
+    let _ = serial::write_line("[OK] PMM DMA frame pinning: allocated/pinned transitions and release guards verified");
+
     match vmm::initialize() {
         Ok(levels) => {
             let _ = writeln!(
