@@ -1,0 +1,318 @@
+//! Allocation-free virtual filesystem routing for kernel and user-facing services.
+//!
+//! Filesystem drivers register a mount point and provide callbacks. The VFS
+//! selects the longest matching mount point and passes a validated path
+//! relative to that mount. The registry is fixed-size so it works before a
+//! kernel heap allocator is available.
+
+use core::cell::UnsafeCell;
+use core::hint::spin_loop;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+pub const MAX_MOUNTS: usize = 8;
+pub const MAX_PATH: usize = 256;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VfsError {
+    InvalidPath,
+    PathTooLong,
+    AlreadyMounted,
+    NotMounted,
+    MountTableFull,
+    InvalidFlags,
+    InvalidHandle,
+    PermissionDenied,
+    NotSupported,
+    Io,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OpenFlags {
+    pub read: bool,
+    pub write: bool,
+    pub create: bool,
+    pub truncate: bool,
+    pub append: bool,
+}
+
+impl OpenFlags {
+    pub const READ_ONLY: Self = Self {
+        read: true,
+        write: false,
+        create: false,
+        truncate: false,
+        append: false,
+    };
+
+    pub const READ_WRITE: Self = Self {
+        read: true,
+        write: true,
+        create: false,
+        truncate: false,
+        append: false,
+    };
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NodeType {
+    File,
+    Directory,
+    Symlink,
+    Device,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Metadata {
+    pub node_type: NodeType,
+    pub size: u64,
+    pub permissions: u16,
+}
+
+pub struct FilesystemOps {
+    pub open: fn(context: usize, path: &[u8], flags: OpenFlags) -> Result<u64, VfsError>,
+    pub close: fn(context: usize, handle: u64) -> Result<(), VfsError>,
+    pub read: fn(
+        context: usize,
+        handle: u64,
+        offset: u64,
+        buffer: &mut [u8],
+    ) -> Result<usize, VfsError>,
+    pub write: fn(
+        context: usize,
+        handle: u64,
+        offset: u64,
+        buffer: &[u8],
+    ) -> Result<usize, VfsError>,
+    pub stat: fn(context: usize, path: &[u8]) -> Result<Metadata, VfsError>,
+}
+
+#[derive(Clone, Copy)]
+struct Mount {
+    path: [u8; MAX_PATH],
+    path_len: usize,
+    context: usize,
+    ops: &'static FilesystemOps,
+}
+
+struct MountTable(UnsafeCell<[Option<Mount>; MAX_MOUNTS]>);
+
+// SAFETY: Every access to the table is serialized by MOUNT_LOCK.
+unsafe impl Sync for MountTable {}
+
+static MOUNT_LOCK: AtomicBool = AtomicBool::new(false);
+static MOUNT_TABLE: MountTable = MountTable(UnsafeCell::new([None; MAX_MOUNTS]));
+
+struct MountGuard;
+
+impl MountGuard {
+    fn acquire() -> Self {
+        while MOUNT_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spin_loop();
+        }
+        Self
+    }
+}
+
+impl Drop for MountGuard {
+    fn drop(&mut self) {
+        MOUNT_LOCK.store(false, Ordering::Release);
+    }
+}
+
+/// Registers a filesystem at an absolute, canonical mount path.
+pub fn mount(
+    mount_path: &[u8],
+    context: usize,
+    ops: &'static FilesystemOps,
+) -> Result<(), VfsError> {
+    validate_path(mount_path)?;
+    let _guard = MountGuard::acquire();
+    // SAFETY: The mount lock grants exclusive access to the registry.
+    let entries = unsafe { &mut *MOUNT_TABLE.0.get() };
+
+    if entries.iter().flatten().any(|entry| {
+        entry.path_len == mount_path.len() && &entry.path[..entry.path_len] == mount_path
+    }) {
+        return Err(VfsError::AlreadyMounted);
+    }
+
+    let slot = entries
+        .iter_mut()
+        .find(|entry| entry.is_none())
+        .ok_or(VfsError::MountTableFull)?;
+
+    let mut path = [0_u8; MAX_PATH];
+    path[..mount_path.len()].copy_from_slice(mount_path);
+    *slot = Some(Mount {
+        path,
+        path_len: mount_path.len(),
+        context,
+        ops,
+    });
+    Ok(())
+}
+
+/// Removes an exact mount point. Existing file handles retain their callbacks.
+pub fn unmount(mount_path: &[u8]) -> Result<(), VfsError> {
+    validate_path(mount_path)?;
+    let _guard = MountGuard::acquire();
+    // SAFETY: The mount lock grants exclusive access to the registry.
+    let entries = unsafe { &mut *MOUNT_TABLE.0.get() };
+    let entry = entries
+        .iter_mut()
+        .find(|entry| {
+            entry.as_ref().is_some_and(|mount| {
+                mount.path_len == mount_path.len()
+                    && &mount.path[..mount.path_len] == mount_path
+            })
+        })
+        .ok_or(VfsError::NotMounted)?;
+    *entry = None;
+    Ok(())
+}
+
+/// Opens a path through the most-specific matching mount point.
+pub fn open(path: &[u8], flags: OpenFlags) -> Result<VfsFile, VfsError> {
+    validate_path(path)?;
+    if !flags.read && !flags.write {
+        return Err(VfsError::InvalidFlags);
+    }
+    if (flags.create || flags.truncate || flags.append) && !flags.write {
+        return Err(VfsError::InvalidFlags);
+    }
+
+    let (mount, relative_path) = resolve(path)?;
+    let handle = (mount.ops.open)(mount.context, relative_path, flags)?;
+    Ok(VfsFile {
+        context: mount.context,
+        handle,
+        flags,
+        ops: mount.ops,
+        closed: false,
+    })
+}
+
+/// Retrieves metadata for a path without opening it.
+pub fn stat(path: &[u8]) -> Result<Metadata, VfsError> {
+    validate_path(path)?;
+    let (mount, relative_path) = resolve(path)?;
+    (mount.ops.stat)(mount.context, relative_path)
+}
+
+/// An opened file or device node. Handles are explicit and allocation-free.
+pub struct VfsFile {
+    context: usize,
+    handle: u64,
+    flags: OpenFlags,
+    ops: &'static FilesystemOps,
+    closed: bool,
+}
+
+impl VfsFile {
+    pub const fn handle(&self) -> u64 {
+        self.handle
+    }
+
+    pub fn read(&mut self, offset: u64, buffer: &mut [u8]) -> Result<usize, VfsError> {
+        if self.closed {
+            return Err(VfsError::InvalidHandle);
+        }
+        if !self.flags.read {
+            return Err(VfsError::PermissionDenied);
+        }
+        let count = (self.ops.read)(self.context, self.handle, offset, buffer)?;
+        if count > buffer.len() {
+            return Err(VfsError::Io);
+        }
+        Ok(count)
+    }
+
+    pub fn write(&mut self, offset: u64, buffer: &[u8]) -> Result<usize, VfsError> {
+        if self.closed {
+            return Err(VfsError::InvalidHandle);
+        }
+        if !self.flags.write {
+            return Err(VfsError::PermissionDenied);
+        }
+        let count = (self.ops.write)(self.context, self.handle, offset, buffer)?;
+        if count > buffer.len() {
+            return Err(VfsError::Io);
+        }
+        Ok(count)
+    }
+
+    pub fn close(&mut self) -> Result<(), VfsError> {
+        if self.closed {
+            return Err(VfsError::InvalidHandle);
+        }
+        (self.ops.close)(self.context, self.handle)?;
+        self.closed = true;
+        Ok(())
+    }
+}
+
+fn resolve(path: &[u8]) -> Result<(Mount, &[u8]), VfsError> {
+    let _guard = MountGuard::acquire();
+    // SAFETY: The mount lock prevents registry mutation while the selected
+    // mount is copied. The copy owns its path and callback reference.
+    let entries = unsafe { &*MOUNT_TABLE.0.get() };
+    let mut selected: Option<Mount> = None;
+
+    for mount in entries.iter().flatten().copied() {
+        if !path_matches(&mount, path) {
+            continue;
+        }
+        if selected.is_none_or(|current| mount.path_len > current.path_len) {
+            selected = Some(mount);
+        }
+    }
+
+    let mount = selected.ok_or(VfsError::NotMounted)?;
+    let relative = if mount.path_len == 1 {
+        &path[1..]
+    } else if path.len() == mount.path_len {
+        &path[path.len()..]
+    } else {
+        &path[mount.path_len + 1..]
+    };
+    Ok((mount, relative))
+}
+
+fn path_matches(mount: &Mount, path: &[u8]) -> bool {
+    if mount.path_len == 1 {
+        return path.first() == Some(&b'/');
+    }
+    path.len() >= mount.path_len
+        && &path[..mount.path_len] == &mount.path[..mount.path_len]
+        && (path.len() == mount.path_len || path[mount.path_len] == b'/')
+}
+
+fn validate_path(path: &[u8]) -> Result<(), VfsError> {
+    if path.len() > MAX_PATH {
+        return Err(VfsError::PathTooLong);
+    }
+    if path.is_empty() || path[0] != b'/' || path.contains(&0) {
+        return Err(VfsError::InvalidPath);
+    }
+    if path.len() == 1 {
+        return Ok(());
+    }
+    if path[path.len() - 1] == b'/' {
+        return Err(VfsError::InvalidPath);
+    }
+
+    let mut component_start = 1;
+    for index in 1..=path.len() {
+        if index == path.len() || path[index] == b'/' {
+            let component = &path[component_start..index];
+            if component.is_empty() || component == b"." || component == b".." {
+                return Err(VfsError::InvalidPath);
+            }
+            component_start = index + 1;
+        }
+    }
+    Ok(())
+}
