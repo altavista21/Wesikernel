@@ -23,6 +23,8 @@ const PAGE_MASK: u64 = PAGE_SIZE - 1;
 const AHCI_MMIO_VIRTUAL_BASE: u64 = 0xffff_fe00_0002_0000;
 
 static AHCI_MMIO_PHYSICAL_BASE: AtomicU64 = AtomicU64::new(0);
+static AHCI_QEMU_TEST_CONTROLLER_BDF: AtomicU64 = AtomicU64::new(0);
+static AHCI_QEMU_TEST_QUIESCE_PENDING: AtomicBool = AtomicBool::new(false);
 
 static AHCI_DRIVER: DriverDescriptor = DriverDescriptor {
     name: "ahci",
@@ -612,6 +614,50 @@ fn wait_task_file_ready(window: &AhciRegisterWindow, offset: u64) -> Result<u32,
     Err(AhciError::TaskFileReadyTimeout(read_mmio_register(
         window, offset,
     )?))
+}
+
+/// Records the QEMU-only test controller for a final quiesce after
+/// scheduler and device-broker tests have finished using the test disks.
+pub fn register_qemu_test_controller_for_late_quiesce(controller: AhciController) {
+    let address = controller.pci_address;
+    let packed = (u64::from(address.bus) << 16)
+        | (u64::from(address.device) << 8)
+        | u64::from(address.function);
+    AHCI_QEMU_TEST_CONTROLLER_BDF.store(packed, Ordering::Release);
+    AHCI_QEMU_TEST_QUIESCE_PENDING.store(true, Ordering::Release);
+}
+
+/// Quiesces the registered QEMU test controller after all disk I/O tests.
+/// Returns false when no QEMU test controller was registered.
+pub fn quiesce_registered_qemu_test_controller() -> Result<bool, AhciError> {
+    if !AHCI_QEMU_TEST_QUIESCE_PENDING.swap(false, Ordering::AcqRel) {
+        return Ok(false);
+    }
+
+    let packed = AHCI_QEMU_TEST_CONTROLLER_BDF.load(Ordering::Acquire);
+    let address = crate::pci::PciAddress {
+        bus: (packed >> 16) as u8,
+        device: (packed >> 8) as u8,
+        function: packed as u8,
+    };
+    let physical_base = AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire);
+    if physical_base == 0 {
+        return Err(AhciError::NotMapped);
+    }
+
+    let controller = AhciController {
+        pci_address: address,
+        register_base: physical_base,
+        register_bar: AHCI_REGISTER_BAR,
+    };
+    let window = AhciRegisterWindow {
+        physical_base,
+        virtual_base: AHCI_MMIO_VIRTUAL_BASE,
+        length: AHCI_REGISTER_WINDOW_SIZE,
+    };
+    let registers = read_registers(&window)?;
+    quiesce_controller_dma(&controller, &registers, &window)?;
+    Ok(true)
 }
 
 /// Stops every implemented AHCI port and disables PCI bus mastering.
