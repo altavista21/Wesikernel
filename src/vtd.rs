@@ -2696,11 +2696,8 @@ fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdErr
         if scope.segment != region.segment || (scope.scope_type != 1 && scope.scope_type != 2) {
             return Err(VtdError::DmaDomainUnavailable);
         }
-        let _identity_range = rmrr_identity_page_range(
-            region.base,
-            region.limit_inclusive,
-            dmar.host_address_width,
-        )?;
+        let _identity_range =
+            rmrr_identity_page_range(region.base, region.limit_inclusive, dmar.host_address_width)?;
 
         let requester = resolve_device_scope(scope)
             .map_err(|_| VtdError::DmaDomainUnavailable)?
