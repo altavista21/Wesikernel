@@ -1547,7 +1547,7 @@ fn dma_mapping_registry_self_check() -> bool {
     for (index, record) in records.iter().enumerate().skip(1) {
         record.store((index as u64 + 1) * PAGE_SIZE, Ordering::Release);
     }
-    find_dma_mapping_slot_in(&records, 0x1_0000) == Err(VtdError::DmaMappingRegistryFull)
+    find_dma_mapping_slot_in(&records, 0x20_0000) == Err(VtdError::DmaMappingRegistryFull)
         && find_dma_mapping_entry_in(&records, 0x1000) == Ok(0)
         && find_dma_mapping_entry_in(&records, 0xdead_0000) == Err(VtdError::DmaMappingMissing)
         && find_dma_mapping_slot_in(&records, 0).is_err()
