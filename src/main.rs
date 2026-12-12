@@ -388,7 +388,7 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
     let _ = serial::write_line(
-        "[OK] PMM DMA frame pinning: allocated/pinned transitions and release guards verified",
+        "[OK] PMM DMA frame pinning: allocated/pinned state transitions verified",
     );
 
     match vmm::initialize() {
