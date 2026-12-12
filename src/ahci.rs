@@ -86,6 +86,64 @@ pub struct AhciController {
     pub register_bar: u8,
 }
 
+/// Proof that one AHCI requester was stopped and bus mastering was read back
+/// disabled. Revalidated against hardware before privileged DMA teardown.
+#[must_use]
+pub struct AhciQuiesceToken {
+    requester: crate::pci::PciAddress,
+    window: AhciRegisterWindow,
+    port_count: u8,
+    implemented_ports: u32,
+}
+
+impl AhciQuiesceToken {
+    pub(crate) const fn requester(&self) -> crate::pci::PciAddress {
+        self.requester
+    }
+
+    /// A stale proof cannot authorize teardown after BME or an AHCI engine restarts.
+    pub(crate) fn is_still_quiesced(&self) -> bool {
+        if AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire) != self.window.physical_base {
+            return false;
+        }
+        let command = match pci::read_config(self.requester, 0x04) {
+            Some(value) => value as u16,
+            None => return false,
+        };
+        if command & (1 << 2) != 0 {
+            return false;
+        }
+        for port in 0..self.port_count {
+            if self.implemented_ports & (1_u32 << port) == 0 {
+                continue;
+            }
+            let base = match port_register_base(port) {
+                Ok(value) => value,
+                Err(_) => return false,
+            };
+            let command_issue = match read_mmio_register(&self.window, base + 0x38) {
+                Ok(value) => value,
+                Err(_) => return false,
+            };
+            let sata_active = match read_mmio_register(&self.window, base + 0x34) {
+                Ok(value) => value,
+                Err(_) => return false,
+            };
+            let command = match read_mmio_register(&self.window, base + 0x18) {
+                Ok(value) => value,
+                Err(_) => return false,
+            };
+            if command_issue != 0
+                || sata_active != 0
+                || command & ((1 << 15) | (1 << 14)) != 0
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// Describes the mapped AHCI register aperture. No register is accessed by mapping it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AhciRegisterWindow {
@@ -656,7 +714,7 @@ pub fn quiesce_registered_qemu_test_controller() -> Result<bool, AhciError> {
         length: AHCI_REGISTER_WINDOW_SIZE,
     };
     let registers = read_registers(&window)?;
-    quiesce_controller_dma(&controller, &registers, &window)?;
+    let _proof = quiesce_controller_dma(&controller, &registers, &window)?;
     Ok(true)
 }
 
@@ -667,7 +725,7 @@ pub fn quiesce_controller_dma(
     controller: &AhciController,
     registers: &AhciRegisters,
     window: &AhciRegisterWindow,
-) -> Result<(), AhciError> {
+) -> Result<AhciQuiesceToken, AhciError> {
     if controller.register_base != window.physical_base
         || AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire) != window.physical_base
         || !registers.ahci_enabled
@@ -710,7 +768,12 @@ pub fn quiesce_controller_dma(
         }
     }
 
-    Ok(())
+    Ok(AhciQuiesceToken {
+        requester: controller.pci_address,
+        window: *window,
+        port_count: registers.port_count,
+        implemented_ports: registers.implemented_ports,
+    })
 }
 
 fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), AhciError> {
