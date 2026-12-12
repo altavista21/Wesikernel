@@ -3302,7 +3302,7 @@ pub fn self_check() -> bool {
                     48,
                 )
                 .is_err()
-                && validate_qi_submission_preconditions(
+                && (validate_qi_submission_preconditions(
                     &VtdCapabilities {
                         coherent: false,
                         ..coherent_qi
@@ -3317,7 +3317,8 @@ pub fn self_check() -> bool {
                     true,
                     48,
                 )
-                .is_err()
+                .is_ok()
+                    == (CPU_CACHE_LINE_SIZE.load(Ordering::Acquire) != 0))
         }
         && encode_qi_enable_command(0, 0) == Ok(1 << 26)
         && encode_qi_enable_command(1 << 31, 0).is_err()
