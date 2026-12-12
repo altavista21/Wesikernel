@@ -1711,7 +1711,7 @@ fn find_dma_mapping_slot(physical_address: u64) -> Result<usize, VtdError> {
     free_slot.ok_or(VtdError::DmaMappingRegistryFull)
 }
 
- fn find_dma_mapping_entry_for_iova(
+fn find_dma_mapping_entry_for_iova(
     unit_index: usize,
     domain_id: u16,
     io_virtual_address: u64,
