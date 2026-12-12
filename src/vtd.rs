@@ -888,11 +888,18 @@ fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result
     let pending_data = !completion_data;
     let completion_virtual = crate::hhdm::physical_range_to_virtual(completion_physical, PAGE_SIZE)
         .map_err(VtdError::Hhdm)? as *mut u32;
+    let coherent = VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire);
     // SAFETY: The completion word belongs to this VT-d unit and no other QI
     // submission can use it while QiSubmissionGuard is held.
     unsafe {
         ptr::write_volatile(completion_virtual, pending_data);
         core::sync::atomic::fence(Ordering::Release);
+    }
+    if !coherent {
+        flush_cache_range(
+            completion_virtual as u64,
+            core::mem::size_of::<u32>(),
+        )?;
     }
 
     let iotlb = encode_iotlb_invalidation(Some(domain_id), domain_capacity as u32)?;
@@ -910,6 +917,11 @@ fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result
     )?;
     if staged != descriptors.len() {
         return Err(VtdError::InvalidQiDescriptor);
+    }
+    if !coherent {
+        let queue_virtual = crate::hhdm::physical_range_to_virtual(queue_physical, PAGE_SIZE)
+            .map_err(VtdError::Hhdm)?;
+        flush_cache_range(queue_virtual, PAGE_SIZE as usize)?;
     }
 
     let published_tail =
@@ -929,6 +941,15 @@ fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result
         || {
             // SAFETY: The hardware completion descriptor owns this word until
             // it writes the unique completion value for this submission.
+            if !coherent
+                && flush_cache_range(
+                    completion_virtual as u64,
+                    core::mem::size_of::<u32>(),
+                )
+                .is_err()
+            {
+                return pending_data;
+            }
             unsafe { ptr::read_volatile(completion_virtual) }
         },
     );
