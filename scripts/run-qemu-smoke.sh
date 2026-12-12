@@ -83,7 +83,7 @@ serial_log="$work_dir/serial.log"
 set +e
 timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
     -machine q35 \
-    -device intel-iommu,caching-mode=on \
+    -device intel-iommu \
     -cpu max \
     -smp 4 \
     -m 512M \
