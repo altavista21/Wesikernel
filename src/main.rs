@@ -30,8 +30,8 @@ pub mod syscall;
 mod timer;
 mod usercopy;
 mod usermode;
-pub mod vmm;
 pub mod vfs;
+pub mod vmm;
 pub mod vtd;
 
 use core::arch::asm;
