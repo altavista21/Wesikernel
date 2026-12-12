@@ -3091,6 +3091,11 @@ fn prepare_requester_domain(
         .copied()
         .filter(|_| unit_index < summary.unit_count)
         .ok_or(VtdError::DmaDomainUnavailable)?;
+    if let Some((existing_unit, _)) = registered_domain_owner(requester)? {
+        if existing_unit != unit_index {
+            return Err(VtdError::DmaDomainUnavailable);
+        }
+    }
     let domain_id = reserve_domain_slot(
         &VTD_DEVICE_DOMAINS[unit_index],
         requester,
@@ -3653,6 +3658,7 @@ pub fn self_check() -> bool {
         || rmrr_identity_page_range(0x1000, u64::MAX, 52).is_ok()
         || rmrr_identity_page_range(0x1000, 0x1fff, 38).is_ok()
         || rmrr_identity_page_range(0x1000, 0x1fff, 53).is_ok()
+        || rmrr_identity_page_range(0, 0x0fff, 48).is_ok()
     {
         return false;
     }
