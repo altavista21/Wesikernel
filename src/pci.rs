@@ -209,6 +209,23 @@ pub fn enable_bus_mastering(address: PciAddress) -> Result<u16, PciConfigError> 
     Ok(verified)
 }
 
+/// Disables PCI bus mastering and verifies that the device can no longer
+/// initiate memory transactions. Call only after the device-specific engine
+/// has been quiesced and all in-flight requests have retired.
+pub fn disable_bus_mastering(address: PciAddress) -> Result<u16, PciConfigError> {
+    let current = read_config(address, 0x04).ok_or(PciConfigError::ReadFailed)? as u16;
+    let requested = current & !(1 << 2);
+    if requested != current {
+        write_command(address, requested)?;
+    }
+
+    let verified = read_config(address, 0x04).ok_or(PciConfigError::ReadFailed)? as u16;
+    if verified & (1 << 2) != 0 {
+        return Err(PciConfigError::WriteFailed);
+    }
+    Ok(verified)
+}
+
 /// Enumerates all functions on buses 0 through 255 and reports each present device.
 pub fn scan(mut visit: impl FnMut(PciDevice)) -> PciSummary {
     let mut summary = PciSummary::default();
