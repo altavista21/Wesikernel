@@ -409,9 +409,9 @@ struct DirectoryEntry {
 }
 
 fn lfn_checksum(short_name: &[u8]) -> u8 {
-    short_name.iter().fold(0_u8, |sum, byte| {
-        sum.rotate_right(1).wrapping_add(*byte)
-    })
+    short_name
+        .iter()
+        .fold(0_u8, |sum, byte| sum.rotate_right(1).wrapping_add(*byte))
 }
 
 fn lfn_matches(units: &[u16; 260], wanted: &[u8]) -> bool {
@@ -471,11 +471,7 @@ fn find_entry(
                 if entry[11] == 0x0f {
                     let ordinal = entry[0] & 0x1f;
                     let is_last = entry[0] & 0x40 != 0;
-                    if entry[12] != 0
-                        || entry[26] != 0
-                        || ordinal == 0
-                        || ordinal > 20
-                    {
+                    if entry[12] != 0 || entry[26] != 0 || ordinal == 0 || ordinal > 20 {
                         lfn_expected = 0;
                         lfn_valid = false;
                         continue;
@@ -486,18 +482,13 @@ fn find_entry(
                         lfn_checksum_value = entry[13];
                         lfn_valid = true;
                     }
-                    if !lfn_valid
-                        || ordinal != lfn_expected
-                        || entry[13] != lfn_checksum_value
-                    {
+                    if !lfn_valid || ordinal != lfn_expected || entry[13] != lfn_checksum_value {
                         lfn_expected = 0;
                         lfn_valid = false;
                         continue;
                     }
                     let base = usize::from(ordinal - 1) * 13;
-                    let positions = [
-                        1_usize, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30,
-                    ];
+                    let positions = [1_usize, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
                     for (slot, position) in positions.iter().copied().enumerate() {
                         lfn_units[base + slot] =
                             u16::from_le_bytes([entry[position], entry[position + 1]]);
@@ -512,8 +503,8 @@ fn find_entry(
                     continue;
                 }
 
-                let short_match = short_name(wanted)
-                    .is_ok_and(|name| &entry[..11] == name.as_slice());
+                let short_match =
+                    short_name(wanted).is_ok_and(|name| &entry[..11] == name.as_slice());
                 let long_match = lfn_valid
                     && lfn_expected == 0
                     && lfn_checksum(&entry[..11]) == lfn_checksum_value
