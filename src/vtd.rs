@@ -46,6 +46,9 @@ static VTD_UNIT_COHERENT: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicBool::new(false) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_TRANSLATION_ACTIVE: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicBool::new(false) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_REQUESTER_INVENTORY_COMPLETE: AtomicBool = AtomicBool::new(false);
+static VTD_REQUESTER_INVENTORY_COUNT: AtomicU64 = AtomicU64::new(0);
+static VTD_REQUESTER_INVENTORY_UNRESOLVED: AtomicU64 = AtomicU64::new(0);
 static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
@@ -72,6 +75,51 @@ static VTD_DMA_MAPPING_IOVAS: [AtomicU64; MAX_DMA_MAPPINGS] =
     [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
 static VTD_DMA_MAPPING_DOMAINS: [AtomicU64; MAX_DMA_MAPPINGS] =
     [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
+
+/// Reports whether every enumerated segment-zero PCI function has exactly one
+/// prepared requester domain and all explicit endpoint scopes resolved.
+pub fn requester_inventory_complete() -> bool {
+    VTD_REQUESTER_INVENTORY_COMPLETE.load(Ordering::Acquire)
+}
+
+fn audit_requester_inventory(summary: &VtdSummary) {
+    let mut requester_count = 0_u64;
+    let mut unresolved_count = 0_u64;
+    crate::pci::scan(|device| {
+        requester_count = requester_count.saturating_add(1);
+        let requester = PciRequesterId {
+            segment: 0,
+            bus: device.address.bus,
+            device: device.address.device,
+            function: device.address.function,
+        };
+        match registered_domain_owner(requester) {
+            Ok(Some((unit_index, domain_id)))
+                if unit_index < summary.unit_count && domain_id != 0 => {}
+            Ok(Some(_)) | Ok(None) | Err(_) => {
+                unresolved_count = unresolved_count.saturating_add(1);
+            }
+        }
+    });
+
+    for unit in summary.units.iter().take(summary.unit_count) {
+        unresolved_count = unresolved_count.saturating_add(
+            unit.unresolved_endpoint_scope_count as u64,
+        );
+    }
+
+    let complete = requester_count != 0 && unresolved_count == 0;
+    VTD_REQUESTER_INVENTORY_COUNT.store(requester_count, Ordering::Release);
+    VTD_REQUESTER_INVENTORY_UNRESOLVED.store(unresolved_count, Ordering::Release);
+    VTD_REQUESTER_INVENTORY_COMPLETE.store(complete, Ordering::Release);
+    let _ = writeln!(
+        crate::serial::EmergencyWriter,
+        "[VT-d] requester inventory: {} PCI functions, {} unresolved; activation_ready={}",
+        requester_count,
+        unresolved_count,
+        complete
+    );
+}
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -3506,6 +3554,7 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Res
     }
 
     prepare_include_all_domains(dmar, summary)?;
+    audit_requester_inventory(summary);
     let rmrr_mapped_scope_count = prepare_rmrr_identity_mappings(dmar, summary)?;
     let _ = writeln!(
         crate::serial::EmergencyWriter,
