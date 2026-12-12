@@ -31,6 +31,7 @@ static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
 static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
     [const { [const { AtomicU64::new(0) }; 256] }; crate::acpi::MAX_DMAR_UNITS];
 const MAX_DEVICE_DOMAINS: usize = 64;
+const MAX_DMA_MAPPINGS: usize = 256;
 const QI_QUEUE_ENTRIES: usize = 256;
 const QI_COMPLETION_STATUS_DATA: u32 = 0x5149_0001;
 const QI_COMPLETION_STATUS_PENDING: u32 = !QI_COMPLETION_STATUS_DATA;
@@ -45,6 +46,8 @@ static VTD_SECOND_LEVEL_TABLE_PAGES: [[[AtomicU64; MAX_SECOND_LEVEL_TABLE_PAGES]
     MAX_DEVICE_DOMAINS]; crate::acpi::MAX_DMAR_UNITS] = [const {
     [const { [const { AtomicU64::new(0) }; MAX_SECOND_LEVEL_TABLE_PAGES] }; MAX_DEVICE_DOMAINS]
 }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_DMA_MAPPINGS: [AtomicU64; MAX_DMA_MAPPINGS] =
+    [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -101,6 +104,7 @@ pub enum VtdError {
     DmaDomainUnavailable,
     DmaMappingExists,
     DmaMappingMissing,
+    DmaMappingRegistryFull,
     Pmm(crate::pmm::PmmError),
 }
 
@@ -1499,6 +1503,87 @@ impl Drop for DmaMappingGuard {
     }
 }
 
+/// Finds a free registry slot while rejecting physical-frame aliases.
+/// The caller must hold DmaMappingGuard while using the returned slot.
+fn find_dma_mapping_slot(physical_address: u64) -> Result<usize, VtdError> {
+    if physical_address == 0 || physical_address & PAGE_MASK != 0 {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let mut free_slot = None;
+    for (index, record) in VTD_DMA_MAPPINGS.iter().enumerate() {
+        let current = record.load(Ordering::Acquire);
+        if current == physical_address {
+            return Err(VtdError::DmaMappingExists);
+        }
+        if current == 0 && free_slot.is_none() {
+            free_slot = Some(index);
+        }
+    }
+    free_slot.ok_or(VtdError::DmaMappingRegistryFull)
+}
+
+/// Finds the registry entry for a frame whose leaf mapping is being removed.
+/// The caller must hold DmaMappingGuard.
+fn find_dma_mapping_entry(physical_address: u64) -> Result<usize, VtdError> {
+    VTD_DMA_MAPPINGS
+        .iter()
+        .position(|record| record.load(Ordering::Acquire) == physical_address)
+        .ok_or(VtdError::DmaMappingMissing)
+}
+
+fn dma_mapping_registry_self_check() -> bool {
+    let records: [AtomicU64; MAX_DMA_MAPPINGS] =
+        [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
+    let first = find_dma_mapping_slot_in(&records, 0x1000);
+    if first != Ok(0) {
+        return false;
+    }
+    records[0].store(0x1000, Ordering::Release);
+    if find_dma_mapping_slot_in(&records, 0x1000) != Err(VtdError::DmaMappingExists)
+        || find_dma_mapping_slot_in(&records, 0x2000) != Ok(1)
+    {
+        return false;
+    }
+    for (index, record) in records.iter().enumerate().skip(1) {
+        record.store((index as u64 + 1) * PAGE_SIZE, Ordering::Release);
+    }
+    find_dma_mapping_slot_in(&records, 0x1_0000) == Err(VtdError::DmaMappingRegistryFull)
+        && find_dma_mapping_entry_in(&records, 0x1000) == Ok(0)
+        && find_dma_mapping_entry_in(&records, 0xdead_0000) == Err(VtdError::DmaMappingMissing)
+        && find_dma_mapping_slot_in(&records, 0).is_err()
+        && find_dma_mapping_slot_in(&records, 0x1001).is_err()
+}
+
+fn find_dma_mapping_slot_in(
+    records: &[AtomicU64; MAX_DMA_MAPPINGS],
+    physical_address: u64,
+) -> Result<usize, VtdError> {
+    if physical_address == 0 || physical_address & PAGE_MASK != 0 {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    let mut free_slot = None;
+    for (index, record) in records.iter().enumerate() {
+        let current = record.load(Ordering::Acquire);
+        if current == physical_address {
+            return Err(VtdError::DmaMappingExists);
+        }
+        if current == 0 && free_slot.is_none() {
+            free_slot = Some(index);
+        }
+    }
+    free_slot.ok_or(VtdError::DmaMappingRegistryFull)
+}
+
+fn find_dma_mapping_entry_in(
+    records: &[AtomicU64; MAX_DMA_MAPPINGS],
+    physical_address: u64,
+) -> Result<usize, VtdError> {
+    records
+        .iter()
+        .position(|record| record.load(Ordering::Acquire) == physical_address)
+        .ok_or(VtdError::DmaMappingMissing)
+}
+
 /// Resolves a leaf slot and verifies that every traversed table belongs to the domain.
 fn second_level_leaf_slot(
     unit_index: usize,
@@ -1585,6 +1670,7 @@ pub fn stage_dma_page_mapping(
     }
 
     let _guard = DmaMappingGuard::acquire();
+    let registry_slot = find_dma_mapping_slot(physical_address)?;
     let leaf_index = ensure_second_level_path(
         unit_index,
         domain_index,
@@ -1618,6 +1704,7 @@ pub fn stage_dma_page_mapping(
         }
         return Err(VtdError::InvalidSecondLevelEntry);
     }
+    VTD_DMA_MAPPINGS[registry_slot].store(physical_address, Ordering::Release);
     let _ = leaf_index;
     Ok(())
 }
@@ -1666,6 +1753,8 @@ pub fn remove_staged_dma_page_mapping(
         return Err(VtdError::DmaMappingMissing);
     }
     validate_second_level_leaf(entry, host_address_width)?;
+    let physical_address = entry & !PAGE_MASK;
+    let registry_slot = find_dma_mapping_entry(physical_address)?;
     // SAFETY: Contexts remain non-present; clear the staged mapping before returning its frame.
     unsafe {
         ptr::write_volatile(leaf, 0);
@@ -1675,7 +1764,7 @@ pub fn remove_staged_dma_page_mapping(
     if unsafe { ptr::read_volatile(leaf) } != 0 {
         return Err(VtdError::TableAllocation);
     }
-    let physical_address = entry & !PAGE_MASK;
+    VTD_DMA_MAPPINGS[registry_slot].store(0, Ordering::Release);
     crate::pmm::unpin_frame(physical_address).map_err(VtdError::Pmm)?;
     Ok(physical_address)
 }
@@ -2383,6 +2472,9 @@ fn validate_context_or_iotlb_or_wait(descriptor: QiDescriptor) -> Result<(), Vtd
 
 /// Pure regression checks for VT-d capabilities, requester resolution, and domain IDs.
 pub fn self_check() -> bool {
+    if !dma_mapping_registry_self_check() {
+        return false;
+    }
     let version = 0x10;
     let capability = 3_u64 | (0b00101_u64 << 8) | (47_u64 << 16);
     let extended_capability = 1 | (1 << 1) | (1 << 3);
