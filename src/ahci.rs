@@ -133,10 +133,7 @@ impl AhciQuiesceToken {
                 Ok(value) => value,
                 Err(_) => return false,
             };
-            if command_issue != 0
-                || sata_active != 0
-                || command & ((1 << 15) | (1 << 14)) != 0
-            {
+            if command_issue != 0 || sata_active != 0 || command & ((1 << 15) | (1 << 14)) != 0 {
                 return false;
             }
         }
