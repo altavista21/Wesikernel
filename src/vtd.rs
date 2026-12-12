@@ -1061,13 +1061,17 @@ fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result
         flush_cache_range(completion_virtual as u64, core::mem::size_of::<u32>())?;
     }
 
+    // Invalidate the domain's context-cache state before its IOTLB state.
+    // The final wait descriptor fences both operations before the caller may
+    // treat the invalidation as complete.
+    let context = encode_context_invalidation(Some(domain_id), domain_capacity as u32)?;
     let iotlb = encode_iotlb_invalidation(Some(domain_id), domain_capacity as u32)?;
     let wait = encode_invalidation_wait(
         completion_physical,
         completion_data,
         host_address_width.min(52),
     )?;
-    let descriptors = [iotlb, wait];
+    let descriptors = [context, iotlb, wait];
     let staged = enqueue_qi_batch(
         &mut cursor,
         &descriptors,
