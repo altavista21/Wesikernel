@@ -11,6 +11,7 @@ const MEMORY_MAP_USABLE: u64 = 0;
 const FRAME_STATE_FREE: u64 = 0b00;
 const FRAME_STATE_ALLOCATED: u64 = 0b01;
 const FRAME_STATE_RESERVED: u64 = 0b10;
+const FRAME_STATE_PINNED: u64 = 0b11;
 const FRAMES_PER_WORD: u64 = 32;
 const FRAME_STATE_MASK: u64 = 0b11;
 
@@ -40,6 +41,8 @@ pub enum PmmError {
     InvalidPhysicalAlignment,
     PhysicalAddressOutOfRange,
     FrameNotAllocated,
+    FrameAlreadyPinned,
+    FrameNotPinned,
     FrameRangeInUse,
     MemoryMap(MemoryMapError),
     Hhdm(HhdmError),
@@ -368,6 +371,106 @@ pub fn free_frame(physical_address: u64) -> Result<(), PmmError> {
     Ok(())
 }
 
+/// Pins an allocated frame so it cannot be returned to the allocator while a
+/// device mapping may reference it. Pinning does not itself enable DMA.
+pub fn pin_frame(physical_address: u64) -> Result<(), PmmError> {
+    if physical_address % PAGE_SIZE != 0 {
+        return Err(PmmError::InvalidPhysicalAlignment);
+    }
+
+    let _guard = acquire_lock();
+    let bitmap = FRAME_STATES.load(Ordering::Acquire);
+    if bitmap.is_null() {
+        return Err(PmmError::NotInitialized);
+    }
+
+    let frame = physical_address / PAGE_SIZE;
+    if frame >= FRAME_COUNT.load(Ordering::Relaxed) {
+        return Err(PmmError::PhysicalAddressOutOfRange);
+    }
+
+    // SAFETY: The frame index is within the initialized bitmap bounds.
+    let state = unsafe { get_frame_state(bitmap, frame) };
+    let next = pin_frame_state(state)?;
+    // SAFETY: The PMM lock serializes bitmap mutations.
+    unsafe { set_frame_state(bitmap, frame, next) };
+    Ok(())
+}
+
+/// Removes a DMA pin after the caller has proved that no device can access the frame.
+/// This function does not perform IOMMU invalidation or device quiescence.
+pub fn unpin_frame(physical_address: u64) -> Result<(), PmmError> {
+    if physical_address % PAGE_SIZE != 0 {
+        return Err(PmmError::InvalidPhysicalAlignment);
+    }
+
+    let _guard = acquire_lock();
+    let bitmap = FRAME_STATES.load(Ordering::Acquire);
+    if bitmap.is_null() {
+        return Err(PmmError::NotInitialized);
+    }
+
+    let frame = physical_address / PAGE_SIZE;
+    if frame >= FRAME_COUNT.load(Ordering::Relaxed) {
+        return Err(PmmError::PhysicalAddressOutOfRange);
+    }
+
+    // SAFETY: The frame index is within the initialized bitmap bounds.
+    let state = unsafe { get_frame_state(bitmap, frame) };
+    let next = unpin_frame_state(state)?;
+    // SAFETY: The PMM lock serializes bitmap mutations.
+    unsafe { set_frame_state(bitmap, frame, next) };
+    Ok(())
+}
+
+/// Reports whether a physical frame is currently pinned.
+pub fn is_frame_pinned(physical_address: u64) -> Result<bool, PmmError> {
+    if physical_address % PAGE_SIZE != 0 {
+        return Err(PmmError::InvalidPhysicalAlignment);
+    }
+
+    let _guard = acquire_lock();
+    let bitmap = FRAME_STATES.load(Ordering::Acquire);
+    if bitmap.is_null() {
+        return Err(PmmError::NotInitialized);
+    }
+
+    let frame = physical_address / PAGE_SIZE;
+    if frame >= FRAME_COUNT.load(Ordering::Relaxed) {
+        return Err(PmmError::PhysicalAddressOutOfRange);
+    }
+
+    // SAFETY: The frame index is within the initialized bitmap bounds.
+    Ok(unsafe { get_frame_state(bitmap, frame) } == FRAME_STATE_PINNED)
+}
+
+fn pin_frame_state(state: u64) -> Result<u64, PmmError> {
+    match state {
+        FRAME_STATE_ALLOCATED => Ok(FRAME_STATE_PINNED),
+        FRAME_STATE_PINNED => Err(PmmError::FrameAlreadyPinned),
+        _ => Err(PmmError::FrameNotAllocated),
+    }
+}
+
+fn unpin_frame_state(state: u64) -> Result<u64, PmmError> {
+    match state {
+        FRAME_STATE_PINNED => Ok(FRAME_STATE_ALLOCATED),
+        _ => Err(PmmError::FrameNotPinned),
+    }
+}
+
+/// Exercises the allocator's pin-state transitions without touching live frames.
+pub fn pin_state_self_check() -> bool {
+    pin_frame_state(FRAME_STATE_ALLOCATED) == Ok(FRAME_STATE_PINNED)
+        && pin_frame_state(FRAME_STATE_PINNED) == Err(PmmError::FrameAlreadyPinned)
+        && pin_frame_state(FRAME_STATE_FREE) == Err(PmmError::FrameNotAllocated)
+        && pin_frame_state(FRAME_STATE_RESERVED) == Err(PmmError::FrameNotAllocated)
+        && unpin_frame_state(FRAME_STATE_PINNED) == Ok(FRAME_STATE_ALLOCATED)
+        && unpin_frame_state(FRAME_STATE_ALLOCATED) == Err(PmmError::FrameNotPinned)
+        && unpin_frame_state(FRAME_STATE_FREE) == Err(PmmError::FrameNotPinned)
+        && unpin_frame_state(FRAME_STATE_RESERVED) == Err(PmmError::FrameNotPinned)
+}
+
 /// Permanently reserves every frame touched by a physical byte range.
 ///
 /// The range is rounded outward to 4 KiB frame boundaries. Allocated frames
@@ -403,7 +506,7 @@ pub fn reserve_range(physical_base: u64, length: u64) -> Result<(), PmmError> {
         // SAFETY: The range was checked against the initialized bitmap bounds.
         let state = unsafe { get_frame_state(bitmap, frame) };
 
-        if state == FRAME_STATE_ALLOCATED {
+        if state == FRAME_STATE_ALLOCATED || state == FRAME_STATE_PINNED {
             return Err(PmmError::FrameRangeInUse);
         }
     }
