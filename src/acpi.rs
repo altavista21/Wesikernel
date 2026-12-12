@@ -169,6 +169,7 @@ pub struct DmarDeviceScope {
     pub start_bus: u8,
     pub segment: u16,
     pub remapping_unit_index: u8,
+    pub rmrr_region_index: Option<u8>,
     pub path: [DmarPciPath; MAX_DMAR_PCI_PATH],
     pub path_count: u8,
 }
@@ -180,6 +181,7 @@ impl DmarDeviceScope {
         start_bus: 0,
         segment: 0,
         remapping_unit_index: 0,
+        rmrr_region_index: None,
         path: [DmarPciPath::EMPTY; MAX_DMAR_PCI_PATH],
         path_count: 0,
     };
@@ -468,7 +470,7 @@ pub fn initialize() -> Result<AcpiSummary, AcpiError> {
 /// Exercises the bounded DMAR parser with synthetic DRHD/RMRR records and
 /// verifies malformed structure lengths, PCI paths, and reserved ranges fail closed.
 pub fn dmar_parser_self_check() -> bool {
-    let mut table = [0_u8; 96];
+    let mut table = [0_u8; 104];
     table[36] = 47;
     table[48..50].copy_from_slice(&0_u16.to_le_bytes());
     table[50..52].copy_from_slice(&24_u16.to_le_bytes());
@@ -481,9 +483,13 @@ pub fn dmar_parser_self_check() -> bool {
     table[71] = 0;
 
     table[72..74].copy_from_slice(&1_u16.to_le_bytes());
-    table[74..76].copy_from_slice(&24_u16.to_le_bytes());
+    table[74..76].copy_from_slice(&32_u16.to_le_bytes());
     table[80..88].copy_from_slice(&0x0010_0000_u64.to_le_bytes());
     table[88..96].copy_from_slice(&0x0010_0fff_u64.to_le_bytes());
+    table[96] = 1;
+    table[97] = 8;
+    table[102] = 0;
+    table[103] = 0;
 
     let parsed = match parse_dmar(table.as_ptr(), table.len() as u64) {
         Ok(summary) => summary,
@@ -494,13 +500,18 @@ pub fn dmar_parser_self_check() -> bool {
         || parsed.reserved_region_count != 1
         || parsed.remapping_units[0].register_base != 0xfee0_0000
         || parsed.remapping_units[0].device_scope_count != 1
-        || parsed.device_scope_count != 1
+        || parsed.device_scope_count != 2
+        || parsed.reserved_regions[0].device_scope_count != 1
         || parsed.device_scopes[0].scope_type != 1
         || parsed.device_scopes[0].segment != 0
         || parsed.device_scopes[0].start_bus != 0
         || parsed.device_scopes[0].path_count != 1
         || parsed.device_scopes[0].path[0].device != 0
         || parsed.device_scopes[0].path[0].function != 0
+        || parsed.device_scopes[0].rmrr_region_index.is_some()
+        || parsed.device_scopes[1].rmrr_region_index != Some(0)
+        || parsed.device_scopes[1].remapping_unit_index != u8::MAX
+        || parsed.device_scopes[1].path_count != 1
         || parsed.reserved_regions[0].base != 0x0010_0000
     {
         return false;
@@ -595,7 +606,7 @@ fn parse_dmar(table: *const u8, table_length: u64) -> Result<DmarSummary, AcpiEr
                     offset + 16,
                     offset + structure_length,
                     segment,
-                    Some((unit_index, &mut summary)),
+                    Some((unit_index, false, &mut summary)),
                 )?;
                 summary.remapping_units[unit_index] = DmarRemappingUnit {
                     register_base,
@@ -626,12 +637,13 @@ fn parse_dmar(table: *const u8, table_length: u64) -> Result<DmarSummary, AcpiEr
                 {
                     return Err(AcpiError::InvalidDmarStructure);
                 }
+                let region_index = summary.reserved_region_count;
                 let scope_count = parse_dmar_device_scopes(
                     table,
                     offset + 24,
                     offset + structure_length,
                     segment,
-                    None,
+                    Some((region_index, true, &mut summary)),
                 )?;
                 summary.reserved_regions[summary.reserved_region_count] = DmarReservedRegion {
                     base,
@@ -658,7 +670,7 @@ fn parse_dmar_device_scopes(
     mut offset: u64,
     end: u64,
     segment: u16,
-    mut capture: Option<(usize, &mut DmarSummary)>,
+    mut capture: Option<(usize, bool, &mut DmarSummary)>,
 ) -> Result<u16, AcpiError> {
     let mut count = 0_u16;
     while offset < end {
@@ -703,17 +715,32 @@ fn parse_dmar_device_scopes(
             }
         }
 
-        if let Some((unit_index, summary)) = capture.as_mut() {
+        if let Some((owner_index, is_rmrr, summary)) = capture.as_mut() {
             if summary.device_scope_count == MAX_DMAR_DEVICE_SCOPES {
                 return Err(AcpiError::InvalidDmarDeviceScope);
             }
+            let (remapping_unit_index, rmrr_region_index) = if *is_rmrr {
+                (
+                    u8::MAX,
+                    Some(
+                        u8::try_from(*owner_index)
+                            .map_err(|_| AcpiError::InvalidDmarDeviceScope)?,
+                    ),
+                )
+            } else {
+                (
+                    u8::try_from(*owner_index)
+                        .map_err(|_| AcpiError::InvalidDmarDeviceScope)?,
+                    None,
+                )
+            };
             summary.device_scopes[summary.device_scope_count] = DmarDeviceScope {
                 scope_type,
                 enumeration_id,
                 start_bus,
                 segment,
-                remapping_unit_index: u8::try_from(*unit_index)
-                    .map_err(|_| AcpiError::InvalidDmarDeviceScope)?,
+                remapping_unit_index,
+                rmrr_region_index,
                 path,
                 path_count: u8::try_from(path_count)
                     .map_err(|_| AcpiError::InvalidDmarDeviceScope)?,
