@@ -624,10 +624,11 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
         let hardware_address = read_u64(unit.virtual_base + REGISTER_QI_ADDRESS);
         let _ = writeln!(
             crate::serial::EmergencyWriter,
-            "[VT-d DEBUG] QI preflight unit {}: coherent={} QI={} GSTS={:#010x} FSTS={:#010x} IQH={:#018x} IQT={:#018x} IQA={:#018x} staged={}",
+            "[VT-d DEBUG] QI preflight unit {}: coherent={} QI={} cache-line={} GSTS={:#010x} FSTS={:#010x} IQH={:#018x} IQT={:#018x} IQA={:#018x} staged={}",
             unit_index,
             unit.capabilities.coherent,
             unit.capabilities.queued_invalidation,
+            CPU_CACHE_LINE_SIZE.load(Ordering::Acquire),
             global_status,
             fault_status,
             hardware_head,
@@ -635,7 +636,7 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             hardware_address,
             unit.qi_descriptor_staging_verified
         );
-        validate_qi_submission_preconditions(
+        if let Err(error) = validate_qi_submission_preconditions(
             &unit.capabilities,
             global_status,
             fault_status,
@@ -646,7 +647,18 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             unit.qi_completion_physical,
             unit.qi_descriptor_staging_verified,
             host_address_width,
-        )?;
+        ) {
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[VT-d DEBUG] QI preflight rejected unit {}: {:?}, queue={:#x}, completion={:#x}, host-width={}",
+                unit_index,
+                error,
+                unit.qi_queue_physical,
+                unit.qi_completion_physical,
+                host_address_width
+            );
+            return Err(error);
+        }
         let _ = encode_qi_enable_command(global_status, fault_status)?;
         if unit.qi_queue_entries != QI_QUEUE_ENTRIES {
             return Err(VtdError::InvalidQiDescriptor);
