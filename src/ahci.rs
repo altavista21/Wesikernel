@@ -57,6 +57,7 @@ pub enum AhciError {
     InvalidPortMask,
     UnsupportedDmaDevice,
     DmaAlreadyPrepared,
+    DmaQuarantined,
     DmaAllocationFailed,
     DmaAddressWidth,
     DmaAlignment,
@@ -365,6 +366,7 @@ const AHCI_DMA_ADDRESS_LIMIT_32: u64 = 0x1_0000_0000;
 const AHCI_DMA_STATE_EMPTY: u8 = 0;
 const AHCI_DMA_STATE_PREPARING: u8 = 1;
 const AHCI_DMA_STATE_READY: u8 = 2;
+const AHCI_DMA_STATE_QUARANTINED: u8 = 3;
 static AHCI_DMA_STATE: [AtomicU8; MAX_AHCI_PORTS] =
     [const { AtomicU8::new(AHCI_DMA_STATE_EMPTY) }; MAX_AHCI_PORTS];
 static AHCI_DMA_COMMAND_LIST: [AtomicU64; MAX_AHCI_PORTS] =
@@ -467,7 +469,11 @@ pub fn prepare_dma_resources(
     let state = AHCI_DMA_STATE
         .get(port_index)
         .ok_or(AhciError::UnsupportedDmaDevice)?;
-    if state.load(Ordering::Acquire) == AHCI_DMA_STATE_READY {
+    let current_state = state.load(Ordering::Acquire);
+    if current_state == AHCI_DMA_STATE_QUARANTINED {
+        return Err(AhciError::DmaQuarantined);
+    }
+    if current_state == AHCI_DMA_STATE_READY {
         return Ok(AhciDmaResources {
             port: port.port,
             command_list_physical: AHCI_DMA_COMMAND_LIST[port_index].load(Ordering::Relaxed),
@@ -1151,69 +1157,109 @@ pub fn initialize_sata_device(
     // memory. A busy port must not inherit a newly prepared descriptor set.
     stop_port_engine(window, port_base)?;
 
-    let dma = prepare_dma_resources(registers, port)?;
-    crate::vtd::stage_requester_dma_pages(
-        controller.pci_address,
-        [
-            dma.command_list_physical,
-            dma.received_fis_physical,
-            dma.command_table_physical,
-            dma.data_buffer_physical,
-        ],
-    )
-    .map_err(AhciError::Vtd)?;
-    write_mmio_register(window, port_base, dma.command_list_physical as u32)?;
-    write_mmio_register(
-        window,
-        port_base + 0x04,
-        (dma.command_list_physical >> 32) as u32,
-    )?;
-    write_mmio_register(window, port_base + 0x08, dma.received_fis_physical as u32)?;
-    write_mmio_register(
-        window,
-        port_base + 0x0c,
-        (dma.received_fis_physical >> 32) as u32,
-    )?;
-    write_mmio_register(window, port_base + 0x10, u32::MAX)?;
-    write_mmio_register(window, port_base + 0x30, u32::MAX)?;
+    let initialization = (|| {
+        let dma = prepare_dma_resources(registers, port)?;
+        crate::vtd::stage_requester_dma_pages(
+            controller.pci_address,
+            [
+                dma.command_list_physical,
+                dma.received_fis_physical,
+                dma.command_table_physical,
+                dma.data_buffer_physical,
+            ],
+        )
+        .map_err(AhciError::Vtd)?;
+        write_mmio_register(window, port_base, dma.command_list_physical as u32)?;
+        write_mmio_register(
+            window,
+            port_base + 0x04,
+            (dma.command_list_physical >> 32) as u32,
+        )?;
+        write_mmio_register(window, port_base + 0x08, dma.received_fis_physical as u32)?;
+        write_mmio_register(
+            window,
+            port_base + 0x0c,
+            (dma.received_fis_physical >> 32) as u32,
+        )?;
+        write_mmio_register(window, port_base + 0x10, u32::MAX)?;
+        write_mmio_register(window, port_base + 0x30, u32::MAX)?;
 
-    pci::enable_bus_mastering(controller.pci_address).map_err(AhciError::Pci)?;
+        pci::enable_bus_mastering(controller.pci_address).map_err(AhciError::Pci)?;
 
-    let command = read_mmio_register(window, port_base + 0x18)?;
-    write_mmio_register(window, port_base + 0x18, command | (1 << 4))?;
-    wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)?;
-    let command = read_mmio_register(window, port_base + 0x18)?;
-    write_mmio_register(window, port_base + 0x18, command | 1)?;
-    wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)?;
+        let command = read_mmio_register(window, port_base + 0x18)?;
+        write_mmio_register(window, port_base + 0x18, command | (1 << 4))?;
+        wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)?;
+        let command = read_mmio_register(window, port_base + 0x18)?;
+        write_mmio_register(window, port_base + 0x18, command | 1)?;
+        wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)?;
 
-    let (sector_count, sector_size, serial) = identify_device(window, port.port)?;
-    AHCI_SECTOR_SIZE[port_index].store(u64::from(sector_size), Ordering::Release);
+        let (sector_count, sector_size, serial) = identify_device(window, port.port)?;
+        AHCI_SECTOR_SIZE[port_index].store(u64::from(sector_size), Ordering::Release);
 
-    // SAFETY: This port owns a distinct descriptor slot, initialized under its
-    // lock before its immutable pointer is published in the block registry.
-    let descriptor = unsafe {
-        let descriptor = ptr::addr_of_mut!(AHCI_BLOCK_DEVICES[port_index]);
-        (*descriptor).sector_count = sector_count;
-        (*descriptor).sector_size = sector_size;
-        (*descriptor).read_only = false;
-        (*descriptor).context = port_index;
-        &*descriptor
+        // SAFETY: This port owns a distinct descriptor slot, initialized under its
+        // lock before its immutable pointer is published in the block registry.
+        let descriptor = unsafe {
+            let descriptor = ptr::addr_of_mut!(AHCI_BLOCK_DEVICES[port_index]);
+            (*descriptor).sector_count = sector_count;
+            (*descriptor).sector_size = sector_size;
+            (*descriptor).read_only = false;
+            (*descriptor).context = port_index;
+            &*descriptor
+        };
+        let block_device_id = crate::block::register(descriptor).map_err(AhciError::Block)?;
+        AHCI_IO_READY[port_index].store(true, Ordering::Release);
+        AHCI_BLOCK_DEVICE_REGISTERED[port_index].store(true, Ordering::Release);
+
+        let is_qemu_test_disk =
+            serial == *b"WESIKERNEL-TEST-DISK" || serial == *b"WESIKERNEL-TEST-DK02";
+        Ok(AhciSataDeviceInfo {
+            port: port.port,
+            sector_count,
+            sector_size,
+            serial,
+            block_device_id,
+            dma,
+            is_qemu_test_disk,
+        })
+    })();
+
+    if initialization.is_err() {
+        quarantine_failed_initialization(window, controller.pci_address, port_base, port_index);
+    }
+    initialization
+}
+
+
+/// Keeps DMA frames pinned and prevents retries after a partially failed
+/// initialization. Bus mastering is disabled only after the port engines
+/// stop and both outstanding-command masks are observed clear.
+fn quarantine_failed_initialization(
+    window: &AhciRegisterWindow,
+    requester: pci::PciAddress,
+    port_base: u64,
+    port_index: usize,
+) {
+    AHCI_IO_READY[port_index].store(false, Ordering::Release);
+    AHCI_DMA_STATE[port_index].store(AHCI_DMA_STATE_QUARANTINED, Ordering::Release);
+
+    if stop_port_engine_for_recovery(window, port_base).is_err() {
+        return;
+    }
+    let command_issue = match read_mmio_register(window, port_base + 0x38) {
+        Ok(value) => value,
+        Err(_) => return,
     };
-    let block_device_id = crate::block::register(descriptor).map_err(AhciError::Block)?;
-    AHCI_IO_READY[port_index].store(true, Ordering::Release);
-    AHCI_BLOCK_DEVICE_REGISTERED[port_index].store(true, Ordering::Release);
+    let sata_active = match read_mmio_register(window, port_base + 0x34) {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    if command_issue != 0 || sata_active != 0 {
+        return;
+    }
 
-    let is_qemu_test_disk =
-        serial == *b"WESIKERNEL-TEST-DISK" || serial == *b"WESIKERNEL-TEST-DK02";
-    Ok(AhciSataDeviceInfo {
-        port: port.port,
-        sector_count,
-        sector_size,
-        serial,
-        block_device_id,
-        dma,
-        is_qemu_test_disk,
-    })
+    // On any uncertainty, retain pinned DMA pages and leave bus mastering alone.
+    // A successful verified disable makes the failed port inert for this boot.
+    let _ = pci::disable_bus_mastering(requester);
 }
 
 /// Exercises an idle SATA link reset on the isolated QEMU test disk.
