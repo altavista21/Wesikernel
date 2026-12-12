@@ -424,7 +424,10 @@ fn lfn_matches(units: &[u16; 260], wanted: &[u8]) -> bool {
         if unit == 0 {
             return index == wanted.len();
         }
-        if unit == 0xffff || unit > 0x7f {
+        if unit == 0xffff {
+            return index == wanted.len();
+        }
+        if unit > 0x7f {
             return false;
         }
         if index >= wanted.len()
