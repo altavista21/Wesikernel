@@ -81,7 +81,7 @@ truncate -s 16M "$disk_image_2"
 
 serial_log="$work_dir/serial.log"
 set +e
-timeout --signal=TERM 40s qemu-system-x86_64 \
+timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
     -machine q35 \
     -device intel-iommu \
     -cpu max \
