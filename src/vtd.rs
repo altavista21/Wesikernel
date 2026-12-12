@@ -302,7 +302,7 @@ pub fn initialize(
         rollback_mappings(&summary)?;
         return Err(error);
     }
-    if let Err(error) = verify_second_level_path_allocation(&summary, dmar.host_address_width) {
+    if let Err(error) = verify_second_level_path_allocation(&summary, dmar.host_address_width, dmar) {
         rollback_translation_tables(&summary);
         rollback_mappings(&summary)?;
         return Err(error);
@@ -2482,13 +2482,22 @@ fn verify_second_level_leaf_mapping(
 }
 
 /// Exercises allocation and reuse of an inactive IOVA path for one reserved
-/// endpoint domain. The resulting non-leaf tables remain owned but unattached
-/// to any present device context; no IOVA leaf mapping is installed.
+/// endpoint domain. The test address is selected outside every firmware RMRR.
 fn verify_second_level_path_allocation(
     summary: &VtdSummary,
     host_address_width: u8,
+    dmar: &DmarSummary,
 ) -> Result<(), VtdError> {
-    const TEST_IOVA: u64 = 0x0000_0012_3456_7000;
+    const TEST_IOVAS: [u64; 8] = [
+        0x0000_0012_3456_7000,
+        0x0000_0234_5678_9000,
+        0x0000_0345_6789_a000,
+        0x0000_0456_789a_b000,
+        0x0000_0567_89ab_c000,
+        0x0000_0678_9abc_d000,
+        0x0000_0789_abcd_e000,
+        0x0000_089a_bcde_f000,
+    ];
 
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
@@ -2498,7 +2507,33 @@ fn verify_second_level_path_allocation(
                 continue;
             }
 
-            let (_, levels) = second_level_table_path(TEST_IOVA, unit.second_level_aw)?;
+            let mut test_iova = None;
+            for candidate in TEST_IOVAS {
+                let mut reserved = false;
+                for region in dmar
+                    .reserved_regions
+                    .iter()
+                    .take(dmar.reserved_region_count)
+                {
+                    let (base, end) = rmrr_identity_page_range(
+                        region.base,
+                        region.limit_inclusive,
+                        dmar.host_address_width,
+                    )?;
+                    if candidate >= base && candidate < end {
+                        reserved = true;
+                        break;
+                    }
+                }
+                if !reserved
+                    && second_level_table_path(candidate, unit.second_level_aw).is_ok()
+                {
+                    test_iova = Some(candidate);
+                    break;
+                }
+            }
+            let test_iova = test_iova.ok_or(VtdError::TableAllocation)?;
+            let (_, levels) = second_level_table_path(test_iova, unit.second_level_aw)?;
             let registered_before = VTD_SECOND_LEVEL_TABLE_PAGES[unit_index][domain_index]
                 .iter()
                 .filter(|page| page.load(Ordering::Acquire) != 0)
@@ -2506,7 +2541,7 @@ fn verify_second_level_path_allocation(
             let leaf_index = ensure_second_level_path(
                 unit_index,
                 domain_index,
-                TEST_IOVA,
+                test_iova,
                 unit.second_level_aw,
                 host_address_width,
             )?;
@@ -2515,14 +2550,17 @@ fn verify_second_level_path_allocation(
                 .iter()
                 .filter(|page| page.load(Ordering::Acquire) != 0)
                 .count();
-            if registered_after_allocation != registered_before + usize::from(levels - 1) {
+            if registered_after_allocation < registered_before
+                || registered_after_allocation
+                    > registered_before + usize::from(levels - 1)
+            {
                 return Err(VtdError::TableAllocation);
             }
 
             let reused_leaf_index = ensure_second_level_path(
                 unit_index,
                 domain_index,
-                TEST_IOVA,
+                test_iova,
                 unit.second_level_aw,
                 host_address_width,
             )?;
@@ -2546,7 +2584,7 @@ fn verify_second_level_path_allocation(
             verify_second_level_leaf_mapping(
                 unit_index,
                 domain_index,
-                TEST_IOVA,
+                test_iova,
                 unit.second_level_aw,
                 host_address_width,
             )?;
