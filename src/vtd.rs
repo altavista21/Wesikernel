@@ -2647,7 +2647,79 @@ fn prepare_second_level_root(
     }
 }
 
+/// Resolves every PCI requester named by an RMRR to exactly one DRHD unit.
+/// This is a preflight only: it deliberately does not install identity mappings.
+fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdError> {
+    let mut resolved_count = 0_usize;
+
+    for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
+        let Some(region_index) = scope.rmrr_region_index else {
+            continue;
+        };
+        let region = dmar
+            .reserved_regions
+            .get(usize::from(region_index))
+            .filter(|_| usize::from(region_index) < dmar.reserved_region_count)
+            .ok_or(VtdError::DmaDomainUnavailable)?;
+        if scope.segment != region.segment || (scope.scope_type != 1 && scope.scope_type != 2) {
+            return Err(VtdError::DmaDomainUnavailable);
+        }
+
+        let requester = resolve_device_scope(scope)
+            .map_err(|_| VtdError::DmaDomainUnavailable)?
+            .ok_or(VtdError::DmaDomainUnavailable)?;
+        let mut explicit_owner = None;
+        let mut include_all_owner = None;
+
+        for (unit_index, unit) in dmar
+            .remapping_units
+            .iter()
+            .take(dmar.remapping_unit_count)
+            .enumerate()
+        {
+            if unit.segment != requester.segment {
+                continue;
+            }
+            if unit.include_all {
+                if include_all_owner.replace(unit_index).is_some() {
+                    return Err(VtdError::DmaDomainUnavailable);
+                }
+                continue;
+            }
+
+            for drhd_scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
+                if drhd_scope.rmrr_region_index.is_some()
+                    || usize::from(drhd_scope.remapping_unit_index) != unit_index
+                    || (drhd_scope.scope_type != 1 && drhd_scope.scope_type != 2)
+                {
+                    continue;
+                }
+                let resolved = resolve_device_scope(drhd_scope)
+                    .map_err(|_| VtdError::DmaDomainUnavailable)?;
+                if resolved == Some(requester) {
+                    if explicit_owner.replace(unit_index).is_some() {
+                        return Err(VtdError::DmaDomainUnavailable);
+                    }
+                }
+            }
+        }
+
+        if explicit_owner.is_none() && include_all_owner.is_none() {
+            return Err(VtdError::DmaDomainUnavailable);
+        }
+        resolved_count += 1;
+    }
+
+    Ok(resolved_count)
+}
+
 fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Result<(), VtdError> {
+    let rmrr_requester_count = validate_rmrr_requester_ownership(dmar)?;
+    let _ = writeln!(
+        crate::serial::EmergencyWriter,
+        "[VT-d] resolved {} RMRR PCI requester scope(s); identity mappings remain disabled",
+        rmrr_requester_count
+    );
     for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
         if scope.rmrr_region_index.is_some() || (scope.scope_type != 1 && scope.scope_type != 2) {
             continue;
