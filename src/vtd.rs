@@ -2315,18 +2315,19 @@ pub fn remove_dma_page_mapping_after_quiesce(
 /// No VT-d state is touched when this kernel did not initialize a remapping unit.
 pub fn revoke_requester_context_after_quiesce(
     token: &crate::ahci::AhciQuiesceToken,
-) -> Result<(), VtdError> {
+) -> Result<bool, VtdError> {
     if !token.is_still_quiesced() {
         return Err(VtdError::DmaDomainUnavailable);
     }
     if !VTD_INITIALIZED.load(Ordering::Acquire) {
-        return Ok(());
+        return Ok(false);
     }
     let _guard = DmaMappingGuard::acquire();
     let address = token.requester();
     let (unit_index, domain_id) =
         domain_for_pci_requester(address).ok_or(VtdError::DmaDomainUnavailable)?;
-    revoke_requester_context_locked(token, unit_index, domain_id)
+    revoke_requester_context_locked(token, unit_index, domain_id)?;
+    Ok(true)
 }
 
 fn revoke_requester_context_locked(
