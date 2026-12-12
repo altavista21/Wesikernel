@@ -2265,10 +2265,11 @@ fn revoke_requester_context_after_quiesce(
     unit_index: usize,
     domain_id: u16,
 ) -> Result<(), VtdError> {
-    if !token.is_still_quiesced() || !VTD_QI_ACTIVE
-        .get(unit_index)
-        .ok_or(VtdError::DmaDomainUnavailable)?
-        .load(Ordering::Acquire)
+    if !token.is_still_quiesced()
+        || !VTD_QI_ACTIVE
+            .get(unit_index)
+            .ok_or(VtdError::DmaDomainUnavailable)?
+            .load(Ordering::Acquire)
     {
         return Err(VtdError::DmaDomainUnavailable);
     }
@@ -2368,9 +2369,7 @@ fn remove_staged_dma_page_mapping_inner(
     } else {
         Some(DmaMappingGuard::acquire())
     };
-    if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire)
-        && !allow_active_translation
-    {
+    if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) && !allow_active_translation {
         return Err(VtdError::DmaDomainUnavailable);
     }
     let leaf = second_level_leaf_slot(
