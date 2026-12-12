@@ -1932,6 +1932,9 @@ pub fn stage_dma_page_mapping(
     }
 
     let _guard = DmaMappingGuard::acquire();
+    if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
     if find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address).is_ok() {
         return Err(VtdError::DmaMappingExists);
     }
@@ -2020,6 +2023,9 @@ pub fn remove_staged_dma_page_mapping(
         return Err(VtdError::DmaDomainUnavailable);
     }
     let _guard = DmaMappingGuard::acquire();
+    if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
     let leaf = second_level_leaf_slot(
         unit_index,
         domain_index,
