@@ -40,6 +40,7 @@ pub enum AhciError {
     InvalidRegisterBar,
     Driver(DriverError),
     Pci(PciConfigError),
+    Vtd(crate::vtd::VtdError),
     MemoryMap(MemoryMapError),
     Hhdm,
     Vmm(VmmError),
@@ -1134,6 +1135,16 @@ pub fn initialize_sata_device(
 
     let _guard = acquire_io_lock(port_index);
     let dma = prepare_dma_resources(registers, port)?;
+    crate::vtd::stage_requester_dma_pages(
+        controller.pci_address,
+        [
+            dma.command_list_physical,
+            dma.received_fis_physical,
+            dma.command_table_physical,
+            dma.data_buffer_physical,
+        ],
+    )
+    .map_err(AhciError::Vtd)?;
     let port_base = port_register_base(port.port)?;
     let sata_status = read_mmio_register(window, port_base + 0x28)?;
     if sata_status & 0x0f != 3 || (sata_status >> 8) & 0x0f != 1 {
