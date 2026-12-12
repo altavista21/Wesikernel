@@ -907,13 +907,24 @@ fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result
         return Err(error);
     }
 
+    core::sync::atomic::fence(Ordering::Acquire);
+    let mut head_completed = false;
+    for _ in 0..SUBMISSION_TIMEOUT_ITERATIONS {
+        let current_faults = read_u32(register_base + REGISTER_FAULT_STATUS);
+        if current_faults & FSTS_QI_ERROR != 0 {
+            let _ = recover_qi_unit(register_base);
+            VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
+            return Err(VtdError::QiHardwareBusy);
+        }
+        if read_u64(register_base + REGISTER_QI_HEAD) == published_tail {
+            head_completed = true;
+            break;
+        }
+        core::hint::spin_loop();
+    }
     let final_fault_status = read_u32(register_base + REGISTER_FAULT_STATUS);
-    let final_head = read_u64(register_base + REGISTER_QI_HEAD);
     let final_tail = read_u64(register_base + REGISTER_QI_TAIL);
-    if final_fault_status & FSTS_QI_ERROR != 0
-        || final_head != published_tail
-        || final_tail != published_tail
-    {
+    if !head_completed || final_fault_status & FSTS_QI_ERROR != 0 || final_tail != published_tail {
         let _ = recover_qi_unit(register_base);
         VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
         return Err(VtdError::QiCompletionMismatch);
