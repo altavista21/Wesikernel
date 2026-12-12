@@ -303,15 +303,9 @@ pub fn initialize(
         return Err(error);
     }
 
-    // QI activation is deliberately the final hardware-facing initialization step.
-    // On failure, retain all queue/table memory because hardware may have observed IQA.
+    // Queue and completion pages are pinned before QI can reference them.
+    // QI activation is the final hardware-facing initialization step.
     activate_qi_queues(&mut summary, dmar.host_address_width)?;
-    for unit in summary.units.iter().take(summary.unit_count) {
-        if unit.qi_queue_physical != 0 {
-            crate::pmm::pin_frame(unit.qi_queue_physical).map_err(VtdError::Pmm)?;
-            crate::pmm::pin_frame(unit.qi_completion_physical).map_err(VtdError::Pmm)?;
-        }
-    }
 
     let _ = crate::serial::write_emergency("[VT-d DEBUG] root/context table verification passed\n");
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
@@ -1189,24 +1183,24 @@ fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result
             .map_err(VtdError::Pmm)?
             .ok_or(VtdError::TableAllocation)?;
         if let Err(error) = validate_qi_queue_address(queue_physical, address_width) {
-            let _ = crate::pmm::free_frame(queue_physical);
+            let _ = release_vtd_frame(queue_physical);
             return Err(error);
         }
 
         let completion_physical = match crate::pmm::allocate_zeroed_frame_below(address_limit) {
             Ok(Some(physical)) => physical,
             Ok(None) => {
-                let _ = crate::pmm::free_frame(queue_physical);
+                let _ = release_vtd_frame(queue_physical);
                 return Err(VtdError::TableAllocation);
             }
             Err(error) => {
-                let _ = crate::pmm::free_frame(queue_physical);
+                let _ = release_vtd_frame(queue_physical);
                 return Err(VtdError::Pmm(error));
             }
         };
         if let Err(error) = validate_qi_queue_address(completion_physical, address_width) {
-            let _ = crate::pmm::free_frame(completion_physical);
-            let _ = crate::pmm::free_frame(queue_physical);
+            let _ = release_vtd_frame(completion_physical);
+            let _ = release_vtd_frame(queue_physical);
             return Err(error);
         }
 
@@ -1214,8 +1208,8 @@ fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result
             match crate::hhdm::physical_range_to_virtual(completion_physical, PAGE_SIZE) {
                 Ok(address) => address as *mut u32,
                 Err(error) => {
-                    let _ = crate::pmm::free_frame(completion_physical);
-                    let _ = crate::pmm::free_frame(queue_physical);
+                    let _ = release_vtd_frame(completion_physical);
+                    let _ = release_vtd_frame(queue_physical);
                     return Err(VtdError::Hhdm(error));
                 }
             };
@@ -1227,8 +1221,8 @@ fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result
         }
         // SAFETY: Read back the status word in the exclusively owned page.
         if unsafe { ptr::read_volatile(completion_virtual) } != QI_COMPLETION_STATUS_PENDING {
-            let _ = crate::pmm::free_frame(completion_physical);
-            let _ = crate::pmm::free_frame(queue_physical);
+            let _ = release_vtd_frame(completion_physical);
+            let _ = release_vtd_frame(queue_physical);
             return Err(VtdError::TableAllocation);
         }
 
@@ -1545,7 +1539,7 @@ fn ensure_second_level_path(
             }
         };
         if child == 0 || child & PAGE_MASK != 0 || child >= physical_limit {
-            let _ = crate::pmm::free_frame(child);
+            let _ = release_vtd_frame(child);
             rollback_second_level_path(
                 unit_index,
                 domain_index,
@@ -1560,7 +1554,7 @@ fn ensure_second_level_path(
         let child_virtual = match crate::hhdm::physical_range_to_virtual(child, PAGE_SIZE) {
             Ok(address) => address as *const u64,
             Err(error) => {
-                let _ = crate::pmm::free_frame(child);
+                let _ = release_vtd_frame(child);
                 rollback_second_level_path(
                     unit_index,
                     domain_index,
@@ -1576,7 +1570,7 @@ fn ensure_second_level_path(
         let zeroed = (0..(PAGE_SIZE as usize / core::mem::size_of::<u64>()))
             .all(|entry| unsafe { ptr::read_volatile(child_virtual.add(entry)) } == 0);
         if !zeroed {
-            let _ = crate::pmm::free_frame(child);
+            let _ = release_vtd_frame(child);
             rollback_second_level_path(
                 unit_index,
                 domain_index,
@@ -1589,7 +1583,7 @@ fn ensure_second_level_path(
             return Err(VtdError::TableAllocation);
         }
         if let Err(error) = register_second_level_table_page(unit_index, domain_index, child) {
-            let _ = crate::pmm::free_frame(child);
+            let _ = release_vtd_frame(child);
             rollback_second_level_path(
                 unit_index,
                 domain_index,
@@ -2065,7 +2059,7 @@ fn verify_runtime_dma_page(
         _ => return false,
     };
     if crate::pmm::pin_frame(physical_address).is_err() {
-        let _ = crate::pmm::free_frame(physical_address);
+        let _ = release_vtd_frame(physical_address);
         return false;
     }
 
@@ -2093,16 +2087,16 @@ fn verify_runtime_dma_page(
                 if find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address)
                     .is_err()
                 {
-                    let _ = crate::pmm::free_frame(physical_address);
+                    let _ = release_vtd_frame(physical_address);
                 }
             }
             Ok(_) => {
                 let _ = crate::pmm::unpin_frame(physical_address);
-                let _ = crate::pmm::free_frame(physical_address);
+                let _ = release_vtd_frame(physical_address);
             }
             Err(_) => {
                 let _ = crate::pmm::unpin_frame(physical_address);
-                let _ = crate::pmm::free_frame(physical_address);
+                let _ = release_vtd_frame(physical_address);
             }
         }
         return false;
@@ -2162,7 +2156,7 @@ fn verify_runtime_dma_page(
         host_address_width,
     ) {
         Ok(removed) if removed == physical_address => {
-            crate::pmm::free_frame(physical_address).is_ok()
+            release_vtd_frame(physical_address).is_ok()
         }
         _ => false,
     }
@@ -2182,7 +2176,7 @@ fn cleanup_runtime_dma_page(
         address_width,
         host_address_width,
     ) {
-        Ok(physical_address) => crate::pmm::free_frame(physical_address).is_ok(),
+        Ok(physical_address) => release_vtd_frame(physical_address).is_ok(),
         Err(_) => false,
     }
 }
@@ -2267,7 +2261,7 @@ fn verify_second_level_leaf_mapping(
     })();
 
     if result.is_ok() {
-        crate::pmm::free_frame(physical).map_err(VtdError::Pmm)?;
+        release_vtd_frame(physical).map_err(VtdError::Pmm)?;
         let _ = writeln!(
             crate::serial::EmergencyWriter,
             "[OK] VT-d second-level leaf: temporary IOVA mapping installed, verified, and removed for unit {}, domain {}",
@@ -2380,7 +2374,7 @@ fn rollback_second_level_path(
     }
     for physical in new_pages.iter().take(new_page_count).rev() {
         let _ = unregister_second_level_table_page(unit_index, domain_index, *physical);
-        let _ = crate::pmm::free_frame(*physical);
+        let _ = release_vtd_frame(*physical);
     }
 }
 
@@ -2408,33 +2402,33 @@ fn prepare_second_level_root(
         .map_err(VtdError::Pmm)?
         .ok_or(VtdError::TableAllocation)?;
     if physical == 0 || physical & PAGE_MASK != 0 || physical >= physical_limit {
-        let _ = crate::pmm::free_frame(physical);
+        let _ = release_vtd_frame(physical);
         return Err(VtdError::TableAddressWidth);
     }
     let virtual_address = match crate::hhdm::physical_range_to_virtual(physical, PAGE_SIZE) {
         Ok(address) => address as *const u64,
         Err(error) => {
-            let _ = crate::pmm::free_frame(physical);
+            let _ = release_vtd_frame(physical);
             return Err(VtdError::Hhdm(error));
         }
     };
     for entry in 0..(PAGE_SIZE as usize / core::mem::size_of::<u64>()) {
         // SAFETY: This zeroed page is exclusively owned by this inactive domain root.
         if unsafe { ptr::read_volatile(virtual_address.add(entry)) } != 0 {
-            let _ = crate::pmm::free_frame(physical);
+            let _ = release_vtd_frame(physical);
             return Err(VtdError::TableAllocation);
         }
     }
     let domain_index = slot;
     if let Err(error) = register_second_level_table_page(unit_index, domain_index, physical) {
-        let _ = crate::pmm::free_frame(physical);
+        let _ = release_vtd_frame(physical);
         return Err(error);
     }
     match root_slot.compare_exchange(0, physical, Ordering::AcqRel, Ordering::Acquire) {
         Ok(_) => Ok(()),
         Err(existing) => {
             let _ = unregister_second_level_table_page(unit_index, domain_index, physical);
-            let _ = crate::pmm::free_frame(physical);
+            let _ = release_vtd_frame(physical);
             if existing == 0 {
                 Err(VtdError::TableAllocation)
             } else {
@@ -3568,25 +3562,25 @@ fn rollback_translation_tables(summary: &VtdSummary) {
             for page in &VTD_SECOND_LEVEL_TABLE_PAGES[unit_index][domain_index] {
                 let physical = page.swap(0, Ordering::AcqRel);
                 if physical != 0 {
-                    let _ = crate::pmm::free_frame(physical);
+                    let _ = release_vtd_frame(physical);
                 }
             }
         }
         let qi_queue = VTD_QI_QUEUES[unit_index].swap(0, Ordering::AcqRel);
         if qi_queue != 0 {
-            let _ = crate::pmm::free_frame(qi_queue);
+            let _ = release_vtd_frame(qi_queue);
         }
         if unit.qi_completion_physical != 0 {
-            let _ = crate::pmm::free_frame(unit.qi_completion_physical);
+            let _ = release_vtd_frame(unit.qi_completion_physical);
         }
         for bus in 0..unit.context_table_count.min(256) {
             let context = VTD_CONTEXT_TABLES[unit_index][bus].swap(0, Ordering::AcqRel);
             if context != 0 {
-                let _ = crate::pmm::free_frame(context);
+                let _ = release_vtd_frame(context);
             }
         }
         if unit.root_table_physical != 0 {
-            let _ = crate::pmm::free_frame(unit.root_table_physical);
+            let _ = release_vtd_frame(unit.root_table_physical);
         }
     }
 }
@@ -3596,6 +3590,14 @@ fn rollback_mappings(summary: &VtdSummary) -> Result<(), VtdError> {
         vmm::unmap_page(unit.virtual_base).map_err(VtdError::Vmm)?;
     }
     Ok(())
+}
+
+/// Releases a VT-d-owned frame, dropping its PMM pin first when present.
+fn release_vtd_frame(physical_address: u64) -> Result<(), crate::pmm::PmmError> {
+    if crate::pmm::is_frame_pinned(physical_address)? {
+        crate::pmm::unpin_frame(physical_address)?;
+    }
+    crate::pmm::free_frame(physical_address)
 }
 
 #[inline]
