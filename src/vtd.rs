@@ -2716,7 +2716,9 @@ fn stage_rmrr_identity_mapping(
         return Err(VtdError::DmaDomainUnavailable);
     }
     let address_limit = 1_u64
-        .checked_shl(u32::from(12 + 9 * u32::from(second_level_page_walk_levels(address_width)?)))
+        .checked_shl(u32::from(
+            12 + 9 * u32::from(second_level_page_walk_levels(address_width)?),
+        ))
         .ok_or(VtdError::TableAddressWidth)?;
     if end_exclusive > address_limit {
         return Err(VtdError::TableAddressWidth);
@@ -2797,17 +2799,11 @@ fn prepare_rmrr_identity_mappings(
             return Err(VtdError::DmaDomainUnavailable);
         }
         validate_rmrr_scope_type(scope.scope_type)?;
-        let (base, end_exclusive) = rmrr_identity_page_range(
-            region.base,
-            region.limit_inclusive,
-            dmar.host_address_width,
-        )?;
-        let requester_count = resolve_device_scope_requesters_with(
-            scope,
-            crate::pci::read_config,
-            &mut requesters,
-        )
-        .map_err(|_| VtdError::DmaDomainUnavailable)?;
+        let (base, end_exclusive) =
+            rmrr_identity_page_range(region.base, region.limit_inclusive, dmar.host_address_width)?;
+        let requester_count =
+            resolve_device_scope_requesters_with(scope, crate::pci::read_config, &mut requesters)
+                .map_err(|_| VtdError::DmaDomainUnavailable)?;
         if requester_count == 0 {
             return Err(VtdError::DmaDomainUnavailable);
         }
