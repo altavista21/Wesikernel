@@ -729,8 +729,7 @@ fn parse_dmar_device_scopes(
                 )
             } else {
                 (
-                    u8::try_from(*owner_index)
-                        .map_err(|_| AcpiError::InvalidDmarDeviceScope)?,
+                    u8::try_from(*owner_index).map_err(|_| AcpiError::InvalidDmarDeviceScope)?,
                     None,
                 )
             };
