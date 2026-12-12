@@ -1,7 +1,8 @@
 //! PCI AHCI controller matching and safe BAR discovery.
 //!
-//! MMIO mapping uses a dedicated uncached virtual window. Bus mastering and
-//! controller DMA remain disabled until DMA-safe structures are implemented.
+//! MMIO mapping uses a dedicated uncached virtual window. AHCI remains a
+//! trusted Ring 0 driver; its DMA frames are PMM-pinned, but device DMA is not
+//! yet confined by active VT-d translation.
 
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
@@ -22,6 +23,8 @@ const PAGE_MASK: u64 = PAGE_SIZE - 1;
 const AHCI_MMIO_VIRTUAL_BASE: u64 = 0xffff_fe00_0002_0000;
 
 static AHCI_MMIO_PHYSICAL_BASE: AtomicU64 = AtomicU64::new(0);
+static AHCI_QEMU_TEST_CONTROLLER_BDF: AtomicU64 = AtomicU64::new(0);
+static AHCI_QEMU_TEST_QUIESCE_PENDING: AtomicBool = AtomicBool::new(false);
 
 static AHCI_DRIVER: DriverDescriptor = DriverDescriptor {
     name: "ahci",
@@ -349,7 +352,7 @@ struct AhciCommandTable {
     prdt: [AhciPrdtEntry; 1],
 }
 
-/// Physical addresses of pinned, zeroed AHCI DMA structures.
+/// Physical addresses of PMM-pinned, zeroed AHCI DMA structures.
 /// These pages remain allocated for the controller lifetime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AhciDmaResources {
@@ -437,6 +440,14 @@ pub fn prepare_dma_resources(
         release_dma_frames(&frames, allocated);
         prepared.store(false, Ordering::Release);
         return Err(AhciError::DmaAddressWidth);
+    }
+
+    for physical in frames.iter().take(allocated) {
+        if let Err(error) = crate::pmm::pin_frame(*physical) {
+            release_dma_frames(&frames, allocated);
+            prepared.store(false, Ordering::Release);
+            return Err(AhciError::DmaPmm(error));
+        }
     }
 
     let mut virtual_frames = [0_u64; AHCI_DMA_FRAME_COUNT];
@@ -603,6 +614,103 @@ fn wait_task_file_ready(window: &AhciRegisterWindow, offset: u64) -> Result<u32,
     Err(AhciError::TaskFileReadyTimeout(read_mmio_register(
         window, offset,
     )?))
+}
+
+/// Records the QEMU-only test controller for a final quiesce after
+/// scheduler and device-broker tests have finished using the test disks.
+pub fn register_qemu_test_controller_for_late_quiesce(controller: AhciController) {
+    let address = controller.pci_address;
+    let packed = (u64::from(address.bus) << 16)
+        | (u64::from(address.device) << 8)
+        | u64::from(address.function);
+    AHCI_QEMU_TEST_CONTROLLER_BDF.store(packed, Ordering::Release);
+    AHCI_QEMU_TEST_QUIESCE_PENDING.store(true, Ordering::Release);
+}
+
+/// Quiesces the registered QEMU test controller after all disk I/O tests.
+/// Returns false when no QEMU test controller was registered.
+pub fn quiesce_registered_qemu_test_controller() -> Result<bool, AhciError> {
+    if !AHCI_QEMU_TEST_QUIESCE_PENDING.swap(false, Ordering::AcqRel) {
+        return Ok(false);
+    }
+
+    let packed = AHCI_QEMU_TEST_CONTROLLER_BDF.load(Ordering::Acquire);
+    let address = crate::pci::PciAddress {
+        bus: (packed >> 16) as u8,
+        device: (packed >> 8) as u8,
+        function: packed as u8,
+    };
+    let physical_base = AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire);
+    if physical_base == 0 {
+        return Err(AhciError::NotMapped);
+    }
+
+    let controller = AhciController {
+        pci_address: address,
+        register_base: physical_base,
+        register_bar: AHCI_REGISTER_BAR,
+    };
+    let window = AhciRegisterWindow {
+        physical_base,
+        virtual_base: AHCI_MMIO_VIRTUAL_BASE,
+        length: AHCI_REGISTER_WINDOW_SIZE,
+    };
+    let registers = read_registers(&window)?;
+    quiesce_controller_dma(&controller, &registers, &window)?;
+    Ok(true)
+}
+
+/// Stops every implemented AHCI port and disables PCI bus mastering.
+/// The caller must keep all DMA frames pinned until this function succeeds.
+/// It does not free DMA memory or re-enable the controller.
+pub fn quiesce_controller_dma(
+    controller: &AhciController,
+    registers: &AhciRegisters,
+    window: &AhciRegisterWindow,
+) -> Result<(), AhciError> {
+    if controller.register_base != window.physical_base
+        || AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire) != window.physical_base
+        || !registers.ahci_enabled
+        || registers.port_count as usize > MAX_AHCI_PORTS
+    {
+        return Err(AhciError::NotMapped);
+    }
+
+    for port in 0..registers.port_count {
+        if registers.implemented_ports & (1_u32 << port) == 0 {
+            continue;
+        }
+        let port_base = port_register_base(port)?;
+        if read_mmio_register(window, port_base + 0x38)? != 0
+            || read_mmio_register(window, port_base + 0x34)? != 0
+        {
+            return Err(AhciError::PortBusy);
+        }
+    }
+
+    for port in 0..registers.port_count {
+        if registers.implemented_ports & (1_u32 << port) == 0 {
+            continue;
+        }
+        stop_port_engine(window, port_register_base(port)?)?;
+    }
+
+    pci::disable_bus_mastering(controller.pci_address).map_err(AhciError::Pci)?;
+
+    for port in 0..registers.port_count {
+        if registers.implemented_ports & (1_u32 << port) == 0 {
+            continue;
+        }
+        let port_base = port_register_base(port)?;
+        if read_mmio_register(window, port_base + 0x38)? != 0
+            || read_mmio_register(window, port_base + 0x34)? != 0
+            || read_mmio_register(window, port_base + 0x18)? & ((1 << 15) | (1 << 14)) != 0
+        {
+            return Err(AhciError::PortBusy);
+        }
+    }
+
+    Ok(())
 }
 
 fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), AhciError> {
@@ -1155,6 +1263,9 @@ fn ahci_block_write_with_context(
 
 fn release_dma_frames(frames: &[u64; AHCI_DMA_FRAME_COUNT], count: usize) {
     for physical in frames.iter().take(count).rev() {
+        if crate::pmm::is_frame_pinned(*physical) == Ok(true) {
+            let _ = crate::pmm::unpin_frame(*physical);
+        }
         let _ = crate::pmm::free_frame(*physical);
     }
 }

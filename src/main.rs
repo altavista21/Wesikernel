@@ -383,6 +383,14 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    if !pmm::pin_state_self_check() {
+        let _ = serial::write_line("ERROR: PMM frame pin-state self-check");
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] PMM DMA frame pinning: allocated/pinned state transitions verified",
+    );
+
     match vmm::initialize() {
         Ok(levels) => {
             let _ = writeln!(
@@ -405,13 +413,13 @@ pub extern "C" fn _start() -> ! {
         "[OK] VT-d capability and requester-domain self-check: endpoint/sub-hierarchy PCI paths, address widths, and bounded domain IDs verified",
     );
     let _ = serial::write_line(
-        "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; queue remains disabled",
+        "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; runtime QI queue enabled only after coherent preflight",
     );
     let _ = serial::write_line(
-        "[OK] VT-d QI register layout: IQH/IQT offsets and IQA reserved-bit masks validated; hardware remains untouched",
+        "[OK] VT-d QI register layout: IQH/IQT offsets and IQA reserved-bit masks validated; QI MMIO is programmed by the guarded activation path",
     );
     let _ = serial::write_line(
-        "[OK] VT-d QI tail validation: IQT byte offsets, sequential advance, ring wrap, and full-ring rejection verified; MMIO untouched",
+        "[OK] VT-d QI tail validation: IQT byte offsets, sequential advance, ring wrap, and full-ring rejection verified; bounded runtime IQT publication is enabled after queue activation",
     );
 
     match security::initialize() {
@@ -447,11 +455,12 @@ pub extern "C" fn _start() -> ! {
                 if unit.capabilities.queued_invalidation {
                     let _ = writeln!(
                         serial::SerialWriter,
-                        "[VT-d QI] unit {} register snapshot: IQH {:#x}, IQT {:#x}, IQA {:#x}; read-only, no hardware state changed",
+                        "[VT-d QI] unit {} register state: IQH {:#x}, IQT {:#x}, IQA {:#x}, QIES {}; runtime submission enabled only after coherent queue activation",
                         index,
                         unit.qi_hardware_head,
                         unit.qi_hardware_tail,
-                        unit.qi_hardware_address
+                        unit.qi_hardware_address,
+                        unit.global_status & (1 << 26) != 0
                     );
                 }
                 let _ = writeln!(
@@ -516,9 +525,18 @@ pub extern "C" fn _start() -> ! {
                 .take(summary.unit_count)
                 .filter(|unit| unit.capabilities.queued_invalidation)
                 .count();
+            let qi_active_units = summary
+                .units
+                .iter()
+                .take(summary.unit_count)
+                .filter(|unit| unit.global_status & (1 << 26) != 0)
+                .count();
             if qi_hardware_units > 0 {
-                let _ = serial::write_line(
-                    "[OK] VT-d QI activation preflight: QIES clear, IQH/IQT/IQA zero, no IQE/ITE faults; hardware untouched",
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "[OK] VT-d QI activation: {} of {} QI-capable unit(s) active; initial context/IOTLB invalidation batch completed",
+                    qi_active_units,
+                    qi_hardware_units
                 );
             }
             let qi_queues = summary
@@ -529,7 +547,7 @@ pub extern "C" fn _start() -> ! {
                 .count();
             let _ = writeln!(
                 serial::SerialWriter,
-                "[OK] VT-d QI queue storage: {} zeroed {}-entry queue(s), hardware not programmed",
+                "[OK] VT-d QI queue storage: {} zeroed {}-entry queue(s) pinned; units without cache-flush support remain inactive",
                 qi_queues,
                 summary
                     .units
@@ -543,13 +561,30 @@ pub extern "C" fn _start() -> ! {
                 .units
                 .iter()
                 .take(summary.unit_count)
-                .filter(|unit| unit.qi_descriptor_staging_verified)
+                .filter(|unit| {
+                    unit.qi_descriptor_staging_verified && unit.global_status & (1 << 26) != 0
+                })
                 .count();
             if staged_queues > 0 {
                 let _ = writeln!(
                     serial::SerialWriter,
-                    "[OK] VT-d QI descriptor staging: {} software queue(s), context and IOTLB descriptors staged and read back; IQT and hardware remain untouched",
+                    "[OK] VT-d QI descriptor staging: {} queue(s), context/IOTLB/wait descriptors submitted and completion-fenced",
                     staged_queues
+                );
+            }
+            if qi_active_units > 0 && endpoint_domains > 0 {
+                if vtd::runtime_dma_mapping_self_check() {
+                    let _ = serial::write_line(
+                        "[OK] VT-d runtime DMA mappings: read-only/write-only/read-write pages, domain IOTLB invalidation, unmap fence, and PMM release verified",
+                    );
+                } else {
+                    let _ = serial::write_line(
+                        "[ERROR] VT-d runtime DMA mapping self-check failed; all device contexts remain non-present and DMA remains denied",
+                    );
+                }
+            } else {
+                let _ = serial::write_line(
+                    "[INFO] VT-d runtime DMA mapping self-check skipped: no active coherent QI endpoint domain",
                 );
             }
         }
@@ -677,7 +712,35 @@ pub extern "C" fn _start() -> ! {
         "[OK] AHCI PCI matcher registered; SATA command I/O is enabled only after DMA validation",
     );
 
+    let mut bus_master_enabled_count = 0_usize;
+    let mut bus_master_domain_count = 0_usize;
     let pci_summary = pci::scan(|device| {
+        if device.command & (1 << 2) != 0 {
+            bus_master_enabled_count += 1;
+            match vtd::domain_for_pci_requester(device.address) {
+                Some((unit_index, domain_id)) => {
+                    bus_master_domain_count += 1;
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "[DMA INVENTORY] BME requester {:02x}:{:02x}.{} -> unit {}, DID {}; context non-present",
+                        device.address.bus,
+                        device.address.device,
+                        device.address.function,
+                        unit_index,
+                        domain_id
+                    );
+                }
+                None => {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "[WARN] DMA INVENTORY: BME requester {:02x}:{:02x}.{} has no unique DMAR domain; VT-d translation remains disabled and user DMA denied",
+                        device.address.bus,
+                        device.address.device,
+                        device.address.function
+                    );
+                }
+            }
+        }
         if ahci::is_ahci_device(&device) {
             match ahci::discover(&device) {
                 Ok(controller) => {
@@ -719,7 +782,28 @@ pub extern "C" fn _start() -> ! {
                                             "[WARN] AHCI BIOS ownership is active; port registers were not read",
                                         );
                                     } else if registers.ahci_enabled {
+                                        match vtd::domain_for_pci_requester(controller.pci_address)
+                                        {
+                                            Some((unit_index, domain_id)) => {
+                                                let _ = writeln!(
+                                                    serial::SerialWriter,
+                                                    "[OK] VT-d AHCI requester domain: {:02x}:{:02x}.{} -> unit {}, DID {}; context remains non-present",
+                                                    controller.pci_address.bus,
+                                                    controller.pci_address.device,
+                                                    controller.pci_address.function,
+                                                    unit_index,
+                                                    domain_id
+                                                );
+                                            }
+                                            None => {
+                                                let _ = serial::write_line(
+                                                    "[WARN] VT-d has no unique DMAR domain for AHCI requester; device DMA remains unisolated and user DMA denied",
+                                                );
+                                            }
+                                        }
                                         let mut initialized_sata_devices = 0_u32;
+                                        let mut qemu_test_controller = false;
+                                        let mut all_initialized_sata_devices_are_qemu_test = true;
                                         for port_index in 0..usize::from(registers.port_count) {
                                             if registers.implemented_ports & (1_u32 << port_index)
                                                 == 0
@@ -750,6 +834,10 @@ pub extern "C" fn _start() -> ! {
                                                     &port,
                                                 ) {
                                                     Ok(device_info) => {
+                                                        if !device_info.is_qemu_test_disk {
+                                                            all_initialized_sata_devices_are_qemu_test =
+                                                                false;
+                                                        }
                                                         match device_broker::bind_block_device(
                                                             controller.pci_address,
                                                             device_info.block_device_id,
@@ -824,6 +912,7 @@ pub extern "C" fn _start() -> ! {
                                                             && device_info.serial
                                                                 == *b"WESIKERNEL-TEST-DISK"
                                                         {
+                                                            qemu_test_controller = true;
                                                             match ahci::run_qemu_link_reset_self_test(
                                                                 &device_info,
                                                             ) {
@@ -901,6 +990,8 @@ pub extern "C" fn _start() -> ! {
                                                         }
                                                     }
                                                     Err(error) => {
+                                                        all_initialized_sata_devices_are_qemu_test =
+                                                            false;
                                                         let _ = writeln!(
                                                             serial::SerialWriter,
                                                             "[WARN] AHCI command engine or SATA initialization deferred safely: {:?}",
@@ -909,6 +1000,14 @@ pub extern "C" fn _start() -> ! {
                                                     }
                                                 }
                                             }
+                                        }
+                                        if qemu_test_controller
+                                            && all_initialized_sata_devices_are_qemu_test
+                                            && initialized_sata_devices >= 2
+                                        {
+                                            ahci::register_qemu_test_controller_for_late_quiesce(
+                                                controller,
+                                            );
                                         }
                                         if initialized_sata_devices >= 2 {
                                             let _ = writeln!(
@@ -980,6 +1079,12 @@ pub extern "C" fn _start() -> ! {
         pci_summary.display_controllers,
         pci_summary.bridges,
         pci_summary.drivers_bound
+    );
+    let _ = writeln!(
+        serial::SerialWriter,
+        "[DMA INVENTORY] {} PCI requester(s) currently have bus mastering enabled; {} have a unique prepared VT-d domain (all contexts remain non-present)",
+        bus_master_enabled_count,
+        bus_master_domain_count
     );
 
     if let Err(error) = apic::initialize(&apic_info, &apic_registers) {
@@ -1650,6 +1755,23 @@ pub extern "C" fn _start() -> ! {
     run_ring3_ipc_process_test();
     run_ring3_exception_isolation_test();
     run_ring3_ipc_blocking_test();
+
+    match ahci::quiesce_registered_qemu_test_controller() {
+        Ok(true) => {
+            let _ = serial::write_line(
+                "[OK] AHCI DMA quiesce: all port engines stopped, CI/SACT empty, PCI bus mastering disabled",
+            );
+        }
+        Ok(false) => {}
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: final AHCI DMA quiesce failed; DMA buffers remain pinned: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    }
     halt_forever()
 }
 
