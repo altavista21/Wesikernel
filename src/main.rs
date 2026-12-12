@@ -958,24 +958,9 @@ pub extern "C" fn _start() -> ! {
                                             && all_initialized_sata_devices_are_qemu_test
                                             && initialized_sata_devices >= 2
                                         {
-                                            match ahci::quiesce_controller_dma(
-                                                &controller,
-                                                &registers,
-                                                &window,
-                                            ) {
-                                                Ok(()) => {
-                                                    let _ = serial::write_line(
-                                                        "[OK] AHCI DMA quiesce: all port engines stopped, CI/SACT empty, PCI bus mastering disabled",
-                                                    );
-                                                }
-                                                Err(error) => {
-                                                    let _ = writeln!(
-                                                        serial::SerialWriter,
-                                                        "[WARN] AHCI DMA quiesce failed; DMA buffers remain pinned: {:?}",
-                                                        error
-                                                    );
-                                                }
-                                            }
+                                            ahci::register_qemu_test_controller_for_late_quiesce(
+                                                controller,
+                                            );
                                         }
                                         if initialized_sata_devices >= 2 {
                                             let _ = writeln!(
@@ -1717,6 +1702,23 @@ pub extern "C" fn _start() -> ! {
     run_ring3_ipc_process_test();
     run_ring3_exception_isolation_test();
     run_ring3_ipc_blocking_test();
+
+    match ahci::quiesce_registered_qemu_test_controller() {
+        Ok(true) => {
+            let _ = serial::write_line(
+                "[OK] AHCI DMA quiesce: all port engines stopped, CI/SACT empty, PCI bus mastering disabled",
+            );
+        }
+        Ok(false) => {}
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: final AHCI DMA quiesce failed; DMA buffers remain pinned: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    }
     halt_forever()
 }
 
