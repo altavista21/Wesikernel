@@ -111,6 +111,7 @@ static FAT32_VFS_OPS: FilesystemOps = FilesystemOps {
     read: vfs_read,
     write: vfs_write,
     stat: vfs_stat,
+    readdir: vfs_readdir,
 };
 
 /// Initializes a volume from a FAT32 boot sector at partition_lba.
@@ -673,6 +674,133 @@ fn vfs_write(
 ) -> Result<usize, VfsError> {
     volume_from_context(context).map_err(map_error)?;
     Err(VfsError::PermissionDenied)
+}
+
+fn short_name_to_bytes(raw: &[u8; 11], output: &mut [u8]) -> Result<usize, VfsError> {
+    let base_end = raw[..8].iter().rposition(|byte| *byte != b' ').map_or(0, |i| i + 1);
+    let ext_end = raw[8..].iter().rposition(|byte| *byte != b' ').map_or(0, |i| i + 1);
+    let needed = base_end + if ext_end > 0 { 1 + ext_end } else { 0 };
+    if needed > output.len() {
+        return Err(VfsError::PathTooLong);
+    }
+    output[..base_end].copy_from_slice(&raw[..base_end]);
+    if ext_end > 0 {
+        output[base_end] = b'.';
+        output[base_end + 1..needed].copy_from_slice(&raw[8..8 + ext_end]);
+    }
+    Ok(needed)
+}
+
+fn vfs_readdir(
+    context: usize,
+    path: &[u8],
+    wanted_index: usize,
+    name: &mut [u8],
+) -> Result<usize, VfsError> {
+    let volume = volume_from_context(context).map_err(map_error)?;
+    let (device, geometry) = volume.geometry().map_err(map_error)?;
+    let directory = resolve_path(device, &geometry, path).map_err(map_error)?;
+    if directory.attributes & 0x10 == 0 {
+        return Err(VfsError::InvalidHandle);
+    }
+    if directory.first_cluster < 2 {
+        return Err(VfsError::Io);
+    }
+
+    let mut cluster = directory.first_cluster;
+    let mut traversed = 0_u32;
+    let mut found_index = 0_usize;
+    let mut lfn_units = [0xffff_u16; 260];
+    let mut lfn_expected = 0_u8;
+    let mut lfn_checksum_value = 0_u8;
+    let mut lfn_valid = false;
+
+    loop {
+        let first_lba = cluster_lba(&geometry, cluster).map_err(map_error)?;
+        for sector_index in 0..u64::from(geometry.sectors_per_cluster) {
+            let mut sector = [0_u8; SECTOR_SIZE];
+            read_sector(device, first_lba + sector_index, &mut sector).map_err(map_error)?;
+            for offset in (0..SECTOR_SIZE).step_by(32) {
+                let entry = &sector[offset..offset + 32];
+                if entry[0] == 0 {
+                    return Ok(0);
+                }
+                if entry[0] == 0xe5 {
+                    lfn_expected = 0;
+                    lfn_valid = false;
+                    continue;
+                }
+                if entry[11] == 0x0f {
+                    let ordinal = entry[0] & 0x1f;
+                    let is_last = entry[0] & 0x40 != 0;
+                    if entry[12] != 0 || entry[26] != 0 || ordinal == 0 || ordinal > 20 {
+                        lfn_expected = 0;
+                        lfn_valid = false;
+                        continue;
+                    }
+                    if is_last {
+                        lfn_units.fill(0xffff);
+                        lfn_expected = ordinal;
+                        lfn_checksum_value = entry[13];
+                        lfn_valid = true;
+                    }
+                    if !lfn_valid || ordinal != lfn_expected || entry[13] != lfn_checksum_value {
+                        lfn_expected = 0;
+                        lfn_valid = false;
+                        continue;
+                    }
+                    let base = usize::from(ordinal - 1) * 13;
+                    let positions = [1_usize, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
+                    for (slot, position) in positions.iter().copied().enumerate() {
+                        lfn_units[base + slot] =
+                            u16::from_le_bytes([entry[position], entry[position + 1]]);
+                    }
+                    lfn_expected -= 1;
+                    continue;
+                }
+
+                let lfn_match = lfn_valid
+                    && lfn_expected == 0
+                    && lfn_checksum(&entry[..11]) == lfn_checksum_value;
+                lfn_expected = 0;
+                lfn_valid = false;
+                if entry[11] & 0x08 != 0 || entry[0] == b'.' {
+                    continue;
+                }
+                if found_index != wanted_index {
+                    found_index += 1;
+                    continue;
+                }
+
+                if lfn_match {
+                    let mut length = 0_usize;
+                    for unit in lfn_units.iter().copied() {
+                        if unit == 0 || unit == 0xffff {
+                            break;
+                        }
+                        if unit > 0x7f || length >= name.len() {
+                            return Err(VfsError::PathTooLong);
+                        }
+                        name[length] = unit as u8;
+                        length += 1;
+                    }
+                    return Ok(length);
+                }
+
+                let mut short = [0_u8; 11];
+                short.copy_from_slice(&entry[..11]);
+                return short_name_to_bytes(&short, name);
+            }
+        }
+        traversed += 1;
+        if traversed > geometry.cluster_count {
+            return Err(VfsError::Io);
+        }
+        match next_cluster(device, &geometry, cluster).map_err(map_error)? {
+            Some(next) => cluster = next,
+            None => return Ok(0),
+        }
+    }
 }
 
 fn vfs_stat(context: usize, path: &[u8]) -> Result<Metadata, VfsError> {
