@@ -756,6 +756,7 @@ pub extern "C" fn _start() -> ! {
                                     } else if registers.ahci_enabled {
                                         let mut initialized_sata_devices = 0_u32;
                                         let mut qemu_test_controller = false;
+                                        let mut all_initialized_sata_devices_are_qemu_test = true;
                                         for port_index in 0..usize::from(registers.port_count) {
                                             if registers.implemented_ports & (1_u32 << port_index)
                                                 == 0
@@ -786,6 +787,10 @@ pub extern "C" fn _start() -> ! {
                                                     &port,
                                                 ) {
                                                     Ok(device_info) => {
+                                                        if !device_info.is_qemu_test_disk {
+                                                            all_initialized_sata_devices_are_qemu_test =
+                                                                false;
+                                                        }
                                                         match device_broker::bind_block_device(
                                                             controller.pci_address,
                                                             device_info.block_device_id,
@@ -938,6 +943,8 @@ pub extern "C" fn _start() -> ! {
                                                         }
                                                     }
                                                     Err(error) => {
+                                                        all_initialized_sata_devices_are_qemu_test =
+                                                            false;
                                                         let _ = writeln!(
                                                             serial::SerialWriter,
                                                             "[WARN] AHCI command engine or SATA initialization deferred safely: {:?}",
@@ -947,7 +954,10 @@ pub extern "C" fn _start() -> ! {
                                                 }
                                             }
                                         }
-                                        if qemu_test_controller {
+                                        if qemu_test_controller
+                                            && all_initialized_sata_devices_are_qemu_test
+                                            && initialized_sata_devices >= 2
+                                        {
                                             match ahci::quiesce_controller_dma(
                                                 &controller,
                                                 &registers,
