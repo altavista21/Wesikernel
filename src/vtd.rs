@@ -317,7 +317,8 @@ pub fn initialize(
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         VTD_ROOT_TABLES[index].store(unit.root_table_physical, Ordering::Release);
         VTD_UNIT_VIRTUAL_BASES[index].store(unit.virtual_base, Ordering::Release);
-        VTD_DOMAIN_CAPACITIES[index].store(u64::from(unit.capabilities.domain_count), Ordering::Release);
+        VTD_DOMAIN_CAPACITIES[index]
+            .store(u64::from(unit.capabilities.domain_count), Ordering::Release);
         VTD_HOST_ADDRESS_WIDTHS[index].store(u64::from(dmar.host_address_width), Ordering::Release);
         VTD_SECOND_LEVEL_ADDRESS_WIDTHS[index].store(u64::from(unit.second_level_aw), Ordering::Release);
         VTD_QI_COMPLETION_PAGES[index].store(unit.qi_completion_physical, Ordering::Release);
@@ -789,10 +790,7 @@ fn recover_qi_unit(register_base: u64) -> Result<(), VtdError> {
 /// Submits a domain-scoped IOTLB invalidation and waits for the hardware fence.
 /// The caller must keep the domain's device context non-present or quiesce the
 /// device before using this as part of an unmap/reclamation sequence.
-fn submit_domain_iotlb_invalidation(
-    unit_index: usize,
-    domain_id: u16,
-) -> Result<(), VtdError> {
+fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result<(), VtdError> {
     const GSTS_QI_ENABLE_STATUS: u32 = 1 << 26;
     const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
     const SUBMISSION_TIMEOUT_ITERATIONS: usize = 1_000_000;
@@ -883,11 +881,8 @@ fn submit_domain_iotlb_invalidation(
         return Err(VtdError::InvalidQiDescriptor);
     }
 
-    let published_tail = validate_qi_batch_tail_transition(
-        hardware_head,
-        current_tail,
-        descriptors.len(),
-    )?;
+    let published_tail =
+        validate_qi_batch_tail_transition(hardware_head, current_tail, descriptors.len())?;
     core::sync::atomic::fence(Ordering::SeqCst);
     write_u64(register_base + REGISTER_QI_TAIL, published_tail);
     if read_u64(register_base + REGISTER_QI_TAIL) != published_tail {
