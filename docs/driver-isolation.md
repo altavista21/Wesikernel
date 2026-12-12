@@ -50,7 +50,7 @@ The broker registers bounded PCI identity records, binds initialized AHCI block 
 ### DRI-4: Isolated DMA
 
 - **DMAR discovery:** ACPI DMAR parsing validates checksums, host physical-address width, reserved fields, DRHD units, RMRR ranges, and bounded PCI device scopes. Endpoint and sub-hierarchy paths are resolved through validated PCI bridge topology. RMRR metadata is parsed, but full RMRR enforcement/identity mapping is still a prerequisite for enabling translation.
-- **Requester domains:** Each resolvable endpoint receives a bounded per-unit domain ID. Root/context tables and second-level roots are allocated and verified. Device context entries deliberately remain non-present.
+- **Requester domains:** Each resolvable endpoint receives a bounded per-unit domain ID. Root/context tables and second-level roots are allocated and verified. The pinned root-table physical address is now programmed into each VT-d unit and SRTP/RTPS completion is checked before QI activation. Device context entries deliberately remain non-present; this is root-table installation, not DMA translation enablement.
 - **Second-level page tables:** The kernel builds bounded 4-KiB page-table paths and encodes independent read/write permissions with execute disabled. A 256-entry mapping registry rejects physical-frame aliases and records each mapping's unit, domain, and IOVA.
 - **PMM ownership:** Allocated frames can be pinned. Pinned frames cannot be freed or reserved. VT-d root/context pages, second-level table pages, QI queue/completion pages, and AHCI command/data pages are pinned while hardware may reference them. A staged map requires a caller-owned pinned frame. After a successful unmap and IOTLB completion fence, the frame remains pinned; its owner releases the pin only after every other reference has ended.
 - **Queued invalidation activation:** QI is enabled after checking firmware state, capabilities, queue alignment, fault status, and descriptor memory. Coherent units use normal memory ordering; non-coherent units require CPU CLFLUSH support and explicit queue writeback/completion-line invalidation. Only GCMD.QIE is set. TES and IRES are not enabled. Queue and completion pages are pinned before QI activation and retained for the active engine lifetime. Units without a supported cache-maintenance path remain disabled.
@@ -60,7 +60,18 @@ The broker registers bounded PCI identity records, binds initialized AHCI block 
 - **Runtime QI submission:** A serialized bounded submission path reads IQH/IQT, stages a domain-scoped IOTLB invalidation plus a status-write/fence descriptor, publishes IQT, and waits for a unique completion value. It checks QI fault bits and final head/tail positions. Timeout or mismatch disables QI best-effort and leaves mapping frames pinned.
 - **Runtime mapping validation:** QEMU exercises read-only, write-only, and read/write 4-KiB mappings, domain IOTLB invalidation, unmapping, completion fencing, and PMM release. The QEMU smoke script requires this marker when a coherent QI endpoint domain is available.
 - **Important safety boundary:** Runtime mapping tests operate on non-present device contexts. They validate software page permissions and the live QI submission/completion path, but they do not authorize a device to DMA. VT-d translation remains disabled and AHCI bus mastering remains under the kernel's existing path.
-- **Still incomplete:** RMRR identity mapping and enforcement on firmware tables that actually contain reserved regions (the QEMU test machine reports zero RMRR regions); inventory and domain assignment for every DMA-capable requester; safe Present-context activation and global translation enablement with rollback; a quiesce-token-gated live-domain unmap that proves in-flight DMA drain under timeout/fault; and validation on physical IOMMU hardware. User DMA must remain denied until these are implemented and validated.
+- **DRI-4 master checklist (single source of truth):**
+  - [x] Runtime QI submission, completion fencing, timeout handling, and best-effort recovery.
+  - [x] Staged per-page DMA mappings, permission checks, physical-alias rejection, PMM pinning, and inactive-context unmap validation.
+  - [x] Root/context and second-level table allocation, ownership verification, root-table installation (RTPS acknowledgement), and QI activation.
+  - [ ] RMRR identity mapping/enforcement validated on firmware that actually exposes RMRR regions; current QEMU reports zero RMRR regions.
+  - [ ] Complete requester inventory/domain assignment, including unresolved PCI functions and all applicable DRHD include-all coverage.
+  - [ ] Present-context activation with context-cache invalidation and safe publication ordering.
+  - [ ] Global VT-d translation enablement (TES) with bounded completion checks and fail-closed rollback.
+  - [ ] Quiesce-token-gated live-domain teardown that proves device DMA drain before clearing mappings or releasing frames.
+  - [ ] Adversarial failure/timeout/rollback tests and validation on physical IOMMU hardware.
+
+  The checked items above describe software implementation and QEMU coverage only; they do not prove hardware DMA isolation. User DMA must remain denied until every unchecked safety gate is implemented and validated.
 
 ### DRI-5: AHCI migration
 Expose a narrow block-device protocol to a user-mode AHCI service only after DRI-1 through DRI-4 are complete. Keep controller reset, command-memory ownership, DMA pinning, timeout recovery, and teardown protected by the broker. Retain the current kernel AHCI path as a fallback during bring-up.
