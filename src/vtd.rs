@@ -609,9 +609,7 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
         if unit.qi_queue_physical == 0 {
             continue;
         }
-        if !unit.capabilities.coherent
-            && CPU_CACHE_LINE_SIZE.load(Ordering::Acquire) == 0
-        {
+        if !unit.capabilities.coherent && CPU_CACHE_LINE_SIZE.load(Ordering::Acquire) == 0 {
             let _ = writeln!(
                 crate::serial::EmergencyWriter,
                 "[WARN] VT-d unit {} QI activation skipped: non-coherent queue memory and CPU cache flush support unavailable; DMA translation remains disabled",
@@ -744,11 +742,8 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             // SAFETY: The completion page is pinned and hardware-owned for this
             // published wait descriptor; volatile read observes its status write.
             if !unit.capabilities.coherent
-                && flush_cache_range(
-                    completion_virtual as u64,
-                    core::mem::size_of::<u32>(),
-                )
-                .is_err()
+                && flush_cache_range(completion_virtual as u64, core::mem::size_of::<u32>())
+                    .is_err()
             {
                 let _ = recover_qi_unit(unit.virtual_base);
                 return Err(VtdError::QiHardwareBusy);
@@ -896,10 +891,7 @@ fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result
         core::sync::atomic::fence(Ordering::Release);
     }
     if !coherent {
-        flush_cache_range(
-            completion_virtual as u64,
-            core::mem::size_of::<u32>(),
-        )?;
+        flush_cache_range(completion_virtual as u64, core::mem::size_of::<u32>())?;
     }
 
     let iotlb = encode_iotlb_invalidation(Some(domain_id), domain_capacity as u32)?;
@@ -942,11 +934,8 @@ fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result
             // SAFETY: The hardware completion descriptor owns this word until
             // it writes the unique completion value for this submission.
             if !coherent
-                && flush_cache_range(
-                    completion_virtual as u64,
-                    core::mem::size_of::<u32>(),
-                )
-                .is_err()
+                && flush_cache_range(completion_virtual as u64, core::mem::size_of::<u32>())
+                    .is_err()
             {
                 return pending_data;
             }
