@@ -712,7 +712,35 @@ pub extern "C" fn _start() -> ! {
         "[OK] AHCI PCI matcher registered; SATA command I/O is enabled only after DMA validation",
     );
 
+    let mut bus_master_enabled_count = 0_usize;
+    let mut bus_master_domain_count = 0_usize;
     let pci_summary = pci::scan(|device| {
+        if device.command & (1 << 2) != 0 {
+            bus_master_enabled_count += 1;
+            match vtd::domain_for_pci_requester(device.address) {
+                Some((unit_index, domain_id)) => {
+                    bus_master_domain_count += 1;
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "[DMA INVENTORY] BME requester {:02x}:{:02x}.{} -> unit {}, DID {}; context non-present",
+                        device.address.bus,
+                        device.address.device,
+                        device.address.function,
+                        unit_index,
+                        domain_id
+                    );
+                }
+                None => {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "[WARN] DMA INVENTORY: BME requester {:02x}:{:02x}.{} has no unique DMAR domain; VT-d translation remains disabled and user DMA denied",
+                        device.address.bus,
+                        device.address.device,
+                        device.address.function
+                    );
+                }
+            }
+        }
         if ahci::is_ahci_device(&device) {
             match ahci::discover(&device) {
                 Ok(controller) => {
@@ -1051,6 +1079,12 @@ pub extern "C" fn _start() -> ! {
         pci_summary.display_controllers,
         pci_summary.bridges,
         pci_summary.drivers_bound
+    );
+    let _ = writeln!(
+        serial::SerialWriter,
+        "[DMA INVENTORY] {} PCI requester(s) currently have bus mastering enabled; {} have a unique prepared VT-d domain (all contexts remain non-present)",
+        bus_master_enabled_count,
+        bus_master_domain_count
     );
 
     if let Err(error) = apic::initialize(&apic_info, &apic_registers) {
