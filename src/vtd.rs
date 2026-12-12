@@ -1182,6 +1182,10 @@ fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result
         let queue_physical = crate::pmm::allocate_zeroed_frame_below(address_limit)
             .map_err(VtdError::Pmm)?
             .ok_or(VtdError::TableAllocation)?;
+        if let Err(error) = crate::pmm::pin_frame(queue_physical) {
+            let _ = release_vtd_frame(queue_physical);
+            return Err(VtdError::Pmm(error));
+        }
         if let Err(error) = validate_qi_queue_address(queue_physical, address_width) {
             let _ = release_vtd_frame(queue_physical);
             return Err(error);
@@ -1198,6 +1202,11 @@ fn prepare_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Result
                 return Err(VtdError::Pmm(error));
             }
         };
+        if let Err(error) = crate::pmm::pin_frame(completion_physical) {
+            let _ = release_vtd_frame(completion_physical);
+            let _ = release_vtd_frame(queue_physical);
+            return Err(VtdError::Pmm(error));
+        }
         if let Err(error) = validate_qi_queue_address(completion_physical, address_width) {
             let _ = release_vtd_frame(completion_physical);
             let _ = release_vtd_frame(queue_physical);
@@ -1538,6 +1547,19 @@ fn ensure_second_level_path(
                 return Err(VtdError::Pmm(error));
             }
         };
+        if let Err(error) = crate::pmm::pin_frame(child) {
+            let _ = release_vtd_frame(child);
+            rollback_second_level_path(
+                unit_index,
+                domain_index,
+                &new_pages,
+                new_page_count,
+                &parent_pages,
+                &parent_indices,
+                published_count,
+            );
+            return Err(VtdError::Pmm(error));
+        }
         if child == 0 || child & PAGE_MASK != 0 || child >= physical_limit {
             let _ = release_vtd_frame(child);
             rollback_second_level_path(
@@ -2401,6 +2423,10 @@ fn prepare_second_level_root(
     let physical = crate::pmm::allocate_zeroed_frame_below(physical_limit)
         .map_err(VtdError::Pmm)?
         .ok_or(VtdError::TableAllocation)?;
+    if let Err(error) = crate::pmm::pin_frame(physical) {
+        let _ = release_vtd_frame(physical);
+        return Err(VtdError::Pmm(error));
+    }
     if physical == 0 || physical & PAGE_MASK != 0 || physical >= physical_limit {
         let _ = release_vtd_frame(physical);
         return Err(VtdError::TableAddressWidth);
@@ -3394,6 +3420,10 @@ fn prepare_translation_tables(
         let root = crate::pmm::allocate_zeroed_frame_below(address_limit)
             .map_err(VtdError::Pmm)?
             .ok_or(VtdError::TableAllocation)?;
+        if let Err(error) = crate::pmm::pin_frame(root) {
+            let _ = release_vtd_frame(root);
+            return Err(VtdError::Pmm(error));
+        }
         summary.units[unit_index].root_table_physical = root;
 
         let root_virtual =
@@ -3404,6 +3434,10 @@ fn prepare_translation_tables(
             let context = crate::pmm::allocate_zeroed_frame_below(address_limit)
                 .map_err(VtdError::Pmm)?
                 .ok_or(VtdError::TableAllocation)?;
+            if let Err(error) = crate::pmm::pin_frame(context) {
+                let _ = release_vtd_frame(context);
+                return Err(VtdError::Pmm(error));
+            }
             VTD_CONTEXT_TABLES[unit_index][bus].store(context, Ordering::Relaxed);
             summary.units[unit_index].context_table_count += 1;
 
