@@ -4276,6 +4276,10 @@ pub fn self_check() -> bool {
 
     let mut nested_scope = downstream_scope;
     nested_scope.path_count = 2;
+    nested_scope.path[1] = crate::acpi::DmarPciPath {
+        device: 2,
+        function: 0,
+    };
     let nested_bridge_outside_parent = resolve_device_scope_requesters_with(
         &nested_scope,
         |address, offset| match (address.bus, address.device, address.function, offset) {
