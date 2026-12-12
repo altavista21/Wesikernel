@@ -163,6 +163,7 @@ required_markers=(
     "[OK] AHCI block read: LBA 0"
     "[OK] AHCI multi-sector block I/O: LBA"
     "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified"
+    "[OK] AHCI DMA quiesce: all port engines stopped, CI/SACT empty, PCI bus mastering disabled"
 )
 
 for marker in "${required_markers[@]}"; do
