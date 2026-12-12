@@ -710,9 +710,10 @@ pub fn register_qemu_test_controller_for_late_quiesce(controller: AhciController
 
 /// Quiesces the registered QEMU test controller after all disk I/O tests.
 /// Returns false when no QEMU test controller was registered.
-pub fn quiesce_registered_qemu_test_controller() -> Result<bool, AhciError> {
+pub fn quiesce_registered_qemu_test_controller(
+) -> Result<Option<AhciQuiesceToken>, AhciError> {
     if !AHCI_QEMU_TEST_QUIESCE_PENDING.swap(false, Ordering::AcqRel) {
-        return Ok(false);
+        return Ok(None);
     }
 
     let packed = AHCI_QEMU_TEST_CONTROLLER_BDF.load(Ordering::Acquire);
@@ -737,8 +738,8 @@ pub fn quiesce_registered_qemu_test_controller() -> Result<bool, AhciError> {
         length: AHCI_REGISTER_WINDOW_SIZE,
     };
     let registers = read_registers(&window)?;
-    let _proof = quiesce_controller_dma(&controller, &registers, &window)?;
-    Ok(true)
+    let proof = quiesce_controller_dma(&controller, &registers, &window)?;
+    Ok(Some(proof))
 }
 
 /// Stops every implemented AHCI port and disables PCI bus mastering.
