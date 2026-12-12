@@ -2240,11 +2240,7 @@ pub fn stage_dma_page_mapping(
 
     if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
         if let Err(error) = flush_cache_range(leaf as u64, core::mem::size_of::<u64>()) {
-            rollback_unpublished_dma_mapping(
-                unit_index,
-                leaf,
-                registry_slot,
-            )?;
+            rollback_unpublished_dma_mapping(unit_index, leaf, registry_slot)?;
             return Err(error);
         }
     }
