@@ -1309,6 +1309,30 @@ pub extern "C" fn _start() -> ! {
         }
     };
 
+    if let Err(error) = capability::adversarial_self_check(task_a_id, task_b_id) {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: DRI-6 capability adversarial self-check: {:?}",
+            error
+        );
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] DRI-6 capability adversarial checks: 32 forged-generation variants, owner/object spoofing, and 32 stale-generation reuse cycles rejected",
+    );
+
+    if let Err(error) = ipc::adversarial_endpoint_self_check(task_a_id, task_b_id) {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: DRI-6 endpoint adversarial self-check: {:?}",
+            error
+        );
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] DRI-6 endpoint adversarial checks: generation exhaustion, forged IDs, owner spoofing, stale IDs, and 32 endpoint reuse cycles verified",
+    );
+
     let ap_tasks: [fn(); 3] = [
         scheduler_test_task_ap1,
         scheduler_test_task_ap2,

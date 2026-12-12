@@ -389,6 +389,23 @@ fn block_dispatch_self_check(owner: TaskId) -> Result<(), BrokerError> {
         return Err(error);
     }
 
+    // Reject a request whose LBA range overflows before reaching the block layer.
+    let overflow_request = encode_block_request(1, handle, u64::MAX, info.sector_size);
+    if dispatch_block_request(owner, &overflow_request, &mut buffer[..length])
+        != Err(BrokerError::InvalidTransfer)
+    {
+        let _ = capability::revoke(owner, handle);
+        return Err(BrokerError::InvalidTransfer);
+    }
+
+    // The protocol length must match the kernel-owned staging buffer exactly.
+    if dispatch_block_request(owner, &request, &mut buffer[..length - 1])
+        != Err(BrokerError::InvalidTransfer)
+    {
+        let _ = capability::revoke(owner, handle);
+        return Err(BrokerError::InvalidTransfer);
+    }
+
     let write_request = encode_block_request(2, handle, 0, info.sector_size);
     match dispatch_block_request(owner, &write_request, &mut buffer[..length]) {
         Err(BrokerError::Capability(CapabilityError::InsufficientRights)) => {}
@@ -402,6 +419,11 @@ fn block_dispatch_self_check(owner: TaskId) -> Result<(), BrokerError> {
         }
     }
     capability::revoke(owner, handle).map_err(BrokerError::Capability)?;
+    if dispatch_block_request(owner, &request, &mut buffer[..length])
+        != Err(BrokerError::Capability(CapabilityError::InvalidHandle))
+    {
+        return Err(BrokerError::SelfCheckRevocation);
+    }
     Ok(())
 }
 

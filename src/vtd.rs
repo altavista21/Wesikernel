@@ -675,7 +675,6 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
         let completion_virtual =
             crate::hhdm::physical_range_to_virtual(unit.qi_completion_physical, PAGE_SIZE)
                 .map_err(VtdError::Hhdm)? as *const u32;
-        let mut completion = QI_COMPLETION_STATUS_PENDING;
         let mut completed = false;
         for _ in 0..QI_SUBMISSION_TIMEOUT_ITERATIONS {
             let current_faults = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
@@ -685,7 +684,7 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             }
             // SAFETY: The completion page is pinned and hardware-owned for this
             // published wait descriptor; volatile read observes its status write.
-            completion = unsafe { ptr::read_volatile(completion_virtual) };
+            let completion = unsafe { ptr::read_volatile(completion_virtual) };
             if completion == QI_COMPLETION_STATUS_DATA {
                 completed = true;
                 break;

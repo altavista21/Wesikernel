@@ -141,6 +141,8 @@ required_markers=(
     "[OK] IRQ0 delivery self-check:"
     "[OK] LAPIC periodic timer self-check:"
     "[OK] SMP AP startup self-check: 4/4 CPUs online"
+    "[OK] DRI-6 capability adversarial checks: 32 forged-generation variants, owner/object spoofing, and 32 stale-generation reuse cycles rejected"
+    "[OK] DRI-6 endpoint adversarial checks: generation exhaustion, forged IDs, owner spoofing, stale IDs, and 32 endpoint reuse cycles verified"
     "[OK] per-CPU run queues: 4 queues, FIFO and capacity verified"
     "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed"
     "[OK] driver capability table: owner, rights, generation, revocation verified"
