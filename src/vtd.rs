@@ -3468,7 +3468,10 @@ fn encode_root_entry(context_table_physical: u64) -> Result<u64, VtdError> {
 /// Verifies all 256 root pointers and confirms every device context is absent.
 fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
-        if unit.root_table_physical == 0 || unit.context_table_count != 256 {
+        if unit.root_table_physical == 0
+            || unit.context_table_count != 256
+            || !crate::pmm::is_frame_pinned(unit.root_table_physical).map_err(VtdError::Pmm)?
+        {
             return Err(VtdError::TableAllocation);
         }
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
@@ -3495,7 +3498,10 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
             }
             for page in owned_pages {
                 let physical = page.load(Ordering::Acquire);
-                if physical != 0 && (physical & PAGE_MASK != 0 || physical == 0) {
+                if physical != 0
+                    && (physical & PAGE_MASK != 0
+                        || !crate::pmm::is_frame_pinned(physical).map_err(VtdError::Pmm)?)
+                {
                     return Err(VtdError::TableAllocation);
                 }
             }
@@ -3514,6 +3520,9 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
 
         for bus in 0..256_usize {
             let context_physical = VTD_CONTEXT_TABLES[unit_index][bus].load(Ordering::Acquire);
+            if !crate::pmm::is_frame_pinned(context_physical).map_err(VtdError::Pmm)? {
+                return Err(VtdError::TableAllocation);
+            }
             let expected = encode_root_entry(context_physical)?;
             // SAFETY: Root and context pages are exclusively owned by this VT-d unit.
             let (root_entry, root_high) = unsafe {
@@ -3559,6 +3568,9 @@ fn verify_translation_tables(summary: &VtdSummary) -> Result<(), VtdError> {
                 || validate_qi_queue_address(queue, 52).is_err()
                 || unit.qi_completion_physical == 0
                 || validate_qi_queue_address(unit.qi_completion_physical, 52).is_err()
+                || !crate::pmm::is_frame_pinned(queue).map_err(VtdError::Pmm)?
+                || !crate::pmm::is_frame_pinned(unit.qi_completion_physical)
+                    .map_err(VtdError::Pmm)?
             {
                 return Err(VtdError::TableAllocation);
             }
