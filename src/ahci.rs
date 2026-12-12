@@ -1231,7 +1231,6 @@ pub fn initialize_sata_device(
     initialization
 }
 
-
 /// Keeps DMA frames pinned and prevents retries after a partially failed
 /// initialization. Bus mastering is disabled only after the port engines
 /// stop and both outstanding-command masks are observed clear.
