@@ -2262,7 +2262,37 @@ pub fn remove_dma_page_mapping_after_quiesce(
     )
 }
 
+/// Consumes an AHCI hardware-quiescence proof and invalidates its requester
+/// context and domain IOTLB before the caller may retire any associated DMA state.
+/// This operation does not enable translation or release DMA frames.
+pub fn revoke_requester_context_after_quiesce(
+    token: &crate::ahci::AhciQuiesceToken,
+) -> Result<(), VtdError> {
+    let _guard = DmaMappingGuard::acquire();
+    if !token.is_still_quiesced() {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    let address = token.requester();
+    let (unit_index, domain_id) =
+        domain_for_pci_requester(address).ok_or(VtdError::DmaDomainUnavailable)?;
+    revoke_requester_context_locked(token, unit_index, domain_id)
+}
+
 fn revoke_requester_context_after_quiesce(
+    token: &crate::ahci::AhciQuiesceToken,
+    unit_index: usize,
+    domain_id: u16,
+) -> Result<(), VtdError> {
+    let _guard = DmaMappingGuard::acquire();
+    if !token.is_still_quiesced()
+        || domain_for_pci_requester(token.requester()) != Some((unit_index, domain_id))
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    revoke_requester_context_locked(token, unit_index, domain_id)
+}
+
+fn revoke_requester_context_locked(
     token: &crate::ahci::AhciQuiesceToken,
     unit_index: usize,
     domain_id: u16,
