@@ -408,14 +408,48 @@ struct DirectoryEntry {
     size: u32,
 }
 
+fn lfn_checksum(short_name: &[u8]) -> u8 {
+    short_name.iter().fold(0_u8, |sum, byte| {
+        sum.rotate_right(1).wrapping_add(*byte)
+    })
+}
+
+fn lfn_matches(units: &[u16; 260], wanted: &[u8]) -> bool {
+    if wanted.is_empty() {
+        return false;
+    }
+    let mut index = 0_usize;
+    while index < units.len() {
+        let unit = units[index];
+        if unit == 0 {
+            return index == wanted.len();
+        }
+        if unit == 0xffff || unit > 0x7f {
+            return false;
+        }
+        if index >= wanted.len()
+            || (unit as u8).to_ascii_lowercase() != wanted[index].to_ascii_lowercase()
+        {
+            return false;
+        }
+        index += 1;
+    }
+    index == wanted.len()
+}
+
 fn find_entry(
     device: u32,
     geometry: &Geometry,
     directory_cluster: u32,
-    wanted: &[u8; 11],
+    wanted: &[u8],
 ) -> Result<DirectoryEntry, Fat32Error> {
     let mut cluster = directory_cluster;
     let mut traversed = 0_u32;
+    let mut lfn_units = [0xffff_u16; 260];
+    let mut lfn_expected = 0_u8;
+    let mut lfn_checksum_value = 0_u8;
+    let mut lfn_valid = false;
+
     loop {
         let first_lba = cluster_lba(geometry, cluster)?;
         for sector_index in 0..u64::from(geometry.sectors_per_cluster) {
@@ -426,10 +460,65 @@ fn find_entry(
                 if entry[0] == 0 {
                     return Err(Fat32Error::NotFound);
                 }
-                if entry[0] == 0xe5 || entry[11] == 0x0f || entry[11] & 0x08 != 0 {
+                if entry[0] == 0xe5 {
+                    lfn_expected = 0;
+                    lfn_valid = false;
                     continue;
                 }
-                if &entry[..11] == wanted {
+                if entry[11] == 0x0f {
+                    let ordinal = entry[0] & 0x1f;
+                    let is_last = entry[0] & 0x40 != 0;
+                    if entry[12] != 0
+                        || entry[26] != 0
+                        || ordinal == 0
+                        || ordinal > 20
+                    {
+                        lfn_expected = 0;
+                        lfn_valid = false;
+                        continue;
+                    }
+                    if is_last {
+                        lfn_units.fill(0xffff);
+                        lfn_expected = ordinal;
+                        lfn_checksum_value = entry[13];
+                        lfn_valid = true;
+                    }
+                    if !lfn_valid
+                        || ordinal != lfn_expected
+                        || entry[13] != lfn_checksum_value
+                    {
+                        lfn_expected = 0;
+                        lfn_valid = false;
+                        continue;
+                    }
+                    let base = usize::from(ordinal - 1) * 13;
+                    let positions = [
+                        1_usize, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30,
+                    ];
+                    for (slot, position) in positions.iter().copied().enumerate() {
+                        lfn_units[base + slot] =
+                            u16::from_le_bytes([entry[position], entry[position + 1]]);
+                    }
+                    lfn_expected -= 1;
+                    continue;
+                }
+
+                if entry[11] & 0x08 != 0 {
+                    lfn_expected = 0;
+                    lfn_valid = false;
+                    continue;
+                }
+
+                let short_match = short_name(wanted)
+                    .is_ok_and(|name| &entry[..11] == name.as_slice());
+                let long_match = lfn_valid
+                    && lfn_expected == 0
+                    && lfn_checksum(&entry[..11]) == lfn_checksum_value
+                    && lfn_matches(&lfn_units, wanted);
+                lfn_expected = 0;
+                lfn_valid = false;
+
+                if short_match || long_match {
                     let high = u32::from(u16::from_le_bytes([entry[20], entry[21]]));
                     let low = u32::from(u16::from_le_bytes([entry[26], entry[27]]));
                     return Ok(DirectoryEntry {
@@ -450,7 +539,6 @@ fn find_entry(
         }
     }
 }
-
 fn resolve_path(
     device: u32,
     geometry: &Geometry,
@@ -467,8 +555,7 @@ fn resolve_path(
 
     let mut components = path.split(|byte| *byte == b'/').peekable();
     while let Some(component) = components.next() {
-        let name = short_name(component)?;
-        let entry = find_entry(device, geometry, current_cluster, &name)?;
+        let entry = find_entry(device, geometry, current_cluster, component)?;
         if components.peek().is_some() {
             if entry.attributes & 0x10 == 0 {
                 return Err(Fat32Error::NotDirectory);
