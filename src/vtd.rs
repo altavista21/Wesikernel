@@ -326,6 +326,7 @@ pub fn initialize(
             read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS) & (1 << 26) != 0,
             Ordering::Release,
         );
+        VTD_UNIT_COHERENT[index].store(unit.capabilities.coherent, Ordering::Release);
     }
     VTD_INITIALIZED.store(true, Ordering::Release);
     Ok(Some(summary))
@@ -1158,7 +1159,7 @@ fn validate_qi_submission_preconditions(
     const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
 
     if !capabilities.queued_invalidation
-        || !capabilities.coherent
+        || (!capabilities.coherent && CPU_CACHE_LINE_SIZE.load(Ordering::Acquire) == 0)
         || global_status & GSTS_QI_ENABLE_STATUS != 0
         || fault_status & FSTS_QI_ERROR != 0
         || hardware_head != 0
