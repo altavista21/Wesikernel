@@ -171,6 +171,7 @@ fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'s
         b"/fat32/docs/inside.txt",
         b"Wesikernel FAT32 nested-directory test\n",
     )?;
+    verify_fat32_multicluster_file(b"/fat32/MULTI.BIN")?;
 
     if vfs::stat(b"/fat32/missing.txt") != Err(vfs::VfsError::NotFound) {
         return Err("FAT32 missing path did not return NotFound");
@@ -195,6 +196,25 @@ fn verify_fat32_file(path: &[u8], expected: &[u8]) -> Result<(), &'static str> {
     file.close().map_err(|_| "FAT32 file close failed")?;
     if &contents[..length] != expected {
         return Err("FAT32 file contents mismatch");
+    }
+    Ok(())
+}
+
+fn verify_fat32_multicluster_file(path: &[u8]) -> Result<(), &'static str> {
+    let metadata = vfs::stat(path).map_err(|_| "FAT32 multi-cluster stat failed")?;
+    if metadata.size != 16_384 {
+        return Err("FAT32 multi-cluster file size mismatch");
+    }
+    let mut file =
+        vfs::open(path, vfs::OpenFlags::READ_ONLY).map_err(|_| "FAT32 multi-cluster open failed")?;
+    let mut contents = [0xff_u8; 2048];
+    let length = file
+        .read(4000, &mut contents)
+        .map_err(|_| "FAT32 cross-cluster read failed")?;
+    file.close()
+        .map_err(|_| "FAT32 multi-cluster close failed")?;
+    if length != contents.len() || contents.iter().any(|byte| *byte != 0) {
+        return Err("FAT32 cross-cluster read contents mismatch");
     }
     Ok(())
 }
