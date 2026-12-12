@@ -2070,20 +2070,29 @@ fn verify_runtime_dma_page(
     )
     .is_err()
     {
-        if find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address).is_ok() {
-            let _ = remove_staged_dma_page_mapping(
-                unit_index,
-                domain_id,
-                io_virtual_address,
-                address_width,
-                host_address_width,
-            );
-        }
-        if find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address).is_err() {
-            if crate::pmm::is_frame_pinned(physical_address) == Ok(true) {
-                let _ = crate::pmm::unpin_frame(physical_address);
+        match find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address) {
+            Ok(slot) if VTD_DMA_MAPPINGS[slot].load(Ordering::Acquire) == physical_address => {
+                let _ = remove_staged_dma_page_mapping(
+                    unit_index,
+                    domain_id,
+                    io_virtual_address,
+                    address_width,
+                    host_address_width,
+                );
+                if find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address)
+                    .is_err()
+                {
+                    let _ = crate::pmm::free_frame(physical_address);
+                }
             }
-            let _ = crate::pmm::free_frame(physical_address);
+            Ok(_) => {
+                let _ = crate::pmm::unpin_frame(physical_address);
+                let _ = crate::pmm::free_frame(physical_address);
+            }
+            Err(_) => {
+                let _ = crate::pmm::unpin_frame(physical_address);
+                let _ = crate::pmm::free_frame(physical_address);
+            }
         }
         return false;
     }
