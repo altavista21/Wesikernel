@@ -83,8 +83,8 @@ mkfs.fat -F 32 -n WESIKERNEL "$disk_image"
 printf '%s\n' "Wesikernel FAT32 short-name test" > "$work_dir/hello.txt"
 printf '%s\n' "Wesikernel FAT32 long-name test" > "$work_dir/long-name.txt"
 printf '%s\n' "Wesikernel FAT32 nested-directory test" > "$work_dir/inside.txt"
-mcopy -i "$disk_image" "$work_dir/hello.txt" ::HELLO.TXT
-mcopy -i "$disk_image" "$work_dir/long-name.txt" "::Long Filename.txt"
+mcopy -i "$disk_image" "$work_dir/hello.txt" ::/HELLO.TXT
+mcopy -i "$disk_image" "$work_dir/long-name.txt" "::/Long Filename.txt"
 mmd -i "$disk_image" ::/docs
 mcopy -i "$disk_image" "$work_dir/inside.txt" ::/docs/inside.txt
 
