@@ -31,6 +31,7 @@ mod timer;
 mod usercopy;
 mod usermode;
 pub mod vfs;
+pub mod fat32;
 pub mod vmm;
 pub mod vtd;
 
