@@ -1993,6 +1993,145 @@ pub fn remove_staged_dma_page_mapping(
     Ok(physical_address)
 }
 
+/// Exercises runtime 4-KiB map/unmap operations against a reserved endpoint
+/// domain. The device context remains non-present; QI performs real domain
+/// invalidations, but no device is authorized to issue DMA.
+pub fn runtime_dma_mapping_self_check() -> bool {
+    const TEST_IOVA: u64 = 0x0000_0012_3456_7000;
+
+    for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
+        if !VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire) {
+            continue;
+        }
+        let address_width =
+            VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire) as u8;
+        let host_address_width =
+            VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire) as u8;
+        if address_width == 0 || host_address_width == 0 {
+            return false;
+        }
+        let mut tested_domain = false;
+        for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
+            if record.load(Ordering::Acquire) == 0 {
+                continue;
+            }
+            tested_domain = true;
+            let domain_id = (domain_index + 1) as u16;
+            let permissions = [(true, false), (false, true), (true, true)];
+            for (page_index, (readable, writable)) in permissions.iter().copied().enumerate() {
+                let io_virtual_address = TEST_IOVA + ((page_index as u64 + 1) * PAGE_SIZE);
+                if !verify_runtime_dma_page(
+                    unit_index,
+                    domain_id,
+                    io_virtual_address,
+                    address_width,
+                    host_address_width,
+                    readable,
+                    writable,
+                ) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if tested_domain {
+            return false;
+        }
+    }
+    false
+}
+
+fn verify_runtime_dma_page(
+    unit_index: usize,
+    domain_id: u16,
+    io_virtual_address: u64,
+    address_width: u8,
+    host_address_width: u8,
+    readable: bool,
+    writable: bool,
+) -> bool {
+    let physical_limit = match 1_u64.checked_shl(u32::from(host_address_width.min(52))) {
+        Some(limit) => limit,
+        None => return false,
+    };
+    let physical_address = match crate::pmm::allocate_zeroed_frame_below(physical_limit) {
+        Ok(Some(physical)) => physical,
+        _ => return false,
+    };
+    if crate::pmm::pin_frame(physical_address).is_err() {
+        let _ = crate::pmm::free_frame(physical_address);
+        return false;
+    }
+
+    if stage_dma_page_mapping(
+        unit_index,
+        domain_id,
+        io_virtual_address,
+        physical_address,
+        address_width,
+        host_address_width,
+        readable,
+        writable,
+    )
+    .is_err()
+    {
+        if find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address).is_ok() {
+            let _ = remove_staged_dma_page_mapping(
+                unit_index,
+                domain_id,
+                io_virtual_address,
+                address_width,
+                host_address_width,
+            );
+        }
+        if find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address).is_err() {
+            if crate::pmm::is_frame_pinned(physical_address) == Ok(true) {
+                let _ = crate::pmm::unpin_frame(physical_address);
+            }
+            let _ = crate::pmm::free_frame(physical_address);
+        }
+        return false;
+    }
+
+    let leaf = match second_level_leaf_slot(
+        unit_index,
+        usize::from(domain_id - 1),
+        io_virtual_address,
+        address_width,
+        host_address_width,
+    ) {
+        Ok(leaf) => leaf,
+        Err(_) => return false,
+    };
+    let expected = match encode_second_level_leaf(
+        physical_address,
+        host_address_width,
+        readable,
+        writable,
+    ) {
+        Ok(entry) => entry,
+        Err(_) => return false,
+    };
+    // SAFETY: The leaf belongs to this inactive domain and the mapping lock
+    // has serialized the self-check's map and unmap operations.
+    if unsafe { ptr::read_volatile(leaf) } != expected {
+        return false;
+    }
+
+    match remove_staged_dma_page_mapping(
+        unit_index,
+        domain_id,
+        io_virtual_address,
+        address_width,
+        host_address_width,
+    ) {
+        Ok(removed) if removed == physical_address => {
+            crate::pmm::free_frame(physical_address).is_ok()
+        }
+        _ => false,
+    }
+}
+
 /// Installs and removes a temporary leaf mapping in an inactive domain.
 ///
 /// The mapped frame is allocated by the PMM and is released only after the
