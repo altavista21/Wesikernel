@@ -754,7 +754,8 @@ pub extern "C" fn _start() -> ! {
                                             "[WARN] AHCI BIOS ownership is active; port registers were not read",
                                         );
                                     } else if registers.ahci_enabled {
-                                        match vtd::domain_for_pci_requester(controller.pci_address) {
+                                        match vtd::domain_for_pci_requester(controller.pci_address)
+                                        {
                                             Some((unit_index, domain_id)) => {
                                                 let _ = writeln!(
                                                     serial::SerialWriter,
