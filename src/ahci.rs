@@ -439,6 +439,14 @@ pub fn prepare_dma_resources(
         return Err(AhciError::DmaAddressWidth);
     }
 
+    for physical in frames.iter().take(allocated) {
+        if let Err(error) = crate::pmm::pin_frame(*physical) {
+            release_dma_frames(&frames, allocated);
+            prepared.store(false, Ordering::Release);
+            return Err(AhciError::DmaPmm(error));
+        }
+    }
+
     let mut virtual_frames = [0_u64; AHCI_DMA_FRAME_COUNT];
     for index in 0..AHCI_DMA_FRAME_COUNT {
         match crate::hhdm::physical_range_to_virtual(frames[index], AHCI_DMA_PAGE_SIZE) {
@@ -603,6 +611,59 @@ fn wait_task_file_ready(window: &AhciRegisterWindow, offset: u64) -> Result<u32,
     Err(AhciError::TaskFileReadyTimeout(read_mmio_register(
         window, offset,
     )?))
+}
+
+/// Stops every implemented AHCI port and disables PCI bus mastering.
+/// The caller must keep all DMA frames pinned until this function succeeds.
+/// It does not free DMA memory or re-enable the controller.
+pub fn quiesce_controller_dma(
+    controller: &AhciController,
+    registers: &AhciRegisters,
+    window: &AhciRegisterWindow,
+) -> Result<(), AhciError> {
+    if controller.register_base != window.physical_base
+        || AHCI_MMIO_PHYSICAL_BASE.load(Ordering::Acquire) != window.physical_base
+        || !registers.ahci_enabled
+        || registers.port_count as usize > MAX_AHCI_PORTS
+    {
+        return Err(AhciError::NotMapped);
+    }
+
+    for port in 0..registers.port_count {
+        if registers.implemented_ports & (1_u32 << port) == 0 {
+            continue;
+        }
+        let port_base = port_register_base(port)?;
+        if read_mmio_register(window, port_base + 0x38)? != 0
+            || read_mmio_register(window, port_base + 0x34)? != 0
+        {
+            return Err(AhciError::PortBusy);
+        }
+    }
+
+    for port in 0..registers.port_count {
+        if registers.implemented_ports & (1_u32 << port) == 0 {
+            continue;
+        }
+        stop_port_engine(window, port_register_base(port)?)?;
+    }
+
+    pci::disable_bus_mastering(controller.pci_address).map_err(AhciError::Pci)?;
+
+    for port in 0..registers.port_count {
+        if registers.implemented_ports & (1_u32 << port) == 0 {
+            continue;
+        }
+        let port_base = port_register_base(port)?;
+        if read_mmio_register(window, port_base + 0x38)? != 0
+            || read_mmio_register(window, port_base + 0x34)? != 0
+            || read_mmio_register(window, port_base + 0x18)? & ((1 << 15) | (1 << 14)) != 0
+        {
+            return Err(AhciError::PortBusy);
+        }
+    }
+
+    Ok(())
 }
 
 fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), AhciError> {
@@ -1155,6 +1216,9 @@ fn ahci_block_write_with_context(
 
 fn release_dma_frames(frames: &[u64; AHCI_DMA_FRAME_COUNT], count: usize) {
     for physical in frames.iter().take(count).rev() {
+        if crate::pmm::is_frame_pinned(*physical) == Ok(true) {
+            let _ = crate::pmm::unpin_frame(*physical);
+        }
         let _ = crate::pmm::free_frame(*physical);
     }
 }
