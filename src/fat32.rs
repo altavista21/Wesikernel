@@ -14,6 +14,7 @@ const FAT32_PARTITION_TYPES: [u8; 2] = [0x0b, 0x0c];
 const EOC_MIN: u32 = 0x0fff_fff8;
 const BAD_CLUSTER: u32 = 0x0fff_fff7;
 const MAX_SECTORS_PER_CLUSTER: u8 = 128;
+const MAX_FAT32_CLUSTERS: u32 = 0x0fff_fff5;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Fat32Error {
@@ -269,7 +270,12 @@ fn initialize_geometry(
         return Err(Fat32Error::InvalidBootSector);
     }
     let cluster_count = (total32 - data_offset) / u32::from(sectors_per_cluster);
-    if cluster_count < 65_525 || root_cluster >= cluster_count + 2 {
+    // FAT32 reserves the upper cluster-number range for control markers.
+    // Reject oversized BPBs before any `cluster_count + 2` arithmetic or FAT lookup.
+    if cluster_count < 65_525
+        || cluster_count > MAX_FAT32_CLUSTERS
+        || root_cluster >= cluster_count + 2
+    {
         return Err(Fat32Error::NotFat32);
     }
     let volume_end = partition_lba
