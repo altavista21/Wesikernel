@@ -3349,7 +3349,7 @@ pub fn self_check() -> bool {
         return false;
     }
     if validate_rmrr_scope_type(1).is_err()
-        || validate_rmrr_scope_type(2).is_ok()
+        || validate_rmrr_scope_type(2).is_err()
         || validate_rmrr_scope_type(0).is_ok()
         || rmrr_identity_page_range(0x1000, 0x2fff, 48) != Ok((0x1000, 0x3000))
         || rmrr_identity_page_range(0x2000, 0x2fff, 48) != Ok((0x2000, 0x3000))
@@ -3460,6 +3460,60 @@ pub fn self_check() -> bool {
             function: 0,
         }))
     {
+        return false;
+    }
+
+    let mut downstream_scope = sub_hierarchy_scope;
+    downstream_scope.path_count = 1;
+    let mut downstream_requesters = [PciRequesterId {
+        segment: 0,
+        bus: 0,
+        device: 0,
+        function: 0,
+    }; MAX_DEVICE_DOMAINS];
+    let downstream_count = resolve_device_scope_requesters_with(
+        &downstream_scope,
+        |address, offset| {
+            match (address.bus, address.device, address.function, offset) {
+                (0, 1, 0, 0) => Some(0x1234_5678),
+                (0, 1, 0, 8) => Some(0x0604_0000),
+                (0, 1, 0, 0x18) => Some(0x0003_0200),
+                (2, 3, 0, 0) => Some(0x8086_1234),
+                (2, 3, 0, 0x0c) => Some(0),
+                (3, 4, 0, 0) => Some(0x1234_8086),
+                (3, 4, 0, 0x0c) => Some(0x0080_0000),
+                (3, 4, 1, 0) => Some(0x5678_8086),
+                _ => None,
+            }
+        },
+        &mut downstream_requesters,
+    );
+    if downstream_count != Ok(3)
+        || downstream_requesters[0].bus != 2
+        || downstream_requesters[0].device != 3
+        || downstream_requesters[1].bus != 3
+        || downstream_requesters[1].device != 4
+        || downstream_requesters[1].function != 0
+        || downstream_requesters[2].bus != 3
+        || downstream_requesters[2].device != 4
+        || downstream_requesters[2].function != 1
+    {
+        return false;
+    }
+
+    let invalid_sub_hierarchy = resolve_device_scope_requesters_with(
+        &downstream_scope,
+        |address, offset| {
+            match (address.bus, address.device, address.function, offset) {
+                (0, 1, 0, 0) => Some(0x1234_5678),
+                (0, 1, 0, 8) => Some(0x0604_0000),
+                (0, 1, 0, 0x18) => Some(0x0001_0200),
+                _ => None,
+            }
+        },
+        &mut downstream_requesters,
+    );
+    if invalid_sub_hierarchy != Err(DmarScopeResolveError::InvalidBusNumbers) {
         return false;
     }
 
