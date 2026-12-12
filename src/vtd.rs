@@ -26,6 +26,18 @@ const QI_ADDRESS_RESERVED_MASK: u64 = !(QI_ADDRESS_MASK | (1 << 11) | 0x7);
 
 static VTD_INITIALIZED: AtomicBool = AtomicBool::new(false);
 static VTD_DMA_MAPPING_LOCK: AtomicBool = AtomicBool::new(false);
+static VTD_QI_LOCK: AtomicBool = AtomicBool::new(false);
+static VTD_QI_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+static VTD_UNIT_VIRTUAL_BASES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
+    [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_DOMAIN_CAPACITIES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
+    [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_HOST_ADDRESS_WIDTHS: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
+    [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_QI_COMPLETION_PAGES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
+    [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_QI_ACTIVE: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
+    [const { AtomicBool::new(false) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
@@ -47,6 +59,10 @@ static VTD_SECOND_LEVEL_TABLE_PAGES: [[[AtomicU64; MAX_SECOND_LEVEL_TABLE_PAGES]
     [const { [const { AtomicU64::new(0) }; MAX_SECOND_LEVEL_TABLE_PAGES] }; MAX_DEVICE_DOMAINS]
 }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_DMA_MAPPINGS: [AtomicU64; MAX_DMA_MAPPINGS] =
+    [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
+static VTD_DMA_MAPPING_IOVAS: [AtomicU64; MAX_DMA_MAPPINGS] =
+    [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
+static VTD_DMA_MAPPING_DOMAINS: [AtomicU64; MAX_DMA_MAPPINGS] =
     [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
 
 /// Returns the persistent root-table physical address for a discovered unit.
@@ -292,6 +308,14 @@ pub fn initialize(
     let _ = crate::serial::write_emergency("[VT-d DEBUG] root/context table verification passed\n");
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         VTD_ROOT_TABLES[index].store(unit.root_table_physical, Ordering::Release);
+        VTD_UNIT_VIRTUAL_BASES[index].store(unit.virtual_base, Ordering::Release);
+        VTD_DOMAIN_CAPACITIES[index].store(u64::from(unit.capabilities.domain_count), Ordering::Release);
+        VTD_HOST_ADDRESS_WIDTHS[index].store(u64::from(dmar.host_address_width), Ordering::Release);
+        VTD_QI_COMPLETION_PAGES[index].store(unit.qi_completion_physical, Ordering::Release);
+        VTD_QI_ACTIVE[index].store(
+            read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS) & (1 << 26) != 0,
+            Ordering::Release,
+        );
     }
     VTD_INITIALIZED.store(true, Ordering::Release);
     Ok(Some(summary))
@@ -751,6 +775,147 @@ fn recover_qi_unit(register_base: u64) -> Result<(), VtdError> {
         core::hint::spin_loop();
     }
     Err(VtdError::QiCompletionTimeout)
+}
+
+/// Submits a domain-scoped IOTLB invalidation and waits for the hardware fence.
+/// The caller must keep the domain's device context non-present or quiesce the
+/// device before using this as part of an unmap/reclamation sequence.
+fn submit_domain_iotlb_invalidation(
+    unit_index: usize,
+    domain_id: u16,
+) -> Result<(), VtdError> {
+    const GSTS_QI_ENABLE_STATUS: u32 = 1 << 26;
+    const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
+    const SUBMISSION_TIMEOUT_ITERATIONS: usize = 1_000_000;
+
+    let _guard = QiSubmissionGuard::acquire();
+    let register_base = VTD_UNIT_VIRTUAL_BASES
+        .get(unit_index)
+        .ok_or(VtdError::InvalidRegisterBase)?
+        .load(Ordering::Acquire);
+    let queue_physical = VTD_QI_QUEUES
+        .get(unit_index)
+        .ok_or(VtdError::InvalidRegisterBase)?
+        .load(Ordering::Acquire);
+    let completion_physical = VTD_QI_COMPLETION_PAGES
+        .get(unit_index)
+        .ok_or(VtdError::InvalidRegisterBase)?
+        .load(Ordering::Acquire);
+    let domain_capacity = VTD_DOMAIN_CAPACITIES
+        .get(unit_index)
+        .ok_or(VtdError::InvalidRegisterBase)?
+        .load(Ordering::Acquire);
+    let host_address_width = VTD_HOST_ADDRESS_WIDTHS
+        .get(unit_index)
+        .ok_or(VtdError::InvalidRegisterBase)?
+        .load(Ordering::Acquire) as u8;
+
+    if register_base == 0
+        || queue_physical == 0
+        || completion_physical == 0
+        || !VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire)
+        || domain_id == 0
+        || u64::from(domain_id) >= domain_capacity
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+
+    let global_status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
+    let fault_status = read_u32(register_base + REGISTER_FAULT_STATUS);
+    if global_status & GSTS_QI_ENABLE_STATUS == 0 || fault_status & FSTS_QI_ERROR != 0 {
+        VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
+        return Err(VtdError::QiHardwareBusy);
+    }
+    let queue_address = encode_qi_address(queue_physical, host_address_width.min(52))?;
+    if read_u64(register_base + REGISTER_QI_ADDRESS) != queue_address {
+        VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
+        return Err(VtdError::QiHardwareBusy);
+    }
+
+    let hardware_head = read_u64(register_base + REGISTER_QI_HEAD);
+    let hardware_tail = read_u64(register_base + REGISTER_QI_TAIL);
+    let decode_slot = |offset: u64| -> Result<usize, VtdError> {
+        if offset & 0xf != 0 || offset >= (QI_QUEUE_ENTRIES as u64 * 16) {
+            return Err(VtdError::InvalidQiDescriptor);
+        }
+        usize::try_from(offset / 16).map_err(|_| VtdError::InvalidQiDescriptor)
+    };
+    let mut cursor = QiQueueCursor {
+        head: decode_slot(hardware_head)?,
+        tail: decode_slot(hardware_tail)?,
+    };
+    let current_tail = hardware_tail;
+    let sequence = VTD_QI_SEQUENCE.fetch_add(1, Ordering::AcqRel) as u32;
+    let completion_data = QI_COMPLETION_STATUS_DATA.wrapping_add(sequence);
+    let pending_data = !completion_data;
+    let completion_virtual = crate::hhdm::physical_range_to_virtual(completion_physical, PAGE_SIZE)
+        .map_err(VtdError::Hhdm)? as *mut u32;
+    // SAFETY: The completion word belongs to this VT-d unit and no other QI
+    // submission can use it while QiSubmissionGuard is held.
+    unsafe {
+        ptr::write_volatile(completion_virtual, pending_data);
+        core::sync::atomic::fence(Ordering::Release);
+    }
+
+    let iotlb = encode_iotlb_invalidation(Some(domain_id), domain_capacity as u32)?;
+    let wait = encode_invalidation_wait(
+        completion_physical,
+        completion_data,
+        host_address_width.min(52),
+    )?;
+    let descriptors = [iotlb, wait];
+    let staged = enqueue_qi_batch(
+        &mut cursor,
+        &descriptors,
+        |slot, descriptor| stage_qi_descriptor(queue_physical, slot, descriptor),
+        |slot| clear_qi_descriptor(queue_physical, slot),
+    )?;
+    if staged != descriptors.len() {
+        return Err(VtdError::InvalidQiDescriptor);
+    }
+
+    let published_tail = validate_qi_batch_tail_transition(
+        hardware_head,
+        current_tail,
+        descriptors.len(),
+    )?;
+    core::sync::atomic::fence(Ordering::SeqCst);
+    write_u64(register_base + REGISTER_QI_TAIL, published_tail);
+    if read_u64(register_base + REGISTER_QI_TAIL) != published_tail {
+        let _ = recover_qi_unit(register_base);
+        VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
+        return Err(VtdError::QiHardwareBusy);
+    }
+
+    let completion = wait_for_qi_completion(
+        completion_data,
+        pending_data,
+        SUBMISSION_TIMEOUT_ITERATIONS,
+        || {
+            // SAFETY: The hardware completion descriptor owns this word until
+            // it writes the unique completion value for this submission.
+            unsafe { ptr::read_volatile(completion_virtual) }
+        },
+    );
+    if let Err(error) = completion {
+        let _ = recover_qi_unit(register_base);
+        VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
+        return Err(error);
+    }
+
+    let final_fault_status = read_u32(register_base + REGISTER_FAULT_STATUS);
+    let final_head = read_u64(register_base + REGISTER_QI_HEAD);
+    let final_tail = read_u64(register_base + REGISTER_QI_TAIL);
+    if final_fault_status & FSTS_QI_ERROR != 0
+        || final_head != published_tail
+        || final_tail != published_tail
+    {
+        let _ = recover_qi_unit(register_base);
+        VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
+        return Err(VtdError::QiCompletionMismatch);
+    }
+
+    Ok(())
 }
 
 /// Stages context-cache and IOTLB invalidations in each software-owned QI
@@ -1485,6 +1650,26 @@ fn ensure_second_level_path(
 
 struct DmaMappingGuard;
 
+struct QiSubmissionGuard;
+
+impl QiSubmissionGuard {
+    fn acquire() -> Self {
+        while VTD_QI_LOCK
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Self
+    }
+}
+
+impl Drop for QiSubmissionGuard {
+    fn drop(&mut self) {
+        VTD_QI_LOCK.store(false, Ordering::Release);
+    }
+}
+
 impl DmaMappingGuard {
     fn acquire() -> Self {
         while VTD_DMA_MAPPING_LOCK
@@ -1528,6 +1713,24 @@ fn find_dma_mapping_entry(physical_address: u64) -> Result<usize, VtdError> {
     VTD_DMA_MAPPINGS
         .iter()
         .position(|record| record.load(Ordering::Acquire) == physical_address)
+        .ok_or(VtdError::DmaMappingMissing)
+}
+
+fn find_dma_mapping_entry_for_iova(
+    unit_index: usize,
+    domain_id: u16,
+    io_virtual_address: u64,
+) -> Result<usize, VtdError> {
+    let domain_key = ((unit_index as u64) << 32) | u64::from(domain_id);
+    VTD_DMA_MAPPINGS
+        .iter()
+        .enumerate()
+        .find(|(index, physical)| {
+            physical.load(Ordering::Acquire) != 0
+                && VTD_DMA_MAPPING_IOVAS[*index].load(Ordering::Relaxed) == io_virtual_address
+                && VTD_DMA_MAPPING_DOMAINS[*index].load(Ordering::Relaxed) == domain_key
+        })
+        .map(|(index, _)| index)
         .ok_or(VtdError::DmaMappingMissing)
 }
 
@@ -1703,7 +1906,15 @@ pub fn stage_dma_page_mapping(
         }
         return Err(VtdError::InvalidSecondLevelEntry);
     }
+    VTD_DMA_MAPPING_IOVAS[registry_slot].store(io_virtual_address, Ordering::Relaxed);
+    VTD_DMA_MAPPING_DOMAINS[registry_slot].store(
+        ((unit_index as u64) << 32) | u64::from(domain_id),
+        Ordering::Relaxed,
+    );
     VTD_DMA_MAPPINGS[registry_slot].store(physical_address, Ordering::Release);
+    if let Err(error) = submit_domain_iotlb_invalidation(unit_index, domain_id) {
+        return Err(error);
+    }
     let _ = leaf_index;
     Ok(())
 }
@@ -1748,23 +1959,33 @@ pub fn remove_staged_dma_page_mapping(
     )?;
     // SAFETY: The leaf slot belongs to this domain and is serialized by the mapping lock.
     let entry = unsafe { ptr::read_volatile(leaf) };
-    if entry == 0 {
+    let registry_slot = find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address)?;
+    let physical_address = VTD_DMA_MAPPINGS[registry_slot].load(Ordering::Acquire);
+    if physical_address == 0 {
         return Err(VtdError::DmaMappingMissing);
     }
-    validate_second_level_leaf(entry, host_address_width)?;
-    let physical_address = entry & !PAGE_MASK;
-    let registry_slot = find_dma_mapping_entry(physical_address)?;
-    // SAFETY: Contexts remain non-present; clear the staged mapping before returning its frame.
-    unsafe {
-        ptr::write_volatile(leaf, 0);
-        core::sync::atomic::fence(Ordering::SeqCst);
+    if entry != 0 {
+        validate_second_level_leaf(entry, host_address_width)?;
+        if entry & !PAGE_MASK != physical_address {
+            return Err(VtdError::DmaMappingMissing);
+        }
     }
-    // SAFETY: Confirm the translation is absent from the software-owned inactive table.
-    if unsafe { ptr::read_volatile(leaf) } != 0 {
-        return Err(VtdError::TableAllocation);
+    // SAFETY: The leaf belongs to this domain. Clear it before requesting a
+    // domain-wide IOTLB invalidation; retain the pin if the hardware fence fails.
+    if entry != 0 {
+        unsafe {
+            ptr::write_volatile(leaf, 0);
+            core::sync::atomic::fence(Ordering::SeqCst);
+        }
+        if unsafe { ptr::read_volatile(leaf) } != 0 {
+            return Err(VtdError::TableAllocation);
+        }
     }
-    VTD_DMA_MAPPINGS[registry_slot].store(0, Ordering::Release);
+    submit_domain_iotlb_invalidation(unit_index, domain_id)?;
     crate::pmm::unpin_frame(physical_address).map_err(VtdError::Pmm)?;
+    VTD_DMA_MAPPINGS[registry_slot].store(0, Ordering::Release);
+    VTD_DMA_MAPPING_IOVAS[registry_slot].store(0, Ordering::Relaxed);
+    VTD_DMA_MAPPING_DOMAINS[registry_slot].store(0, Ordering::Relaxed);
     Ok(physical_address)
 }
 
