@@ -4328,10 +4328,7 @@ fn verify_second_level_table_tree(
 }
 
 /// Verifies all 256 root pointers and confirms every device context is absent.
-fn verify_translation_tables(
-    summary: &VtdSummary,
-    host_address_width: u8,
-) -> Result<(), VtdError> {
+fn verify_translation_tables(summary: &VtdSummary, host_address_width: u8) -> Result<(), VtdError> {
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         if unit.root_table_physical == 0
             || unit.context_table_count != 256
