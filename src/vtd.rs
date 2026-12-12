@@ -1532,8 +1532,7 @@ fn find_dma_mapping_entry(physical_address: u64) -> Result<usize, VtdError> {
 }
 
 fn dma_mapping_registry_self_check() -> bool {
-    let records: [AtomicU64; MAX_DMA_MAPPINGS] =
-        [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
+    let records: [AtomicU64; MAX_DMA_MAPPINGS] = [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
     let first = find_dma_mapping_slot_in(&records, 0x1000);
     if first != Ok(0) {
         return false;
