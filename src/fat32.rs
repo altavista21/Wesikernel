@@ -1,8 +1,8 @@
 //! Read-only FAT32 filesystem backend for the allocation-free VFS.
 //!
 //! Supports MBR FAT32 partitions and superfloppy FAT32 volumes, short 8.3
-//! names, nested directories, and random-access file reads. Long filenames,
-//! writes, and directory enumeration are intentionally not exposed yet.
+//! names, validated ASCII long filenames, nested directories, directory
+//! enumeration, and random-access file reads. The backend is read-only.
 
 use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
