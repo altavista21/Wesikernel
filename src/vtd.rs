@@ -2205,12 +2205,141 @@ pub fn stage_dma_page_mapping(
 /// be in flight through this mapping. The leaf is cleared and the domain IOTLB
 /// completion is verified before the mapping record is removed. The returned
 /// frame remains pinned; its owner releases the pin after all references end.
+/// Removes a staged mapping only while its device context is non-present.
 pub fn remove_staged_dma_page_mapping(
     unit_index: usize,
     domain_id: u16,
     io_virtual_address: u64,
     address_width: u8,
     host_address_width: u8,
+) -> Result<u64, VtdError> {
+    remove_staged_dma_page_mapping_inner(
+        unit_index,
+        domain_id,
+        io_virtual_address,
+        address_width,
+        host_address_width,
+        false,
+        false,
+        None,
+    )
+}
+
+/// Revokes one AHCI requester context after a fresh hardware quiescence check,
+/// then removes its mapping. The proof is bound to the requester's BDF and
+/// revalidated both before context revocation and before frame ownership changes.
+pub fn remove_dma_page_mapping_after_quiesce(
+    token: &crate::ahci::AhciQuiesceToken,
+    unit_index: usize,
+    domain_id: u16,
+    io_virtual_address: u64,
+    address_width: u8,
+    host_address_width: u8,
+) -> Result<u64, VtdError> {
+    let _guard = DmaMappingGuard::acquire();
+    if !token.is_still_quiesced() {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    let address = token.requester();
+    let owner = domain_for_pci_requester(address).ok_or(VtdError::DmaDomainUnavailable)?;
+    if owner != (unit_index, domain_id) {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+
+    revoke_requester_context_after_quiesce(token, unit_index, domain_id)?;
+    if !token.is_still_quiesced() {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    remove_staged_dma_page_mapping_inner(
+        unit_index,
+        domain_id,
+        io_virtual_address,
+        address_width,
+        host_address_width,
+        true,
+        true,
+        Some(token),
+    )
+}
+
+fn revoke_requester_context_after_quiesce(
+    token: &crate::ahci::AhciQuiesceToken,
+    unit_index: usize,
+    domain_id: u16,
+) -> Result<(), VtdError> {
+    if !token.is_still_quiesced()
+        || !VTD_QI_ACTIVE
+            .get(unit_index)
+            .ok_or(VtdError::DmaDomainUnavailable)?
+            .load(Ordering::Acquire)
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    let address = token.requester();
+    let context_physical = VTD_CONTEXT_TABLES
+        .get(unit_index)
+        .and_then(|tables| tables.get(usize::from(address.bus)))
+        .ok_or(VtdError::ContextTableMissing)?
+        .load(Ordering::Acquire);
+    if context_physical == 0 {
+        return Err(VtdError::ContextTableMissing);
+    }
+    let context_virtual = crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
+        .map_err(VtdError::Hhdm)? as *mut u64;
+    let entry_index = usize::from(address.device) * 8 + usize::from(address.function);
+    let low_entry = unsafe { context_virtual.add(entry_index * 2) };
+    let high_entry = unsafe { context_virtual.add(entry_index * 2 + 1) };
+    let expected_high = expected_context_high(
+        unit_index,
+        address.bus,
+        address.device,
+        address.function,
+        VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire) as u8,
+    )?;
+    if expected_high == 0 {
+        return Err(VtdError::ContextTemplateMismatch);
+    }
+
+    // SAFETY: The context page is owned by this VT-d unit; access is serialized
+    // by the DMA mapping guard while the requester is hardware-quiesced.
+    let (low, high) = unsafe {
+        (
+            ptr::read_volatile(low_entry),
+            ptr::read_volatile(high_entry),
+        )
+    };
+    if high != expected_high || (low != 0 && low & 1 == 0) {
+        return Err(VtdError::ContextTemplateMismatch);
+    }
+    if low & 1 != 0 {
+        // Clear Present before invalidating context-cache and IOTLB state.
+        unsafe {
+            ptr::write_volatile(low_entry, 0);
+            core::sync::atomic::fence(Ordering::SeqCst);
+        }
+        if unsafe { ptr::read_volatile(low_entry) } != 0 {
+            return Err(VtdError::ContextTemplateMismatch);
+        }
+        if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
+            flush_cache_range(low_entry as u64, core::mem::size_of::<u64>())?;
+        }
+    }
+    submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+    if !token.is_still_quiesced() {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    Ok(())
+}
+
+fn remove_staged_dma_page_mapping_inner(
+    unit_index: usize,
+    domain_id: u16,
+    io_virtual_address: u64,
+    address_width: u8,
+    host_address_width: u8,
+    allow_active_translation: bool,
+    mapping_guard_held: bool,
+    quiesce_token: Option<&crate::ahci::AhciQuiesceToken>,
 ) -> Result<u64, VtdError> {
     if !VTD_INITIALIZED.load(Ordering::Acquire)
         || domain_id == 0
@@ -2234,11 +2363,16 @@ pub fn remove_staged_dma_page_mapping(
         .get(unit_index)
         .ok_or(VtdError::DmaDomainUnavailable)?
         .load(Ordering::Acquire)
+        && !allow_active_translation
     {
         return Err(VtdError::DmaDomainUnavailable);
     }
-    let _guard = DmaMappingGuard::acquire();
-    if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
+    let _guard = if mapping_guard_held {
+        None
+    } else {
+        Some(DmaMappingGuard::acquire())
+    };
+    if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) && !allow_active_translation {
         return Err(VtdError::DmaDomainUnavailable);
     }
     let leaf = second_level_leaf_slot(
@@ -2278,6 +2412,11 @@ pub fn remove_staged_dma_page_mapping(
     if VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire) {
         submit_domain_iotlb_invalidation(unit_index, domain_id)?;
     } else if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    // Revalidate the hardware proof after the final invalidation fence and
+    // before retiring the mapping record or returning its still-pinned frame.
+    if quiesce_token.is_some_and(|token| !token.is_still_quiesced()) {
         return Err(VtdError::DmaDomainUnavailable);
     }
     VTD_DMA_MAPPINGS[registry_slot].store(0, Ordering::Release);

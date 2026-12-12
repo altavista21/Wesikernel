@@ -405,6 +405,14 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    if !ahci::quiescence_validation_self_check() {
+        let _ = serial::write_line("ERROR: AHCI quiescence validation self-check");
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] AHCI quiescence adversarial checks: BME, CI, SACT, CR, and FR restart states rejected",
+    );
+
     if !vtd::self_check() {
         let _ = serial::write_line("ERROR: VT-d capability parser self-check");
         halt_forever();
