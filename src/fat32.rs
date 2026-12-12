@@ -677,8 +677,14 @@ fn vfs_write(
 }
 
 fn short_name_to_bytes(raw: &[u8; 11], output: &mut [u8]) -> Result<usize, VfsError> {
-    let base_end = raw[..8].iter().rposition(|byte| *byte != b' ').map_or(0, |i| i + 1);
-    let ext_end = raw[8..].iter().rposition(|byte| *byte != b' ').map_or(0, |i| i + 1);
+    let base_end = raw[..8]
+        .iter()
+        .rposition(|byte| *byte != b' ')
+        .map_or(0, |i| i + 1);
+    let ext_end = raw[8..]
+        .iter()
+        .rposition(|byte| *byte != b' ')
+        .map_or(0, |i| i + 1);
     let needed = base_end + if ext_end > 0 { 1 + ext_end } else { 0 };
     if needed > output.len() {
         return Err(VfsError::PathTooLong);
