@@ -16,6 +16,7 @@ const REGISTER_CAPABILITY: u64 = 0x08;
 const REGISTER_EXTENDED_CAPABILITY: u64 = 0x10;
 const REGISTER_GLOBAL_COMMAND: u64 = 0x18;
 const REGISTER_GLOBAL_STATUS: u64 = 0x1c;
+const REGISTER_ROOT_TABLE_ADDRESS: u64 = 0x20;
 const REGISTER_FAULT_STATUS: u64 = 0x34;
 const REGISTER_QI_HEAD: u64 = 0x80;
 const REGISTER_QI_TAIL: u64 = 0x88;
@@ -309,8 +310,12 @@ pub fn initialize(
         return Err(error);
     }
 
+    // Install the pinned root tables while translation and interrupt remapping
+    // are still disabled. Context entries remain non-present at this stage.
+    activate_root_tables(&mut summary, dmar.host_address_width)?;
+
     // Queue and completion pages are pinned before QI can reference them.
-    // QI activation is the final hardware-facing initialization step.
+    // QI activation does not enable DMA translation.
     activate_qi_queues(&mut summary, dmar.host_address_width)?;
 
     let _ = crate::serial::write_emergency("[VT-d DEBUG] root/context table verification passed\n");
@@ -331,6 +336,84 @@ pub fn initialize(
     }
     VTD_INITIALIZED.store(true, Ordering::Release);
     Ok(Some(summary))
+}
+
+/// Loads each prepared root table and waits for the hardware RTPS acknowledgement.
+/// This does not enable DMA translation: every requester context remains non-present
+/// and GCMD.TE / GCMD.IRE are deliberately left clear.
+fn activate_root_tables(
+    summary: &mut VtdSummary,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
+    const GCMD_SRTP: u32 = 1 << 30;
+    const GSTS_RTPS: u32 = 1 << 30;
+    const GSTS_TES: u32 = 1 << 31;
+    const GSTS_IRES: u32 = 1 << 25;
+    const GSTS_QIES: u32 = 1 << 26;
+    const ROOT_TABLE_LOAD_TIMEOUT_ITERATIONS: usize = 1_000_000;
+
+    if !(39..=52).contains(&host_address_width) {
+        return Err(VtdError::TableAddressWidth);
+    }
+    let address_limit = 1_u64
+        .checked_shl(u32::from(host_address_width))
+        .ok_or(VtdError::TableAddressWidth)?;
+
+    // Preflight all units before changing any hardware state.
+    for unit in summary.units.iter().take(summary.unit_count) {
+        let root = unit.root_table_physical;
+        let status = read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS);
+        if root == 0
+            || root & PAGE_MASK != 0
+            || root >= address_limit
+            || root & !0x000f_ffff_ffff_f000 != 0
+            || !crate::pmm::is_frame_pinned(root).map_err(VtdError::Pmm)?
+            || status & (GSTS_RTPS | GSTS_TES | GSTS_IRES | GSTS_QIES) != 0
+        {
+            return Err(VtdError::QiHardwareBusy);
+        }
+    }
+
+    for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
+        let root = unit.root_table_physical;
+        let register_base = unit.virtual_base;
+        write_u64(register_base + REGISTER_ROOT_TABLE_ADDRESS, root);
+        core::sync::atomic::fence(Ordering::SeqCst);
+        if read_u64(register_base + REGISTER_ROOT_TABLE_ADDRESS) != root {
+            return Err(VtdError::TableAllocation);
+        }
+
+        // SRTP is a command bit, not a persistent enable bit. Do not echo GSTS
+        // bits into GCMD and never request TES or IRES here.
+        write_u32(register_base + REGISTER_GLOBAL_COMMAND, GCMD_SRTP);
+        let mut loaded = false;
+        for _ in 0..ROOT_TABLE_LOAD_TIMEOUT_ITERATIONS {
+            let status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
+            if status & (GSTS_TES | GSTS_IRES | GSTS_QIES) != 0 {
+                return Err(VtdError::QiHardwareBusy);
+            }
+            if status & GSTS_RTPS != 0 {
+                loaded = true;
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        if !loaded || read_u64(register_base + REGISTER_ROOT_TABLE_ADDRESS) != root {
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[VT-d ERROR] root table load failed on unit {}; root frame remains pinned and translation stays disabled",
+                unit_index
+            );
+            return Err(VtdError::QiCompletionTimeout);
+        }
+        VTD_ROOT_TABLES[unit_index].store(root, Ordering::Release);
+        let _ = writeln!(
+            crate::serial::EmergencyWriter,
+            "[OK] VT-d root table installed on unit {}; requester contexts remain non-present",
+            unit_index
+        );
+    }
+    Ok(())
 }
 
 fn map_and_read_unit(
