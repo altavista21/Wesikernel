@@ -744,7 +744,9 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
         }
 
         let final_fault_status = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
-        if let Err(error) = validate_qi_enable_result(global_status, enabled_status, final_fault_status) {
+        if let Err(error) =
+            validate_qi_enable_result(global_status, enabled_status, final_fault_status)
+        {
             let _ = writeln!(
                 crate::serial::EmergencyWriter,
                 "[VT-d DEBUG] QI unit {} enable result rejected: before={:#x} after={:#x} FSTS={:#x}",
