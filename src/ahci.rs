@@ -117,8 +117,7 @@ pub fn quiescence_validation_self_check() -> bool {
     let sata_active = quiescence_registers_are_idle(0x0002, 0, 1, 0);
     let command_engine_running = quiescence_registers_are_idle(0x0002, 0, 0, 1 << 15);
     let fis_engine_running = quiescence_registers_are_idle(0x0002, 0, 0, 1 << 14);
-    idle
-        && !bus_master_enabled
+    idle && !bus_master_enabled
         && !command_in_flight
         && !sata_active
         && !command_engine_running
@@ -159,12 +158,8 @@ impl AhciQuiesceToken {
                 Ok(value) => value,
                 Err(_) => return false,
             };
-            if !quiescence_registers_are_idle(
-                pci_command,
-                command_issue,
-                sata_active,
-                port_command,
-            ) {
+            if !quiescence_registers_are_idle(pci_command, command_issue, sata_active, port_command)
+            {
                 return false;
             }
         }
