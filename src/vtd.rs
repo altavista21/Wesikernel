@@ -2264,8 +2264,24 @@ pub fn remove_dma_page_mapping_after_quiesce(
 
 /// Consumes an AHCI hardware-quiescence proof and invalidates its requester
 /// context and domain IOTLB before the caller may retire any associated DMA state.
-/// This operation does not enable translation or release DMA frames.
-pub fn revoke_requester_context_locked(
+/// No VT-d state is touched when this kernel did not initialize a remapping unit.
+pub fn revoke_requester_context_after_quiesce(
+    token: &crate::ahci::AhciQuiesceToken,
+) -> Result<(), VtdError> {
+    if !token.is_still_quiesced() {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    if !VTD_INITIALIZED.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let _guard = DmaMappingGuard::acquire();
+    let address = token.requester();
+    let (unit_index, domain_id) =
+        domain_for_pci_requester(address).ok_or(VtdError::DmaDomainUnavailable)?;
+    revoke_requester_context_locked(token, unit_index, domain_id)
+}
+
+fn revoke_requester_context_locked(
     token: &crate::ahci::AhciQuiesceToken,
     unit_index: usize,
     domain_id: u16,
