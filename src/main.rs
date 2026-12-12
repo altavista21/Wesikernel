@@ -48,6 +48,7 @@ static SCHEDULER_BLOCKED_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
 static SCHEDULER_WAKER_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
 static mut SCHEDULER_BLOCKED_TASK_ID: Option<scheduler::TaskId> = None;
 static SCHEDULER_AP_STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static QEMU_FAT32_VOLUME: fat32::Fat32Volume = fat32::Fat32Volume::new();
 
 fn run_ahci_block_rw_self_test(
     device: &ahci::AhciSataDeviceInfo,
@@ -134,6 +135,73 @@ fn run_ahci_multisector_self_test(
     }
 
     Ok((start_lba, TEST_SECTORS))
+}
+
+fn run_fat32_qemu_self_test(
+    device: &ahci::AhciSataDeviceInfo,
+) -> Result<(), &'static str> {
+    fat32::mount_auto(
+        device.block_device_id,
+        b"/fat32",
+        &QEMU_FAT32_VOLUME,
+    )
+    .map_err(|_| "FAT32 mount failed")?;
+
+    let root = vfs::stat(b"/fat32").map_err(|_| "FAT32 root stat failed")?;
+    if root.node_type != vfs::NodeType::Directory {
+        return Err("FAT32 root is not a directory");
+    }
+
+    let mut found_long_name = false;
+    let mut name = [0_u8; vfs::MAX_PATH];
+    for index in 0..128 {
+        let length =
+            vfs::read_dir(b"/fat32", index, &mut name).map_err(|_| "FAT32 readdir failed")?;
+        if length == 0 {
+            break;
+        }
+        if &name[..length] == b"Long Filename.txt" {
+            found_long_name = true;
+        }
+    }
+    if !found_long_name {
+        return Err("FAT32 long filename missing from directory enumeration");
+    }
+
+    verify_fat32_file(b"/fat32/HELLO.TXT", b"Wesikernel FAT32 short-name test\n")?;
+    verify_fat32_file(
+        b"/fat32/Long Filename.txt",
+        b"Wesikernel FAT32 long-name test\n",
+    )?;
+    verify_fat32_file(
+        b"/fat32/docs/inside.txt",
+        b"Wesikernel FAT32 nested-directory test\n",
+    )?;
+
+    if vfs::stat(b"/fat32/missing.txt") != Err(vfs::VfsError::NotFound) {
+        return Err("FAT32 missing path did not return NotFound");
+    }
+    if vfs::open(b"/fat32/HELLO.TXT", vfs::OpenFlags::READ_WRITE)
+        != Err(vfs::VfsError::PermissionDenied)
+    {
+        return Err("FAT32 write access was not denied");
+    }
+
+    Ok(())
+}
+
+fn verify_fat32_file(path: &[u8], expected: &[u8]) -> Result<(), &'static str> {
+    let mut file =
+        vfs::open(path, vfs::OpenFlags::READ_ONLY).map_err(|_| "FAT32 file open failed")?;
+    let mut contents = [0_u8; 128];
+    let length = file
+        .read(0, &mut contents)
+        .map_err(|_| "FAT32 file read failed")?;
+    file.close().map_err(|_| "FAT32 file close failed")?;
+    if &contents[..length] != expected {
+        return Err("FAT32 file contents mismatch");
+    }
+    Ok(())
 }
 
 fn scheduler_test_task_ap1() {
@@ -923,6 +991,21 @@ pub extern "C" fn _start() -> ! {
                                                                 == *b"WESIKERNEL-TEST-DISK"
                                                         {
                                                             qemu_test_controller = true;
+                                                            match run_fat32_qemu_self_test(&device_info) {
+                                                                Ok(()) => {
+                                                                    let _ = serial::write_line(
+                                                                        "[OK] FAT32 QEMU integration: mount, short/LFN lookup, directory enumeration, nested read, NotFound, and read-only policy verified",
+                                                                    );
+                                                                }
+                                                                Err(error) => {
+                                                                    let _ = writeln!(
+                                                                        serial::SerialWriter,
+                                                                        "ERROR: FAT32 QEMU integration failed: {}",
+                                                                        error
+                                                                    );
+                                                                    halt_forever();
+                                                                }
+                                                            }
                                                             match ahci::run_qemu_link_reset_self_test(
                                                                 &device_info,
                                                             ) {
