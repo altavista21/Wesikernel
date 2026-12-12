@@ -34,6 +34,8 @@ static VTD_DOMAIN_CAPACITIES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_HOST_ADDRESS_WIDTHS: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_SECOND_LEVEL_ADDRESS_WIDTHS: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
+    [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_QI_COMPLETION_PAGES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_QI_ACTIVE: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
@@ -317,6 +319,7 @@ pub fn initialize(
         VTD_UNIT_VIRTUAL_BASES[index].store(unit.virtual_base, Ordering::Release);
         VTD_DOMAIN_CAPACITIES[index].store(u64::from(unit.capabilities.domain_count), Ordering::Release);
         VTD_HOST_ADDRESS_WIDTHS[index].store(u64::from(dmar.host_address_width), Ordering::Release);
+        VTD_SECOND_LEVEL_ADDRESS_WIDTHS[index].store(u64::from(unit.second_level_aw), Ordering::Release);
         VTD_QI_COMPLETION_PAGES[index].store(unit.qi_completion_physical, Ordering::Release);
         VTD_QI_ACTIVE[index].store(
             read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS) & (1 << 26) != 0,
