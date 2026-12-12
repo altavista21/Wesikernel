@@ -304,6 +304,12 @@ pub fn initialize(
     // QI activation is deliberately the final hardware-facing initialization step.
     // On failure, retain all queue/table memory because hardware may have observed IQA.
     activate_qi_queues(&mut summary, dmar.host_address_width)?;
+    for unit in summary.units.iter().take(summary.unit_count) {
+        if unit.qi_queue_physical != 0 {
+            crate::pmm::pin_frame(unit.qi_queue_physical).map_err(VtdError::Pmm)?;
+            crate::pmm::pin_frame(unit.qi_completion_physical).map_err(VtdError::Pmm)?;
+        }
+    }
 
     let _ = crate::serial::write_emergency("[VT-d DEBUG] root/context table verification passed\n");
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
@@ -1707,16 +1713,7 @@ fn find_dma_mapping_slot(physical_address: u64) -> Result<usize, VtdError> {
     free_slot.ok_or(VtdError::DmaMappingRegistryFull)
 }
 
-/// Finds the registry entry for a frame whose leaf mapping is being removed.
-/// The caller must hold DmaMappingGuard.
-fn find_dma_mapping_entry(physical_address: u64) -> Result<usize, VtdError> {
-    VTD_DMA_MAPPINGS
-        .iter()
-        .position(|record| record.load(Ordering::Acquire) == physical_address)
-        .ok_or(VtdError::DmaMappingMissing)
-}
-
-fn find_dma_mapping_entry_for_iova(
+ fn find_dma_mapping_entry_for_iova(
     unit_index: usize,
     domain_id: u16,
     io_virtual_address: u64,
@@ -1864,6 +1861,7 @@ pub fn stage_dma_page_mapping(
         .ok_or(VtdError::DomainRegistryFull)?;
     if record.load(Ordering::Acquire) == 0
         || VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) == 0
+        || !VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire)
     {
         return Err(VtdError::DmaDomainUnavailable);
     }
@@ -1872,6 +1870,9 @@ pub fn stage_dma_page_mapping(
     }
 
     let _guard = DmaMappingGuard::acquire();
+    if find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address).is_ok() {
+        return Err(VtdError::DmaMappingExists);
+    }
     let registry_slot = find_dma_mapping_slot(physical_address)?;
     let leaf_index = ensure_second_level_path(
         unit_index,
