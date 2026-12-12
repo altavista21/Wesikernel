@@ -1796,17 +1796,14 @@ fn dma_mapping_registry_self_check() -> bool {
     for (index, record) in records.iter().enumerate().skip(1) {
         record.store((index as u64 + 1) * PAGE_SIZE, Ordering::Release);
     }
-    let iovas: [AtomicU64; MAX_DMA_MAPPINGS] =
-        [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
-    let domains: [AtomicU64; MAX_DMA_MAPPINGS] =
-        [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
+    let iovas: [AtomicU64; MAX_DMA_MAPPINGS] = [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
+    let domains: [AtomicU64; MAX_DMA_MAPPINGS] = [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
     iovas[0].store(0x4000, Ordering::Relaxed);
     domains[0].store(dma_mapping_domain_key(2, 7), Ordering::Relaxed);
     find_dma_mapping_slot_in(&records, 0x20_0000) == Err(VtdError::DmaMappingRegistryFull)
         && find_dma_mapping_entry_in(&records, 0x1000) == Ok(0)
         && find_dma_mapping_entry_in(&records, 0xdead_0000) == Err(VtdError::DmaMappingMissing)
-        && find_dma_mapping_entry_for_iova_in(&records, &iovas, &domains, 2, 7, 0x4000)
-            == Ok(0)
+        && find_dma_mapping_entry_for_iova_in(&records, &iovas, &domains, 2, 7, 0x4000) == Ok(0)
         && find_dma_mapping_entry_for_iova_in(&records, &iovas, &domains, 2, 8, 0x4000).is_err()
         && find_dma_mapping_entry_for_iova_in(&records, &iovas, &domains, 3, 7, 0x4000).is_err()
         && find_dma_mapping_entry_for_iova_in(&records, &iovas, &domains, 2, 7, 0x5000).is_err()
