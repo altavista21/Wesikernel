@@ -547,7 +547,7 @@ pub extern "C" fn _start() -> ! {
                 .count();
             let _ = writeln!(
                 serial::SerialWriter,
-                "[OK] VT-d QI queue storage: {} zeroed {}-entry queue(s) pinned; non-coherent units remain inactive",
+                "[OK] VT-d QI queue storage: {} zeroed {}-entry queue(s) pinned; units without cache-flush support remain inactive",
                 qi_queues,
                 summary
                     .units
