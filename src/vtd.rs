@@ -3137,6 +3137,7 @@ pub fn self_check() -> bool {
         start_bus: 0,
         segment: 0,
         remapping_unit_index: 0,
+        rmrr_region_index: None,
         path: [crate::acpi::DmarPciPath {
             device: 0,
             function: 0,
