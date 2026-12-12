@@ -22,7 +22,6 @@ pub enum VfsError {
     InvalidFlags,
     InvalidHandle,
     PermissionDenied,
-    NotSupported,
     Io,
 }
 
@@ -68,6 +67,12 @@ pub struct Metadata {
     pub permissions: u16,
 }
 
+/// Backend callbacks for one mounted filesystem.
+///
+/// The callback table must be static. Callbacks may run concurrently and must
+/// provide their own internal synchronization. The context object must remain
+/// valid until every file opened through the mount has been closed, including
+/// after the mount point is removed.
 pub struct FilesystemOps {
     pub open: fn(context: usize, path: &[u8], flags: OpenFlags) -> Result<u64, VfsError>,
     pub close: fn(context: usize, handle: u64) -> Result<(), VfsError>,
@@ -155,7 +160,8 @@ pub fn mount(
     Ok(())
 }
 
-/// Removes an exact mount point. Existing file handles retain their callbacks.
+/// Removes an exact mount point. The caller must keep the backend context alive
+/// until all files opened through this mount have been explicitly closed.
 pub fn unmount(mount_path: &[u8]) -> Result<(), VfsError> {
     validate_path(mount_path)?;
     let _guard = MountGuard::acquire();
