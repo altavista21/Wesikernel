@@ -755,6 +755,7 @@ pub extern "C" fn _start() -> ! {
                                         );
                                     } else if registers.ahci_enabled {
                                         let mut initialized_sata_devices = 0_u32;
+                                        let mut qemu_test_controller = false;
                                         for port_index in 0..usize::from(registers.port_count) {
                                             if registers.implemented_ports & (1_u32 << port_index)
                                                 == 0
@@ -859,6 +860,7 @@ pub extern "C" fn _start() -> ! {
                                                             && device_info.serial
                                                                 == *b"WESIKERNEL-TEST-DISK"
                                                         {
+                                                            qemu_test_controller = true;
                                                             match ahci::run_qemu_link_reset_self_test(
                                                                 &device_info,
                                                             ) {
@@ -942,6 +944,26 @@ pub extern "C" fn _start() -> ! {
                                                             error
                                                         );
                                                     }
+                                                }
+                                            }
+                                        }
+                                        if qemu_test_controller {
+                                            match ahci::quiesce_controller_dma(
+                                                &controller,
+                                                &registers,
+                                                &window,
+                                            ) {
+                                                Ok(()) => {
+                                                    let _ = serial::write_line(
+                                                        "[OK] AHCI DMA quiesce: all port engines stopped, CI/SACT empty, PCI bus mastering disabled",
+                                                    );
+                                                }
+                                                Err(error) => {
+                                                    let _ = writeln!(
+                                                        serial::SerialWriter,
+                                                        "[WARN] AHCI DMA quiesce failed; DMA buffers remain pinned: {:?}",
+                                                        error
+                                                    );
                                                 }
                                             }
                                         }
