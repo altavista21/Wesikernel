@@ -256,7 +256,7 @@ Wesikernel masih merupakan proyek kernel yang sedang dibangun. Berdasarkan imple
 | Ring 3 lifecycle dan endpoint IPC | Implementasi bertahap serta pengujian tersedia |
 | Device broker dan block read | Jalur awal serta pengujian tersedia |
 | AHCI/SATA | Implementasi dan pengujian pada QEMU tersedia |
-| Intel VT-d | QI aktif pada unit koheren, dengan invalidasi IOTLB runtime; translation tetap nonaktif |
+| Intel VT-d | QI aktif pada unit koheren atau unit non-koheren dengan CLFLUSH; invalidasi IOTLB runtime, translation tetap nonaktif |
 | DMA mapping granular | Mapping 4 KiB bertahap, izin baca/tulis, PMM pinning, invalidasi IOTLB runtime, dan uji unmap tersedia |
 | Quiesce AHCI | Uji QEMU: port dihentikan dan PCI bus mastering dinonaktifkan |
 | DMA perangkat melalui VT-d | Belum aktif; konteks perangkat masih non-present dan user DMA tetap ditolak |
