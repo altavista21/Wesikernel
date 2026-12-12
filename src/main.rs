@@ -413,13 +413,13 @@ pub extern "C" fn _start() -> ! {
         "[OK] VT-d capability and requester-domain self-check: endpoint/sub-hierarchy PCI paths, address widths, and bounded domain IDs verified",
     );
     let _ = serial::write_line(
-        "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; queue remains disabled",
+        "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; runtime QI queue enabled only after coherent preflight",
     );
     let _ = serial::write_line(
-        "[OK] VT-d QI register layout: IQH/IQT offsets and IQA reserved-bit masks validated; hardware remains untouched",
+        "[OK] VT-d QI register layout: IQH/IQT offsets and IQA reserved-bit masks validated; QI MMIO is programmed by the guarded activation path",
     );
     let _ = serial::write_line(
-        "[OK] VT-d QI tail validation: IQT byte offsets, sequential advance, ring wrap, and full-ring rejection verified; MMIO untouched",
+        "[OK] VT-d QI tail validation: IQT byte offsets, sequential advance, ring wrap, and full-ring rejection verified; bounded runtime IQT publication is enabled after queue activation",
     );
 
     match security::initialize() {
