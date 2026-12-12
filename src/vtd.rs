@@ -2649,7 +2649,7 @@ fn prepare_second_level_root(
 
 fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Result<(), VtdError> {
     for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
-        if scope.scope_type != 1 && scope.scope_type != 2 {
+        if scope.rmrr_region_index.is_some() || (scope.scope_type != 1 && scope.scope_type != 2) {
             continue;
         }
         let unit_index = usize::from(scope.remapping_unit_index);
