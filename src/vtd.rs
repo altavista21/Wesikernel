@@ -203,6 +203,7 @@ pub struct VtdCapabilities {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VtdUnitInfo {
+    pub segment: u16,
     pub register_base: u64,
     pub virtual_base: u64,
     pub version: u32,
@@ -227,6 +228,7 @@ pub struct VtdUnitInfo {
 
 impl VtdUnitInfo {
     const EMPTY: Self = Self {
+        segment: 0,
         register_base: 0,
         virtual_base: 0,
         version: 0,
@@ -313,12 +315,13 @@ pub fn initialize(
             unit.register_base
         );
         match map_and_read_unit(unit.register_base, index, pat, dmar.host_address_width) {
-            Ok(info) => {
+            Ok(mut info) => {
                 let _ = writeln!(
                     crate::serial::EmergencyWriter,
                     "[VT-d DEBUG] unit {} registers read; preparing tables",
                     index
                 );
+                info.segment = unit.segment;
                 summary.units[index] = info;
                 summary.unit_count += 1;
             }
@@ -578,6 +581,7 @@ fn map_and_read_unit(
     };
 
     Ok(VtdUnitInfo {
+        segment: 0,
         register_base: physical_page,
         virtual_base: virtual_page,
         version,
