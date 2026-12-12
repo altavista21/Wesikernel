@@ -1890,6 +1890,7 @@ pub fn stage_dma_page_mapping(
     if record.load(Ordering::Acquire) == 0
         || VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) == 0
         || !VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire)
+        || VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire)
     {
         return Err(VtdError::DmaDomainUnavailable);
     }
@@ -1978,6 +1979,13 @@ pub fn remove_staged_dma_page_mapping(
         return Err(VtdError::DmaDomainUnavailable);
     }
 
+    if VTD_TRANSLATION_ACTIVE
+        .get(unit_index)
+        .ok_or(VtdError::DmaDomainUnavailable)?
+        .load(Ordering::Acquire)
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
     let _guard = DmaMappingGuard::acquire();
     let leaf = second_level_leaf_slot(
         unit_index,
