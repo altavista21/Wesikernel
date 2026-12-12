@@ -1,7 +1,8 @@
 //! PCI AHCI controller matching and safe BAR discovery.
 //!
-//! MMIO mapping uses a dedicated uncached virtual window. Bus mastering and
-//! controller DMA remain disabled until DMA-safe structures are implemented.
+//! MMIO mapping uses a dedicated uncached virtual window. AHCI remains a
+//! trusted Ring 0 driver; its DMA frames are PMM-pinned, but device DMA is not
+//! yet confined by active VT-d translation.
 
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
@@ -349,7 +350,7 @@ struct AhciCommandTable {
     prdt: [AhciPrdtEntry; 1],
 }
 
-/// Physical addresses of pinned, zeroed AHCI DMA structures.
+/// Physical addresses of PMM-pinned, zeroed AHCI DMA structures.
 /// These pages remain allocated for the controller lifetime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AhciDmaResources {
