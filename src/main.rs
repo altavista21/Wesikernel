@@ -754,6 +754,24 @@ pub extern "C" fn _start() -> ! {
                                             "[WARN] AHCI BIOS ownership is active; port registers were not read",
                                         );
                                     } else if registers.ahci_enabled {
+                                        match vtd::domain_for_pci_requester(controller.pci_address) {
+                                            Some((unit_index, domain_id)) => {
+                                                let _ = writeln!(
+                                                    serial::SerialWriter,
+                                                    "[OK] VT-d AHCI requester domain: {:02x}:{:02x}.{} -> unit {}, DID {}; context remains non-present",
+                                                    controller.pci_address.bus,
+                                                    controller.pci_address.device,
+                                                    controller.pci_address.function,
+                                                    unit_index,
+                                                    domain_id
+                                                );
+                                            }
+                                            None => {
+                                                let _ = serial::write_line(
+                                                    "[WARN] VT-d has no unique DMAR domain for AHCI requester; device DMA remains unisolated and user DMA denied",
+                                                );
+                                            }
+                                        }
                                         let mut initialized_sata_devices = 0_u32;
                                         let mut qemu_test_controller = false;
                                         let mut all_initialized_sata_devices_are_qemu_test = true;
