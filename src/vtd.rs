@@ -2233,17 +2233,65 @@ pub fn stage_dma_page_mapping(
     }
     VTD_DMA_MAPPING_IOVAS[registry_slot].store(io_virtual_address, Ordering::Relaxed);
     VTD_DMA_MAPPING_DOMAINS[registry_slot].store(
-        ((unit_index as u64) << 32) | u64::from(domain_id),
+        dma_mapping_domain_key(unit_index, domain_id),
         Ordering::Relaxed,
     );
     VTD_DMA_MAPPINGS[registry_slot].store(physical_address, Ordering::Release);
+
     if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
-        flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
+        if let Err(error) = flush_cache_range(leaf as u64, core::mem::size_of::<u64>()) {
+            rollback_unpublished_dma_mapping(
+                unit_index,
+                leaf,
+                registry_slot,
+            )?;
+            return Err(error);
+        }
     }
     if let Err(error) = submit_domain_iotlb_invalidation(unit_index, domain_id) {
+        rollback_unpublished_dma_mapping(
+            unit_index,
+            leaf,
+            registry_slot,
+        )?;
         return Err(error);
     }
     let _ = leaf_index;
+    Ok(())
+}
+
+/// Removes a newly staged mapping when the requester context is still non-present
+/// and translation has not been enabled. The frame remains pinned and owned by
+/// the caller. A failed cache flush leaves the registry record intact for diagnosis.
+fn rollback_unpublished_dma_mapping(
+    unit_index: usize,
+    leaf: *mut u64,
+    registry_slot: usize,
+) -> Result<(), VtdError> {
+    if VTD_TRANSLATION_ACTIVE
+        .get(unit_index)
+        .ok_or(VtdError::DmaDomainUnavailable)?
+        .load(Ordering::Acquire)
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+
+    // SAFETY: This mapping is not reachable from a present requester context.
+    unsafe {
+        ptr::write_volatile(leaf, 0);
+        core::sync::atomic::fence(Ordering::SeqCst);
+    }
+    // SAFETY: Verify that the staged leaf is no longer published.
+    if unsafe { ptr::read_volatile(leaf) } != 0 {
+        return Err(VtdError::TableAllocation);
+    }
+    if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
+        flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
+    }
+
+    VTD_DMA_MAPPINGS[registry_slot].store(0, Ordering::Release);
+    VTD_DMA_MAPPING_IOVAS[registry_slot].store(0, Ordering::Relaxed);
+    VTD_DMA_MAPPING_DOMAINS[registry_slot].store(0, Ordering::Relaxed);
     Ok(())
 }
 
