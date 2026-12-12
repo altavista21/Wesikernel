@@ -2247,6 +2247,60 @@ pub fn stage_dma_page_mapping(
     Ok(())
 }
 
+/// Stages all four pinned AHCI DMA pages in the requester's reserved domain.
+/// The pages use identity IOVAs and remain inaccessible until a Present context
+/// is installed and the translation engine is explicitly activated.
+pub fn stage_requester_dma_pages(
+    requester: crate::pci::PciAddress,
+    pages: [u64; 4],
+) -> Result<bool, VtdError> {
+    if !VTD_INITIALIZED.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    let (unit_index, domain_id) =
+        domain_for_pci_requester(requester).ok_or(VtdError::DmaDomainUnavailable)?;
+    let address_width = u8::try_from(
+        VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
+    )
+    .map_err(|_| VtdError::InvalidCapabilities)?;
+    let host_address_width = u8::try_from(
+        VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
+    )
+    .map_err(|_| VtdError::TableAddressWidth)?;
+
+    let mut staged = 0_usize;
+    while staged < pages.len() {
+        let physical = pages[staged];
+        if let Err(error) = stage_dma_page_mapping(
+            unit_index,
+            domain_id,
+            physical,
+            physical,
+            address_width,
+            host_address_width,
+            true,
+            true,
+        ) {
+            while staged > 0 {
+                staged -= 1;
+                let rollback = remove_staged_dma_page_mapping(
+                    unit_index,
+                    domain_id,
+                    pages[staged],
+                    address_width,
+                    host_address_width,
+                );
+                if rollback.is_err() {
+                    return Err(VtdError::TableAllocation);
+                }
+            }
+            return Err(error);
+        }
+        staged += 1;
+    }
+    Ok(true)
+}
+
 /// Removes one staged 4 KiB DMA page from a non-present device domain.
 ///
 /// Because the context is deliberately non-present, no device transaction can
