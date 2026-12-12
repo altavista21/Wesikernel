@@ -2677,11 +2677,126 @@ fn rmrr_identity_page_range(
     Ok((base, end))
 }
 
-/// RMRR endpoint scopes are supported by the current requester-domain preflight.
-/// Sub-hierarchy scopes cover every requester below a bridge and must not be
-/// treated as a single bridge requester until PCI topology expansion is implemented.
+/// Resolves an ACPI DMAR scope into its covered PCI requester IDs.
+/// Endpoint scopes yield one BDF; sub-hierarchy scopes enumerate every present
+/// function on buses routed below the terminal PCI-to-PCI bridge.
+fn resolve_device_scope_requesters_with<F>(
+    scope: &crate::acpi::DmarDeviceScope,
+    mut read_config: F,
+    requesters: &mut [PciRequesterId; MAX_DEVICE_DOMAINS],
+) -> Result<usize, DmarScopeResolveError>
+where
+    F: FnMut(crate::pci::PciAddress, u8) -> Option<u32>,
+{
+    if scope.scope_type == 1 {
+        let requester = resolve_device_scope_with(scope, read_config)?
+            .ok_or(DmarScopeResolveError::InvalidPath)?;
+        requesters[0] = requester;
+        return Ok(1);
+    }
+    if scope.scope_type != 2 {
+        return Ok(0);
+    }
+    if scope.segment != 0 {
+        return Err(DmarScopeResolveError::UnsupportedSegment);
+    }
+
+    let path_count = usize::from(scope.path_count);
+    if path_count == 0 || path_count > scope.path.len() {
+        return Err(DmarScopeResolveError::InvalidPath);
+    }
+
+    let mut bus = scope.start_bus;
+    let mut bridge = crate::pci::PciAddress {
+        bus,
+        device: 0,
+        function: 0,
+    };
+
+    for (index, path) in scope.path.iter().take(path_count).enumerate() {
+        bridge = crate::pci::PciAddress {
+            bus,
+            device: path.device,
+            function: path.function,
+        };
+        let identity = read_config(bridge, 0).ok_or(DmarScopeResolveError::MissingFunction)?;
+        if identity as u16 == 0xffff || identity as u16 == 0 {
+            return Err(DmarScopeResolveError::MissingFunction);
+        }
+        let class = read_config(bridge, 8).ok_or(DmarScopeResolveError::InvalidBridge)?;
+        if (class >> 24) as u8 != 0x06 || (class >> 16) as u8 != 0x04 {
+            return Err(DmarScopeResolveError::InvalidBridge);
+        }
+        let buses = read_config(bridge, 0x18).ok_or(DmarScopeResolveError::InvalidBusNumbers)?;
+        let primary = buses as u8;
+        let secondary = (buses >> 8) as u8;
+        let subordinate = (buses >> 16) as u8;
+        if primary != bus || secondary == 0 || secondary == bus || subordinate < secondary {
+            return Err(DmarScopeResolveError::InvalidBusNumbers);
+        }
+        if index + 1 < path_count {
+            bus = secondary;
+        } else {
+            let mut count = 0_usize;
+            for downstream_bus in secondary..=subordinate {
+                for device in 0..32_u8 {
+                    let function_zero = crate::pci::PciAddress {
+                        bus: downstream_bus,
+                        device,
+                        function: 0,
+                    };
+                    let identity = match read_config(function_zero, 0) {
+                        Some(value) if value as u16 != 0xffff && value as u16 != 0 => value,
+                        _ => continue,
+                    };
+                    let header = read_config(function_zero, 0x0c)
+                        .ok_or(DmarScopeResolveError::MissingFunction)?;
+                    let function_limit = if ((header >> 16) as u8 & 0x80) != 0 {
+                        8
+                    } else {
+                        1
+                    };
+                    for function in 0..function_limit {
+                        let address = crate::pci::PciAddress {
+                            bus: downstream_bus,
+                            device,
+                            function,
+                        };
+                        let function_identity = if function == 0 {
+                            Some(identity)
+                        } else {
+                            read_config(address, 0)
+                        };
+                        let Some(function_identity) = function_identity else {
+                            continue;
+                        };
+                        if function_identity as u16 == 0xffff || function_identity as u16 == 0 {
+                            continue;
+                        }
+                        if count == requesters.len() {
+                            return Err(DmarScopeResolveError::InvalidPath);
+                        }
+                        requesters[count] = PciRequesterId {
+                            segment: scope.segment,
+                            bus: downstream_bus,
+                            device,
+                            function,
+                        };
+                        count += 1;
+                    }
+                }
+            }
+            return Ok(count);
+        }
+    }
+
+    let _ = bridge;
+    Err(DmarScopeResolveError::InvalidPath)
+}
+
+/// RMRR endpoint and sub-hierarchy scopes are supported by bounded PCI enumeration.
 fn validate_rmrr_scope_type(scope_type: u8) -> Result<(), VtdError> {
-    if scope_type == 1 {
+    if scope_type == 1 || scope_type == 2 {
         Ok(())
     } else {
         Err(VtdError::DmaDomainUnavailable)
@@ -2692,6 +2807,18 @@ fn validate_rmrr_scope_type(scope_type: u8) -> Result<(), VtdError> {
 /// This is a preflight only: it deliberately does not install identity mappings.
 fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdError> {
     let mut resolved_count = 0_usize;
+    let mut rmrr_requesters = [PciRequesterId {
+        segment: 0,
+        bus: 0,
+        device: 0,
+        function: 0,
+    }; MAX_DEVICE_DOMAINS];
+    let mut drhd_requesters = [PciRequesterId {
+        segment: 0,
+        bus: 0,
+        device: 0,
+        function: 0,
+    }; MAX_DEVICE_DOMAINS];
 
     for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
         let Some(region_index) = scope.rmrr_region_index else {
@@ -2708,50 +2835,59 @@ fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdErr
         validate_rmrr_scope_type(scope.scope_type)?;
         let _identity_range =
             rmrr_identity_page_range(region.base, region.limit_inclusive, dmar.host_address_width)?;
+        let requester_count = resolve_device_scope_requesters_with(
+            scope,
+            crate::pci::read_config,
+            &mut rmrr_requesters,
+        )
+        .map_err(|_| VtdError::DmaDomainUnavailable)?;
+        if requester_count == 0 {
+            return Err(VtdError::DmaDomainUnavailable);
+        }
 
-        let requester = resolve_device_scope(scope)
-            .map_err(|_| VtdError::DmaDomainUnavailable)?
-            .ok_or(VtdError::DmaDomainUnavailable)?;
-        let mut explicit_owner = None;
-        let mut include_all_owner = None;
-
-        for (unit_index, unit) in dmar
-            .remapping_units
-            .iter()
-            .take(dmar.remapping_unit_count)
-            .enumerate()
-        {
-            if unit.segment != requester.segment {
-                continue;
-            }
-            if unit.include_all {
-                if include_all_owner.replace(unit_index).is_some() {
-                    return Err(VtdError::DmaDomainUnavailable);
-                }
-                continue;
-            }
-
-            for drhd_scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
-                if drhd_scope.rmrr_region_index.is_some()
-                    || usize::from(drhd_scope.remapping_unit_index) != unit_index
-                    || (drhd_scope.scope_type != 1 && drhd_scope.scope_type != 2)
-                {
+        for requester in rmrr_requesters.iter().take(requester_count) {
+            let mut explicit_owner = None;
+            let mut include_all_owner = None;
+            for (unit_index, unit) in dmar
+                .remapping_units
+                .iter()
+                .take(dmar.remapping_unit_count)
+                .enumerate()
+            {
+                if unit.segment != requester.segment {
                     continue;
                 }
-                let resolved =
-                    resolve_device_scope(drhd_scope).map_err(|_| VtdError::DmaDomainUnavailable)?;
-                if resolved == Some(requester) {
-                    if explicit_owner.replace(unit_index).is_some() {
+                if unit.include_all {
+                    if include_all_owner.replace(unit_index).is_some() {
                         return Err(VtdError::DmaDomainUnavailable);
+                    }
+                    continue;
+                }
+                for drhd_scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
+                    if drhd_scope.rmrr_region_index.is_some()
+                        || usize::from(drhd_scope.remapping_unit_index) != unit_index
+                        || (drhd_scope.scope_type != 1 && drhd_scope.scope_type != 2)
+                    {
+                        continue;
+                    }
+                    let drhd_count = resolve_device_scope_requesters_with(
+                        drhd_scope,
+                        crate::pci::read_config,
+                        &mut drhd_requesters,
+                    )
+                    .map_err(|_| VtdError::DmaDomainUnavailable)?;
+                    if drhd_requesters.iter().take(drhd_count).any(|entry| entry == requester) {
+                        if explicit_owner.replace(unit_index).is_some() {
+                            return Err(VtdError::DmaDomainUnavailable);
+                        }
                     }
                 }
             }
+            if explicit_owner.is_none() && include_all_owner.is_none() {
+                return Err(VtdError::DmaDomainUnavailable);
+            }
+            resolved_count += 1;
         }
-
-        if explicit_owner.is_none() && include_all_owner.is_none() {
-            return Err(VtdError::DmaDomainUnavailable);
-        }
-        resolved_count += 1;
     }
 
     Ok(resolved_count)
