@@ -137,6 +137,58 @@ fn run_ahci_multisector_self_test(
     Ok((start_lba, TEST_SECTORS))
 }
 
+fn verify_fat32_write(path: &[u8]) -> Result<(), &'static str> {
+    const OFFSET: u64 = 4090;
+    const LENGTH: usize = 32;
+    let mut file = vfs::open(path, vfs::OpenFlags::READ_WRITE)
+        .map_err(|_| "FAT32 writable open failed")?;
+    let mut original = [0_u8; LENGTH];
+    let mut readback = [0_u8; LENGTH];
+    let mut pattern = [0_u8; LENGTH];
+    for (index, byte) in pattern.iter_mut().enumerate() {
+        *byte = (index as u8).wrapping_mul(17).wrapping_add(0x63);
+    }
+
+    let original_count = file
+        .read(OFFSET, &mut original)
+        .map_err(|_| "FAT32 write test initial read failed")?;
+    if original_count != LENGTH {
+        return Err("FAT32 write test initial read was short");
+    }
+    let written = file
+        .write(OFFSET, &pattern)
+        .map_err(|_| "FAT32 in-place write failed")?;
+    if written != LENGTH {
+        return Err("FAT32 in-place write was short");
+    }
+    let read_count = file
+        .read(OFFSET, &mut readback)
+        .map_err(|_| "FAT32 write readback failed")?;
+    if read_count != LENGTH || readback != pattern {
+        let _ = file.write(OFFSET, &original);
+        return Err("FAT32 write readback mismatch");
+    }
+
+    let restored = file
+        .write(OFFSET, &original)
+        .map_err(|_| "FAT32 write test restore failed")?;
+    if restored != LENGTH {
+        return Err("FAT32 write test restore was short");
+    }
+    readback.fill(0xff);
+    let final_count = file
+        .read(OFFSET, &mut readback)
+        .map_err(|_| "FAT32 restored data read failed")?;
+    if final_count != LENGTH || readback != original {
+        return Err("FAT32 write test did not restore original data");
+    }
+    if file.write(16_384, &pattern).map_err(|_| "FAT32 EOF write check failed")? != 0 {
+        return Err("FAT32 write beyond EOF was not bounded");
+    }
+    file.close().map_err(|_| "FAT32 writable close failed")?;
+    Ok(())
+}
+
 fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'static str> {
     fat32::mount_auto(device.block_device_id, b"/fat32", &QEMU_FAT32_VOLUME)
         .map_err(|_| "FAT32 mount failed")?;
@@ -172,15 +224,20 @@ fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'s
         b"Wesikernel FAT32 nested-directory test\n",
     )?;
     verify_fat32_multicluster_file(b"/fat32/MULTI.BIN")?;
+    verify_fat32_write(b"/fat32/MULTI.BIN")?;
 
     if vfs::stat(b"/fat32/missing.txt") != Err(vfs::VfsError::NotFound) {
         return Err("FAT32 missing path did not return NotFound");
     }
-    if !matches!(
-        vfs::open(b"/fat32/HELLO.TXT", vfs::OpenFlags::READ_WRITE),
-        Err(vfs::VfsError::PermissionDenied)
-    ) {
-        return Err("FAT32 write access was not denied");
+    let create_flags = vfs::OpenFlags {
+        read: true,
+        write: true,
+        create: true,
+        truncate: false,
+        append: false,
+    };
+    if !matches!(vfs::open(b"/fat32/HELLO.TXT", create_flags), Err(vfs::VfsError::PermissionDenied)) {
+        return Err("FAT32 unsupported create flag was accepted");
     }
 
     Ok(())
