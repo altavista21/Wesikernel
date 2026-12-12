@@ -137,15 +137,9 @@ fn run_ahci_multisector_self_test(
     Ok((start_lba, TEST_SECTORS))
 }
 
-fn run_fat32_qemu_self_test(
-    device: &ahci::AhciSataDeviceInfo,
-) -> Result<(), &'static str> {
-    fat32::mount_auto(
-        device.block_device_id,
-        b"/fat32",
-        &QEMU_FAT32_VOLUME,
-    )
-    .map_err(|_| "FAT32 mount failed")?;
+fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'static str> {
+    fat32::mount_auto(device.block_device_id, b"/fat32", &QEMU_FAT32_VOLUME)
+        .map_err(|_| "FAT32 mount failed")?;
 
     let root = vfs::stat(b"/fat32").map_err(|_| "FAT32 root stat failed")?;
     if root.node_type != vfs::NodeType::Directory {
@@ -992,7 +986,9 @@ pub extern "C" fn _start() -> ! {
                                                                 == *b"WESIKERNEL-TEST-DISK"
                                                         {
                                                             qemu_test_controller = true;
-                                                            match run_fat32_qemu_self_test(&device_info) {
+                                                            match run_fat32_qemu_self_test(
+                                                                &device_info,
+                                                            ) {
                                                                 Ok(()) => {
                                                                     let _ = serial::write_line(
                                                                         "[OK] FAT32 QEMU integration: mount, short/LFN lookup, directory enumeration, nested read, NotFound, and read-only policy verified",
