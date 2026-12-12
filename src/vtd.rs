@@ -2876,7 +2876,11 @@ fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdErr
                         &mut drhd_requesters,
                     )
                     .map_err(|_| VtdError::DmaDomainUnavailable)?;
-                    if drhd_requesters.iter().take(drhd_count).any(|entry| entry == requester) {
+                    if drhd_requesters
+                        .iter()
+                        .take(drhd_count)
+                        .any(|entry| entry == requester)
+                    {
                         if explicit_owner.replace(unit_index).is_some() {
                             return Err(VtdError::DmaDomainUnavailable);
                         }
