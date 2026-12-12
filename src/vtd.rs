@@ -597,16 +597,23 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
     const QI_SUBMISSION_TIMEOUT_ITERATIONS: usize = 1_000_000;
     const QI_INITIAL_BATCH_ENTRIES: usize = 3;
 
+    CPU_CACHE_LINE_SIZE.store(
+        detect_cpu_cache_line_size().unwrap_or(0) as u64,
+        Ordering::Release,
+    );
+
     // Preflight every unit before writing any unit, avoiding predictable partial setup.
     for unit_index in 0..summary.unit_count {
         let unit = &summary.units[unit_index];
         if unit.qi_queue_physical == 0 {
             continue;
         }
-        if !unit.capabilities.coherent {
+        if !unit.capabilities.coherent
+            && CPU_CACHE_LINE_SIZE.load(Ordering::Acquire) == 0
+        {
             let _ = writeln!(
                 crate::serial::EmergencyWriter,
-                "[WARN] VT-d unit {} QI activation skipped: queue memory coherency is not guaranteed; DMA translation remains disabled",
+                "[WARN] VT-d unit {} QI activation skipped: non-coherent queue memory and CPU cache flush support unavailable; DMA translation remains disabled",
                 unit_index
             );
             continue;
@@ -649,7 +656,9 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
 
     for unit_index in 0..summary.unit_count {
         let unit = &mut summary.units[unit_index];
-        if unit.qi_queue_physical == 0 || !unit.capabilities.coherent {
+        if unit.qi_queue_physical == 0
+            || (!unit.capabilities.coherent && CPU_CACHE_LINE_SIZE.load(Ordering::Acquire) == 0)
+        {
             continue;
         }
 
@@ -657,6 +666,17 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
         let fault_status = read_u32(unit.virtual_base + REGISTER_FAULT_STATUS);
         let command = encode_qi_enable_command(global_status, fault_status)?;
         let queue_address = encode_qi_address(unit.qi_queue_physical, host_address_width.min(52))?;
+
+        if !unit.capabilities.coherent {
+            let queue_virtual =
+                crate::hhdm::physical_range_to_virtual(unit.qi_queue_physical, PAGE_SIZE)
+                    .map_err(VtdError::Hhdm)?;
+            let completion_virtual =
+                crate::hhdm::physical_range_to_virtual(unit.qi_completion_physical, PAGE_SIZE)
+                    .map_err(VtdError::Hhdm)?;
+            flush_cache_range(queue_virtual, PAGE_SIZE as usize)?;
+            flush_cache_range(completion_virtual, core::mem::size_of::<u32>())?;
+        }
 
         write_u64(unit.virtual_base + REGISTER_QI_TAIL, 0);
         if read_u64(unit.virtual_base + REGISTER_QI_TAIL) != 0 {
@@ -722,6 +742,16 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             }
             // SAFETY: The completion page is pinned and hardware-owned for this
             // published wait descriptor; volatile read observes its status write.
+            if !unit.capabilities.coherent
+                && flush_cache_range(
+                    completion_virtual as u64,
+                    core::mem::size_of::<u32>(),
+                )
+                .is_err()
+            {
+                let _ = recover_qi_unit(unit.virtual_base);
+                return Err(VtdError::QiHardwareBusy);
+            }
             let completion = unsafe { ptr::read_volatile(completion_virtual) };
             if completion == QI_COMPLETION_STATUS_DATA {
                 completed = true;
