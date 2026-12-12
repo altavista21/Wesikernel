@@ -498,7 +498,7 @@ fn volume_from_context(context: usize) -> Result<&'static Fat32Volume, Fat32Erro
 
 fn map_error(error: Fat32Error) -> VfsError {
     match error {
-        Fat32Error::NotFound => VfsError::NotMounted,
+        Fat32Error::NotFound => VfsError::NotFound,
         Fat32Error::ReadOnly => VfsError::PermissionDenied,
         Fat32Error::InvalidName => VfsError::InvalidPath,
         _ => VfsError::Io,
