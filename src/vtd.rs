@@ -1580,6 +1580,9 @@ pub fn stage_dma_page_mapping(
     {
         return Err(VtdError::DmaDomainUnavailable);
     }
+    if !crate::pmm::is_frame_pinned(physical_address).map_err(VtdError::Pmm)? {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
 
     let _guard = DmaMappingGuard::acquire();
     let leaf_index = ensure_second_level_path(
@@ -1622,8 +1625,8 @@ pub fn stage_dma_page_mapping(
 /// Removes one staged 4 KiB DMA page from a non-present device domain.
 ///
 /// Because the context is deliberately non-present, no device transaction can
-/// be in flight through this mapping. This function therefore does not claim
-/// to provide live-device DMA fencing or safe frame reclamation.
+/// be in flight through this mapping. After clearing and verifying the leaf,
+/// this function releases the PMM pin and returns the now-unpinned frame.
 pub fn remove_staged_dma_page_mapping(
     unit_index: usize,
     domain_id: u16,
@@ -1672,7 +1675,9 @@ pub fn remove_staged_dma_page_mapping(
     if unsafe { ptr::read_volatile(leaf) } != 0 {
         return Err(VtdError::TableAllocation);
     }
-    Ok(entry & !PAGE_MASK)
+    let physical_address = entry & !PAGE_MASK;
+    crate::pmm::unpin_frame(physical_address).map_err(VtdError::Pmm)?;
+    Ok(physical_address)
 }
 
 /// Installs and removes a temporary leaf mapping in an inactive domain.
