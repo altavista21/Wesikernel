@@ -1,10 +1,12 @@
-//! Read-only FAT32 filesystem backend for the allocation-free VFS.
+//! FAT32 filesystem backend for the allocation-free VFS.
 //!
 //! Supports MBR FAT32 partitions and superfloppy FAT32 volumes, short 8.3
 //! names, validated ASCII long filenames, nested directories, directory
-//! enumeration, and random-access file reads. The backend is read-only.
+//! enumeration, random-access reads, and bounded in-place writes to existing files.
+//! File creation, truncation, append, and file-size changes are not supported yet.
 
-use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+use core::hint::spin_loop;
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use crate::block::{self, BlockDeviceInfo, BlockError};
 use crate::vfs::{self, FilesystemOps, Metadata, NodeType, OpenFlags, VfsError};
@@ -64,6 +66,7 @@ pub struct Fat32Volume {
     sectors_per_cluster: AtomicU8,
     root_cluster: AtomicU32,
     cluster_count: AtomicU32,
+    write_lock: AtomicBool,
 }
 
 impl Fat32Volume {
@@ -79,6 +82,7 @@ impl Fat32Volume {
             sectors_per_cluster: AtomicU8::new(0),
             root_cluster: AtomicU32::new(0),
             cluster_count: AtomicU32::new(0),
+            write_lock: AtomicBool::new(false),
         }
     }
 
@@ -117,6 +121,7 @@ static FAT32_VFS_OPS: FilesystemOps = FilesystemOps {
 
 /// Initializes a volume from a FAT32 boot sector at partition_lba.
 /// The volume must have static storage and may only be initialized once.
+/// Writes currently overwrite bytes inside existing files without changing file size.
 pub fn mount(
     device_id: usize,
     partition_lba: u64,
@@ -584,6 +589,26 @@ fn volume_from_context(context: usize) -> Result<&'static Fat32Volume, Fat32Erro
     Ok(volume)
 }
 
+struct WriteGuard<'a>(&'a AtomicBool);
+
+impl<'a> WriteGuard<'a> {
+    fn acquire(lock: &'a AtomicBool) -> Self {
+        while lock
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spin_loop();
+        }
+        Self(lock)
+    }
+}
+
+impl Drop for WriteGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 fn map_error(error: Fat32Error) -> VfsError {
     match error {
         Fat32Error::NotFound => VfsError::NotFound,
@@ -594,13 +619,16 @@ fn map_error(error: Fat32Error) -> VfsError {
 }
 
 fn vfs_open(context: usize, path: &[u8], flags: OpenFlags) -> Result<u64, VfsError> {
-    if !flags.read || flags.write || flags.create || flags.truncate || flags.append {
+    if flags.create || flags.truncate || flags.append {
         return Err(VfsError::PermissionDenied);
     }
     let volume = volume_from_context(context).map_err(map_error)?;
     let (device, geometry) = volume.geometry().map_err(map_error)?;
+    if flags.write && block::info(device as usize).map_err(|_| VfsError::Io)?.read_only {
+        return Err(VfsError::PermissionDenied);
+    }
     let entry = resolve_path(device, &geometry, path).map_err(map_error)?;
-    if entry.attributes & 0x10 != 0 {
+    if entry.attributes & 0x10 != 0 || (entry.size != 0 && entry.first_cluster < 2) {
         return Err(VfsError::PermissionDenied);
     }
     Ok((u64::from(entry.first_cluster) << 32) | u64::from(entry.size))
@@ -674,12 +702,73 @@ fn vfs_read(
 
 fn vfs_write(
     context: usize,
-    _handle: u64,
-    _offset: u64,
-    _buffer: &[u8],
+    handle: u64,
+    offset: u64,
+    buffer: &[u8],
 ) -> Result<usize, VfsError> {
-    volume_from_context(context).map_err(map_error)?;
-    Err(VfsError::PermissionDenied)
+    let volume = volume_from_context(context).map_err(map_error)?;
+    let (device, geometry) = volume.geometry().map_err(map_error)?;
+    let first_cluster = (handle >> 32) as u32;
+    let file_size = handle as u32;
+    if buffer.is_empty() || offset >= u64::from(file_size) {
+        return Ok(0);
+    }
+    if first_cluster < 2 {
+        return Err(VfsError::Io);
+    }
+
+    let _guard = WriteGuard::acquire(&volume.write_lock);
+    let remaining = (u64::from(file_size) - offset).min(buffer.len() as u64) as usize;
+    let cluster_bytes = u64::from(geometry.sectors_per_cluster) * SECTOR_SIZE as u64;
+    let mut cluster_index = offset / cluster_bytes;
+    let mut cluster = first_cluster;
+    let mut traversed = 0_u32;
+    while cluster_index != 0 {
+        cluster = next_cluster(device, &geometry, cluster)
+            .map_err(map_error)?
+            .ok_or(VfsError::Io)?;
+        cluster_index -= 1;
+        traversed += 1;
+        if traversed > geometry.cluster_count {
+            return Err(VfsError::Io);
+        }
+    }
+
+    let mut in_cluster_offset = (offset % cluster_bytes) as usize;
+    let mut copied = 0_usize;
+    while copied < remaining {
+        let sector_index = in_cluster_offset / SECTOR_SIZE;
+        let sector_offset = in_cluster_offset % SECTOR_SIZE;
+        let lba = cluster_lba(&geometry, cluster)
+            .map_err(map_error)?
+            .checked_add(sector_index as u64)
+            .ok_or(VfsError::Io)?;
+        let count = (SECTOR_SIZE - sector_offset).min(remaining - copied);
+        if sector_offset == 0 && count == SECTOR_SIZE {
+            block::write(device as usize, lba, 1, &buffer[copied..copied + count])
+                .map_err(|_| VfsError::Io)?;
+        } else {
+            let mut sector = [0_u8; SECTOR_SIZE];
+            read_sector(device, lba, &mut sector).map_err(map_error)?;
+            sector[sector_offset..sector_offset + count]
+                .copy_from_slice(&buffer[copied..copied + count]);
+            block::write(device as usize, lba, 1, &sector).map_err(|_| VfsError::Io)?;
+        }
+        copied += count;
+        in_cluster_offset += count;
+
+        if in_cluster_offset == cluster_bytes as usize && copied < remaining {
+            cluster = next_cluster(device, &geometry, cluster)
+                .map_err(map_error)?
+                .ok_or(VfsError::Io)?;
+            in_cluster_offset = 0;
+            traversed += 1;
+            if traversed > geometry.cluster_count {
+                return Err(VfsError::Io);
+            }
+        }
+    }
+    Ok(copied)
 }
 
 fn short_name_to_bytes(raw: &[u8; 11], output: &mut [u8]) -> Result<usize, VfsError> {
