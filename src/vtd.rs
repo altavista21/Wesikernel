@@ -4118,6 +4118,16 @@ pub fn self_check() -> bool {
     {
         return false;
     }
+    if encode_present_context_entry(0x0012_3000, 7, 2)
+        != Ok((0x0012_3001, (7_u64 << 8) | 2))
+        || encode_present_context_entry(0, 7, 2).is_ok()
+        || encode_present_context_entry(0x0012_3001, 7, 2).is_ok()
+        || encode_present_context_entry(0x0012_3000, 0, 2).is_ok()
+        || encode_present_context_entry(0x0012_3000, 7, 0).is_ok()
+        || encode_present_context_entry(0x0012_3000, 7, 4).is_ok()
+    {
+        return false;
+    }
 
     let mut scope = crate::acpi::DmarDeviceScope {
         scope_type: 1,
@@ -4686,6 +4696,28 @@ fn encode_root_entry(context_table_physical: u64) -> Result<u64, VtdError> {
         return Err(VtdError::TableAddressWidth);
     }
     Ok(context_table_physical | 1)
+}
+
+/// Encodes a VT-d second-level context entry without publishing it to hardware.
+/// The caller must keep Present clear until every requester mapping is preflighted
+/// and the global translation activation sequence is ready.
+fn encode_present_context_entry(
+    second_level_root: u64,
+    domain_id: u16,
+    address_width: u8,
+) -> Result<(u64, u64), VtdError> {
+    if second_level_root == 0
+        || second_level_root & PAGE_MASK != 0
+        || second_level_root & !0x000f_ffff_ffff_f000 != 0
+        || domain_id == 0
+        || !(1..=3).contains(&address_width)
+    {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+
+    let low = second_level_root | 1;
+    let high = encode_nonpresent_context_high(domain_id, address_width)?;
+    Ok((low, high))
 }
 
 /// Recursively validates a prepared second-level hierarchy. Every child table
