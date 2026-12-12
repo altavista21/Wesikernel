@@ -111,12 +111,12 @@ fn quiescence_registers_are_idle(
 
 /// Exercises quiescence proof validation against stale and active-device states.
 pub fn quiescence_validation_self_check() -> bool {
-    let idle = quiescence_registers_are_idle(0x0006, 0, 0, 0x0000_0001);
-    let bus_master_enabled = quiescence_registers_are_idle(0x0006 | (1 << 2), 0, 0, 0);
-    let command_in_flight = quiescence_registers_are_idle(0x0006, 1, 0, 0);
-    let sata_active = quiescence_registers_are_idle(0x0006, 0, 1, 0);
-    let command_engine_running = quiescence_registers_are_idle(0x0006, 0, 0, 1 << 15);
-    let fis_engine_running = quiescence_registers_are_idle(0x0006, 0, 0, 1 << 14);
+    let idle = quiescence_registers_are_idle(0x0002, 0, 0, 0x0000_0001);
+    let bus_master_enabled = quiescence_registers_are_idle(0x0006, 0, 0, 0);
+    let command_in_flight = quiescence_registers_are_idle(0x0002, 1, 0, 0);
+    let sata_active = quiescence_registers_are_idle(0x0002, 0, 1, 0);
+    let command_engine_running = quiescence_registers_are_idle(0x0002, 0, 0, 1 << 15);
+    let fis_engine_running = quiescence_registers_are_idle(0x0002, 0, 0, 1 << 14);
     idle
         && !bus_master_enabled
         && !command_in_flight
