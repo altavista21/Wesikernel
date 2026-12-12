@@ -2018,6 +2018,9 @@ pub fn stage_dma_page_mapping(
         Ordering::Relaxed,
     );
     VTD_DMA_MAPPINGS[registry_slot].store(physical_address, Ordering::Release);
+    if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
+        flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
+    }
     if let Err(error) = submit_domain_iotlb_invalidation(unit_index, domain_id) {
         return Err(error);
     }
@@ -2097,6 +2100,9 @@ pub fn remove_staged_dma_page_mapping(
         if unsafe { ptr::read_volatile(leaf) } != 0 {
             return Err(VtdError::TableAllocation);
         }
+    }
+    if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
+        flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
     }
     if VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire) {
         submit_domain_iotlb_invalidation(unit_index, domain_id)?;
