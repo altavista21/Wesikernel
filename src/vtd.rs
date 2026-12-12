@@ -2677,6 +2677,17 @@ fn rmrr_identity_page_range(
     Ok((base, end))
 }
 
+/// RMRR endpoint scopes are supported by the current requester-domain preflight.
+/// Sub-hierarchy scopes cover every requester below a bridge and must not be
+/// treated as a single bridge requester until PCI topology expansion is implemented.
+fn validate_rmrr_scope_type(scope_type: u8) -> Result<(), VtdError> {
+    if scope_type == 1 {
+        Ok(())
+    } else {
+        Err(VtdError::DmaDomainUnavailable)
+    }
+}
+
 /// Resolves every PCI requester named by an RMRR to exactly one DRHD unit.
 /// This is a preflight only: it deliberately does not install identity mappings.
 fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdError> {
@@ -2691,9 +2702,10 @@ fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdErr
             .get(usize::from(region_index))
             .filter(|_| usize::from(region_index) < dmar.reserved_region_count)
             .ok_or(VtdError::DmaDomainUnavailable)?;
-        if scope.segment != region.segment || (scope.scope_type != 1 && scope.scope_type != 2) {
+        if scope.segment != region.segment {
             return Err(VtdError::DmaDomainUnavailable);
         }
+        validate_rmrr_scope_type(scope.scope_type)?;
         let _identity_range =
             rmrr_identity_page_range(region.base, region.limit_inclusive, dmar.host_address_width)?;
 
@@ -3200,7 +3212,10 @@ pub fn self_check() -> bool {
     if !dma_mapping_registry_self_check() {
         return false;
     }
-    if rmrr_identity_page_range(0x1000, 0x2fff, 48) != Ok((0x1000, 0x3000))
+    if validate_rmrr_scope_type(1).is_err()
+        || validate_rmrr_scope_type(2).is_ok()
+        || validate_rmrr_scope_type(0).is_ok()
+        || rmrr_identity_page_range(0x1000, 0x2fff, 48) != Ok((0x1000, 0x3000))
         || rmrr_identity_page_range(0x2000, 0x2fff, 48) != Ok((0x2000, 0x3000))
         || rmrr_identity_page_range(0x1003, 0x2fff, 48).is_ok()
         || rmrr_identity_page_range(0x1000, 0x2ffe, 48).is_ok()
