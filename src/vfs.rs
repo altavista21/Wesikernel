@@ -82,7 +82,8 @@ pub struct FilesystemOps {
     pub write:
         fn(context: usize, handle: u64, offset: u64, buffer: &[u8]) -> Result<usize, VfsError>,
     pub stat: fn(context: usize, path: &[u8]) -> Result<Metadata, VfsError>,
-    pub readdir: fn(context: usize, path: &[u8], index: usize, name: &mut [u8]) -> Result<usize, VfsError>,
+    pub readdir:
+        fn(context: usize, path: &[u8], index: usize, name: &mut [u8]) -> Result<usize, VfsError>,
 }
 
 #[derive(Clone, Copy)]
