@@ -489,6 +489,39 @@ fn requester_key(requester: PciRequesterId) -> Result<u64, VtdError> {
         + 1)
 }
 
+/// Returns the unique reserved VT-d domain for a PCI requester, if one exists.
+pub fn domain_for_pci_requester(address: crate::pci::PciAddress) -> Option<(usize, u16)> {
+    if !VTD_INITIALIZED.load(Ordering::Acquire) {
+        return None;
+    }
+    let key = requester_key(PciRequesterId {
+        segment: 0,
+        bus: address.bus,
+        device: address.device,
+        function: address.function,
+    })
+    .ok()?;
+
+    let mut found = None;
+    for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
+        let capacity = VTD_DOMAIN_CAPACITIES[unit_index].load(Ordering::Acquire);
+        if capacity == 0 {
+            continue;
+        }
+        for domain_index in 0..MAX_DEVICE_DOMAINS {
+            if VTD_DEVICE_DOMAINS[unit_index][domain_index].load(Ordering::Acquire) != key {
+                continue;
+            }
+            let domain_id = u16::try_from(domain_index + 1).ok()?;
+            if u64::from(domain_id) >= capacity || found.is_some() {
+                return None;
+            }
+            found = Some((unit_index, domain_id));
+        }
+    }
+    found
+}
+
 fn write_nonpresent_context_template(
     unit_index: usize,
     requester: PciRequesterId,
