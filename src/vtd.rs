@@ -1161,9 +1161,8 @@ fn validate_qi_address(register_value: u64, address_width: u8) -> Result<u64, Vt
     validate_qi_queue_address(register_value, address_width)
 }
 
-/// Verifies that a VT-d unit is safe to enter a future QI submission path.
-/// This deliberately does not write MMIO: queue coherency and a completely idle
-/// hardware queue are mandatory before any later activation implementation.
+/// Verifies that a VT-d unit is safe to enter the guarded QI activation path.
+/// A non-coherent unit requires verified CPU cache-flush support and an idle queue.
 fn validate_qi_submission_preconditions(
     capabilities: &VtdCapabilities,
     global_status: u32,
