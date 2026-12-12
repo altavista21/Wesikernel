@@ -11,6 +11,7 @@ pub mod dma_policy;
 pub mod driver;
 pub mod driver_protocol;
 mod exception;
+pub mod fat32;
 pub mod gdt;
 mod hhdm;
 pub mod idt;
@@ -31,7 +32,6 @@ mod timer;
 mod usercopy;
 mod usermode;
 pub mod vfs;
-pub mod fat32;
 pub mod vmm;
 pub mod vtd;
 
