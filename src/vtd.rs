@@ -46,6 +46,9 @@ static VTD_UNIT_COHERENT: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicBool::new(false) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_TRANSLATION_ACTIVE: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicBool::new(false) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_REQUESTER_INVENTORY_COMPLETE: AtomicBool = AtomicBool::new(false);
+static VTD_REQUESTER_INVENTORY_COUNT: AtomicU64 = AtomicU64::new(0);
+static VTD_REQUESTER_INVENTORY_UNRESOLVED: AtomicU64 = AtomicU64::new(0);
 static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
@@ -72,6 +75,56 @@ static VTD_DMA_MAPPING_IOVAS: [AtomicU64; MAX_DMA_MAPPINGS] =
     [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
 static VTD_DMA_MAPPING_DOMAINS: [AtomicU64; MAX_DMA_MAPPINGS] =
     [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
+
+/// Reports whether the complete supported PCI requester inventory has one
+/// prepared domain per function and every discovered DRHD is on segment zero.
+pub fn requester_inventory_complete() -> bool {
+    VTD_INITIALIZED.load(Ordering::Acquire)
+        && VTD_REQUESTER_INVENTORY_COMPLETE.load(Ordering::Acquire)
+}
+
+fn audit_requester_inventory(summary: &VtdSummary) {
+    let mut requester_count = 0_u64;
+    let mut unresolved_count = summary
+        .units
+        .iter()
+        .take(summary.unit_count)
+        .filter(|unit| unit.segment != 0)
+        .count() as u64;
+    crate::pci::scan(|device| {
+        requester_count = requester_count.saturating_add(1);
+        let requester = PciRequesterId {
+            segment: 0,
+            bus: device.address.bus,
+            device: device.address.device,
+            function: device.address.function,
+        };
+        match registered_domain_owner(requester) {
+            Ok(Some((unit_index, domain_id)))
+                if unit_index < summary.unit_count && domain_id != 0 => {}
+            Ok(Some(_)) | Ok(None) | Err(_) => {
+                unresolved_count = unresolved_count.saturating_add(1);
+            }
+        }
+    });
+
+    for unit in summary.units.iter().take(summary.unit_count) {
+        unresolved_count =
+            unresolved_count.saturating_add(unit.unresolved_endpoint_scope_count as u64);
+    }
+
+    let complete = requester_count != 0 && unresolved_count == 0;
+    VTD_REQUESTER_INVENTORY_COUNT.store(requester_count, Ordering::Release);
+    VTD_REQUESTER_INVENTORY_UNRESOLVED.store(unresolved_count, Ordering::Release);
+    VTD_REQUESTER_INVENTORY_COMPLETE.store(complete, Ordering::Release);
+    let _ = writeln!(
+        crate::serial::EmergencyWriter,
+        "[VT-d] requester inventory: {} PCI functions, {} unresolved; activation_ready={}",
+        requester_count,
+        unresolved_count,
+        complete
+    );
+}
 
 /// Returns the persistent root-table physical address for a discovered unit.
 pub fn root_table_physical(unit_index: usize) -> Option<u64> {
@@ -150,6 +203,7 @@ pub struct VtdCapabilities {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VtdUnitInfo {
+    pub segment: u16,
     pub register_base: u64,
     pub virtual_base: u64,
     pub version: u32,
@@ -174,6 +228,7 @@ pub struct VtdUnitInfo {
 
 impl VtdUnitInfo {
     const EMPTY: Self = Self {
+        segment: 0,
         register_base: 0,
         virtual_base: 0,
         version: 0,
@@ -223,6 +278,9 @@ pub fn initialize(
     if VTD_INITIALIZED.load(Ordering::Acquire) {
         return Err(VtdError::AlreadyInitialized);
     }
+    VTD_REQUESTER_INVENTORY_COMPLETE.store(false, Ordering::Release);
+    VTD_REQUESTER_INVENTORY_COUNT.store(0, Ordering::Release);
+    VTD_REQUESTER_INVENTORY_UNRESOLVED.store(0, Ordering::Release);
 
     let pat_index = pat.uncached_index.ok_or(VtdError::MissingPat)?;
     let memory_type = *pat
@@ -257,12 +315,13 @@ pub fn initialize(
             unit.register_base
         );
         match map_and_read_unit(unit.register_base, index, pat, dmar.host_address_width) {
-            Ok(info) => {
+            Ok(mut info) => {
                 let _ = writeln!(
                     crate::serial::EmergencyWriter,
                     "[VT-d DEBUG] unit {} registers read; preparing tables",
                     index
                 );
+                info.segment = unit.segment;
                 summary.units[index] = info;
                 summary.unit_count += 1;
             }
@@ -317,6 +376,12 @@ pub fn initialize(
     // Queue and completion pages are pinned before QI can reference them.
     // QI activation does not enable DMA translation.
     activate_qi_queues(&mut summary, dmar.host_address_width)?;
+
+    // Publish readiness only after RMRR validation, second-level table checks,
+    // root-table installation, and QI completion fencing have all succeeded.
+    // Non-zero PCI segments are explicitly unsupported by the legacy CF8/CFC
+    // configuration backend and therefore keep the inventory fail-closed.
+    audit_requester_inventory(&summary);
 
     let _ = crate::serial::write_emergency("[VT-d DEBUG] root/context table verification passed\n");
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
@@ -516,6 +581,7 @@ fn map_and_read_unit(
     };
 
     Ok(VtdUnitInfo {
+        segment: 0,
         register_base: physical_page,
         virtual_base: virtual_page,
         version,
@@ -2185,18 +2251,110 @@ pub fn stage_dma_page_mapping(
     }
     VTD_DMA_MAPPING_IOVAS[registry_slot].store(io_virtual_address, Ordering::Relaxed);
     VTD_DMA_MAPPING_DOMAINS[registry_slot].store(
-        ((unit_index as u64) << 32) | u64::from(domain_id),
+        dma_mapping_domain_key(unit_index, domain_id),
         Ordering::Relaxed,
     );
     VTD_DMA_MAPPINGS[registry_slot].store(physical_address, Ordering::Release);
+
     if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
-        flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
+        if let Err(error) = flush_cache_range(leaf as u64, core::mem::size_of::<u64>()) {
+            rollback_unpublished_dma_mapping(unit_index, leaf, registry_slot)?;
+            return Err(error);
+        }
     }
     if let Err(error) = submit_domain_iotlb_invalidation(unit_index, domain_id) {
+        rollback_unpublished_dma_mapping(unit_index, leaf, registry_slot)?;
         return Err(error);
     }
     let _ = leaf_index;
     Ok(())
+}
+
+/// Removes a newly staged mapping when the requester context is still non-present
+/// and translation has not been enabled. The frame remains pinned and owned by
+/// the caller. A failed cache flush leaves the registry record intact for diagnosis.
+fn rollback_unpublished_dma_mapping(
+    unit_index: usize,
+    leaf: *mut u64,
+    registry_slot: usize,
+) -> Result<(), VtdError> {
+    if VTD_TRANSLATION_ACTIVE
+        .get(unit_index)
+        .ok_or(VtdError::DmaDomainUnavailable)?
+        .load(Ordering::Acquire)
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+
+    // SAFETY: This mapping is not reachable from a present requester context.
+    unsafe {
+        ptr::write_volatile(leaf, 0);
+        core::sync::atomic::fence(Ordering::SeqCst);
+    }
+    // SAFETY: Verify that the staged leaf is no longer published.
+    if unsafe { ptr::read_volatile(leaf) } != 0 {
+        return Err(VtdError::TableAllocation);
+    }
+    if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
+        flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
+    }
+
+    VTD_DMA_MAPPINGS[registry_slot].store(0, Ordering::Release);
+    VTD_DMA_MAPPING_IOVAS[registry_slot].store(0, Ordering::Relaxed);
+    VTD_DMA_MAPPING_DOMAINS[registry_slot].store(0, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Stages all four pinned AHCI DMA pages in the requester's reserved domain.
+/// The pages use identity IOVAs and remain inaccessible until a Present context
+/// is installed and the translation engine is explicitly activated.
+pub fn stage_requester_dma_pages(
+    requester: crate::pci::PciAddress,
+    pages: [u64; 4],
+) -> Result<bool, VtdError> {
+    if !VTD_INITIALIZED.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    let (unit_index, domain_id) =
+        domain_for_pci_requester(requester).ok_or(VtdError::DmaDomainUnavailable)?;
+    let address_width =
+        u8::try_from(VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::InvalidCapabilities)?;
+    let host_address_width =
+        u8::try_from(VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::TableAddressWidth)?;
+
+    let mut staged = 0_usize;
+    while staged < pages.len() {
+        let physical = pages[staged];
+        if let Err(error) = stage_dma_page_mapping(
+            unit_index,
+            domain_id,
+            physical,
+            physical,
+            address_width,
+            host_address_width,
+            true,
+            true,
+        ) {
+            while staged > 0 {
+                staged -= 1;
+                let rollback = remove_staged_dma_page_mapping(
+                    unit_index,
+                    domain_id,
+                    pages[staged],
+                    address_width,
+                    host_address_width,
+                );
+                if rollback.is_err() {
+                    return Err(VtdError::TableAllocation);
+                }
+            }
+            return Err(error);
+        }
+        staged += 1;
+    }
+    Ok(true)
 }
 
 /// Removes one staged 4 KiB DMA page from a non-present device domain.
@@ -2246,7 +2404,7 @@ pub fn remove_dma_page_mapping_after_quiesce(
         return Err(VtdError::DmaDomainUnavailable);
     }
 
-    revoke_requester_context_after_quiesce(token, unit_index, domain_id)?;
+    revoke_requester_context_locked(token, unit_index, domain_id)?;
     if !token.is_still_quiesced() {
         return Err(VtdError::DmaDomainUnavailable);
     }
@@ -2262,7 +2420,27 @@ pub fn remove_dma_page_mapping_after_quiesce(
     )
 }
 
-fn revoke_requester_context_after_quiesce(
+/// Consumes an AHCI hardware-quiescence proof and invalidates its requester
+/// context and domain IOTLB before the caller may retire any associated DMA state.
+/// No VT-d state is touched when this kernel did not initialize a remapping unit.
+pub fn revoke_requester_context_after_quiesce(
+    token: &crate::ahci::AhciQuiesceToken,
+) -> Result<bool, VtdError> {
+    if !token.is_still_quiesced() {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    if !VTD_INITIALIZED.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    let _guard = DmaMappingGuard::acquire();
+    let address = token.requester();
+    let (unit_index, domain_id) =
+        domain_for_pci_requester(address).ok_or(VtdError::DmaDomainUnavailable)?;
+    revoke_requester_context_locked(token, unit_index, domain_id)?;
+    Ok(true)
+}
+
+fn revoke_requester_context_locked(
     token: &crate::ahci::AhciQuiesceToken,
     unit_index: usize,
     domain_id: u16,
@@ -3951,6 +4129,15 @@ pub fn self_check() -> bool {
     {
         return false;
     }
+    if encode_present_context_entry(0x0012_3000, 7, 2) != Ok((0x0012_3001, (7_u64 << 8) | 2))
+        || encode_present_context_entry(0, 7, 2).is_ok()
+        || encode_present_context_entry(0x0012_3001, 7, 2).is_ok()
+        || encode_present_context_entry(0x0012_3000, 0, 2).is_ok()
+        || encode_present_context_entry(0x0012_3000, 7, 0).is_ok()
+        || encode_present_context_entry(0x0012_3000, 7, 4).is_ok()
+    {
+        return false;
+    }
 
     let mut scope = crate::acpi::DmarDeviceScope {
         scope_type: 1,
@@ -4519,6 +4706,28 @@ fn encode_root_entry(context_table_physical: u64) -> Result<u64, VtdError> {
         return Err(VtdError::TableAddressWidth);
     }
     Ok(context_table_physical | 1)
+}
+
+/// Encodes a VT-d second-level context entry without publishing it to hardware.
+/// The caller must keep Present clear until every requester mapping is preflighted
+/// and the global translation activation sequence is ready.
+fn encode_present_context_entry(
+    second_level_root: u64,
+    domain_id: u16,
+    address_width: u8,
+) -> Result<(u64, u64), VtdError> {
+    if second_level_root == 0
+        || second_level_root & PAGE_MASK != 0
+        || second_level_root & !0x000f_ffff_ffff_f000 != 0
+        || domain_id == 0
+        || !(1..=3).contains(&address_width)
+    {
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+
+    let low = second_level_root | 1;
+    let high = encode_nonpresent_context_high(domain_id, address_width)?;
+    Ok((low, high))
 }
 
 /// Recursively validates a prepared second-level hierarchy. Every child table

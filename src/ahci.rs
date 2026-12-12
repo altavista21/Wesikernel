@@ -40,6 +40,7 @@ pub enum AhciError {
     InvalidRegisterBar,
     Driver(DriverError),
     Pci(PciConfigError),
+    Vtd(crate::vtd::VtdError),
     MemoryMap(MemoryMapError),
     Hhdm,
     Vmm(VmmError),
@@ -710,9 +711,9 @@ pub fn register_qemu_test_controller_for_late_quiesce(controller: AhciController
 
 /// Quiesces the registered QEMU test controller after all disk I/O tests.
 /// Returns false when no QEMU test controller was registered.
-pub fn quiesce_registered_qemu_test_controller() -> Result<bool, AhciError> {
+pub fn quiesce_registered_qemu_test_controller() -> Result<Option<AhciQuiesceToken>, AhciError> {
     if !AHCI_QEMU_TEST_QUIESCE_PENDING.swap(false, Ordering::AcqRel) {
-        return Ok(false);
+        return Ok(None);
     }
 
     let packed = AHCI_QEMU_TEST_CONTROLLER_BDF.load(Ordering::Acquire);
@@ -737,8 +738,8 @@ pub fn quiesce_registered_qemu_test_controller() -> Result<bool, AhciError> {
         length: AHCI_REGISTER_WINDOW_SIZE,
     };
     let registers = read_registers(&window)?;
-    let _proof = quiesce_controller_dma(&controller, &registers, &window)?;
-    Ok(true)
+    let proof = quiesce_controller_dma(&controller, &registers, &window)?;
+    Ok(Some(proof))
 }
 
 /// Stops every implemented AHCI port and disables PCI bus mastering.
@@ -1133,6 +1134,16 @@ pub fn initialize_sata_device(
 
     let _guard = acquire_io_lock(port_index);
     let dma = prepare_dma_resources(registers, port)?;
+    crate::vtd::stage_requester_dma_pages(
+        controller.pci_address,
+        [
+            dma.command_list_physical,
+            dma.received_fis_physical,
+            dma.command_table_physical,
+            dma.data_buffer_physical,
+        ],
+    )
+    .map_err(AhciError::Vtd)?;
     let port_base = port_register_base(port.port)?;
     let sata_status = read_mmio_register(window, port_base + 0x28)?;
     if sata_status & 0x0f != 3 || (sata_status >> 8) & 0x0f != 1 {
