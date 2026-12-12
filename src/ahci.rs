@@ -1133,6 +1133,16 @@ pub fn initialize_sata_device(
     }
 
     let _guard = acquire_io_lock(port_index);
+    let port_base = port_register_base(port.port)?;
+    let sata_status = read_mmio_register(window, port_base + 0x28)?;
+    if sata_status & 0x0f != 3 || (sata_status >> 8) & 0x0f != 1 {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+
+    // Prove the port is idle before allocating or staging any DMA-visible
+    // memory. A busy port must not inherit a newly prepared descriptor set.
+    stop_port_engine(window, port_base)?;
+
     let dma = prepare_dma_resources(registers, port)?;
     crate::vtd::stage_requester_dma_pages(
         controller.pci_address,
@@ -1144,13 +1154,6 @@ pub fn initialize_sata_device(
         ],
     )
     .map_err(AhciError::Vtd)?;
-    let port_base = port_register_base(port.port)?;
-    let sata_status = read_mmio_register(window, port_base + 0x28)?;
-    if sata_status & 0x0f != 3 || (sata_status >> 8) & 0x0f != 1 {
-        return Err(AhciError::UnsupportedDmaDevice);
-    }
-
-    stop_port_engine(window, port_base)?;
     write_mmio_register(window, port_base, dma.command_list_physical as u32)?;
     write_mmio_register(
         window,
