@@ -206,7 +206,11 @@ pub fn stat(path: &[u8]) -> Result<Metadata, VfsError> {
 pub fn read_dir(path: &[u8], index: usize, name: &mut [u8]) -> Result<usize, VfsError> {
     validate_path(path)?;
     let (mount, relative_path) = resolve(path)?;
-    (mount.ops.readdir)(mount.context, relative_path, index, name)
+    let count = (mount.ops.readdir)(mount.context, relative_path, index, name)?;
+    if count > name.len() {
+        return Err(VfsError::Io);
+    }
+    Ok(count)
 }
 
 /// An opened file or device node. Handles are explicit and allocation-free.
