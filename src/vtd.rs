@@ -103,9 +103,8 @@ fn audit_requester_inventory(summary: &VtdSummary) {
     });
 
     for unit in summary.units.iter().take(summary.unit_count) {
-        unresolved_count = unresolved_count.saturating_add(
-            unit.unresolved_endpoint_scope_count as u64,
-        );
+        unresolved_count =
+            unresolved_count.saturating_add(unit.unresolved_endpoint_scope_count as u64);
     }
 
     let complete = requester_count != 0 && unresolved_count == 0;
@@ -2245,11 +2244,7 @@ pub fn stage_dma_page_mapping(
         }
     }
     if let Err(error) = submit_domain_iotlb_invalidation(unit_index, domain_id) {
-        rollback_unpublished_dma_mapping(
-            unit_index,
-            leaf,
-            registry_slot,
-        )?;
+        rollback_unpublished_dma_mapping(unit_index, leaf, registry_slot)?;
         return Err(error);
     }
     let _ = leaf_index;
@@ -2303,14 +2298,12 @@ pub fn stage_requester_dma_pages(
     }
     let (unit_index, domain_id) =
         domain_for_pci_requester(requester).ok_or(VtdError::DmaDomainUnavailable)?;
-    let address_width = u8::try_from(
-        VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
-    )
-    .map_err(|_| VtdError::InvalidCapabilities)?;
-    let host_address_width = u8::try_from(
-        VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
-    )
-    .map_err(|_| VtdError::TableAddressWidth)?;
+    let address_width =
+        u8::try_from(VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::InvalidCapabilities)?;
+    let host_address_width =
+        u8::try_from(VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::TableAddressWidth)?;
 
     let mut staged = 0_usize;
     while staged < pages.len() {
@@ -4118,8 +4111,7 @@ pub fn self_check() -> bool {
     {
         return false;
     }
-    if encode_present_context_entry(0x0012_3000, 7, 2)
-        != Ok((0x0012_3001, (7_u64 << 8) | 2))
+    if encode_present_context_entry(0x0012_3000, 7, 2) != Ok((0x0012_3001, (7_u64 << 8) | 2))
         || encode_present_context_entry(0, 7, 2).is_ok()
         || encode_present_context_entry(0x0012_3001, 7, 2).is_ok()
         || encode_present_context_entry(0x0012_3000, 0, 2).is_ok()
