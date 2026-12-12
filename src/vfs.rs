@@ -76,18 +76,10 @@ pub struct Metadata {
 pub struct FilesystemOps {
     pub open: fn(context: usize, path: &[u8], flags: OpenFlags) -> Result<u64, VfsError>,
     pub close: fn(context: usize, handle: u64) -> Result<(), VfsError>,
-    pub read: fn(
-        context: usize,
-        handle: u64,
-        offset: u64,
-        buffer: &mut [u8],
-    ) -> Result<usize, VfsError>,
-    pub write: fn(
-        context: usize,
-        handle: u64,
-        offset: u64,
-        buffer: &[u8],
-    ) -> Result<usize, VfsError>,
+    pub read:
+        fn(context: usize, handle: u64, offset: u64, buffer: &mut [u8]) -> Result<usize, VfsError>,
+    pub write:
+        fn(context: usize, handle: u64, offset: u64, buffer: &[u8]) -> Result<usize, VfsError>,
     pub stat: fn(context: usize, path: &[u8]) -> Result<Metadata, VfsError>,
 }
 
@@ -171,8 +163,7 @@ pub fn unmount(mount_path: &[u8]) -> Result<(), VfsError> {
         .iter_mut()
         .find(|entry| {
             entry.as_ref().is_some_and(|mount| {
-                mount.path_len == mount_path.len()
-                    && &mount.path[..mount.path_len] == mount_path
+                mount.path_len == mount_path.len() && &mount.path[..mount.path_len] == mount_path
             })
         })
         .ok_or(VfsError::NotMounted)?;
