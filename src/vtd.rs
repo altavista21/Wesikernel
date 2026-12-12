@@ -2521,9 +2521,7 @@ fn verify_second_level_path_allocation(
                         break;
                     }
                 }
-                if !reserved
-                    && second_level_table_path(candidate, unit.second_level_aw).is_ok()
-                {
+                if !reserved && second_level_table_path(candidate, unit.second_level_aw).is_ok() {
                     test_iova = Some(candidate);
                     break;
                 }
@@ -2547,8 +2545,7 @@ fn verify_second_level_path_allocation(
                 .filter(|page| page.load(Ordering::Acquire) != 0)
                 .count();
             if registered_after_allocation < registered_before
-                || registered_after_allocation
-                    > registered_before + usize::from(levels - 1)
+                || registered_after_allocation > registered_before + usize::from(levels - 1)
             {
                 return Err(VtdError::TableAllocation);
             }
