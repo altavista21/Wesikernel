@@ -28,6 +28,7 @@ static VTD_INITIALIZED: AtomicBool = AtomicBool::new(false);
 static VTD_DMA_MAPPING_LOCK: AtomicBool = AtomicBool::new(false);
 static VTD_QI_LOCK: AtomicBool = AtomicBool::new(false);
 static VTD_QI_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+static CPU_CACHE_LINE_SIZE: AtomicU64 = AtomicU64::new(0);
 static VTD_UNIT_VIRTUAL_BASES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_DOMAIN_CAPACITIES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
@@ -39,6 +40,8 @@ static VTD_SECOND_LEVEL_ADDRESS_WIDTHS: [AtomicU64; crate::acpi::MAX_DMAR_UNITS]
 static VTD_QI_COMPLETION_PAGES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_QI_ACTIVE: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
+    [const { AtomicBool::new(false) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_UNIT_COHERENT: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicBool::new(false) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_TRANSLATION_ACTIVE: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicBool::new(false) }; crate::acpi::MAX_DMAR_UNITS];
@@ -3682,6 +3685,53 @@ fn rollback_translation_tables(summary: &VtdSummary) {
 fn rollback_mappings(summary: &VtdSummary) -> Result<(), VtdError> {
     for unit in summary.units.iter().take(summary.unit_count) {
         vmm::unmap_page(unit.virtual_base).map_err(VtdError::Vmm)?;
+    }
+    Ok(())
+}
+
+fn detect_cpu_cache_line_size() -> Option<usize> {
+    // SAFETY: CPUID leaf 1 is available on x86-64 and has no memory side effects.
+    let features = unsafe { core::arch::x86_64::__cpuid(1) };
+    if features.edx & (1 << 19) == 0 {
+        return None;
+    }
+    let bytes = ((features.ebx >> 8) & 0xff) as usize * 8;
+    if bytes == 0 || !bytes.is_power_of_two() {
+        return None;
+    }
+    Some(bytes)
+}
+
+/// Writes dirty CPU cache lines back and invalidates them for a non-coherent VT-d unit.
+fn flush_cache_range(address: u64, length: usize) -> Result<(), VtdError> {
+    if length == 0 {
+        return Ok(());
+    }
+    let line_size = CPU_CACHE_LINE_SIZE.load(Ordering::Acquire) as usize;
+    if line_size == 0 || !line_size.is_power_of_two() {
+        return Err(VtdError::QiHardwareBusy);
+    }
+    let end = address
+        .checked_add(length as u64)
+        .ok_or(VtdError::TableAddressWidth)?;
+    let mut line = address & !((line_size as u64) - 1);
+    while line < end {
+        // SAFETY: The caller supplies a valid HHDM mapping for the DMA-visible
+        // range; CLFLUSH operates on the cache line containing this address.
+        unsafe {
+            core::arch::asm!(
+                "clflush [{address}]",
+                address = in(reg) line as usize,
+                options(nostack, preserves_flags)
+            );
+        }
+        line = line
+            .checked_add(line_size as u64)
+            .ok_or(VtdError::TableAddressWidth)?;
+    }
+    // SAFETY: MFENCE orders cache writebacks before publishing the QI tail.
+    unsafe {
+        core::arch::asm!("mfence", options(nostack, preserves_flags));
     }
     Ok(())
 }
