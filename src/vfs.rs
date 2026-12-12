@@ -82,6 +82,7 @@ pub struct FilesystemOps {
     pub write:
         fn(context: usize, handle: u64, offset: u64, buffer: &[u8]) -> Result<usize, VfsError>,
     pub stat: fn(context: usize, path: &[u8]) -> Result<Metadata, VfsError>,
+    pub readdir: fn(context: usize, path: &[u8], index: usize, name: &mut [u8]) -> Result<usize, VfsError>,
 }
 
 #[derive(Clone, Copy)]
@@ -198,6 +199,13 @@ pub fn stat(path: &[u8]) -> Result<Metadata, VfsError> {
     validate_path(path)?;
     let (mount, relative_path) = resolve(path)?;
     (mount.ops.stat)(mount.context, relative_path)
+}
+
+/// Reads one directory name by zero-based index. Returns zero at end of directory.
+pub fn read_dir(path: &[u8], index: usize, name: &mut [u8]) -> Result<usize, VfsError> {
+    validate_path(path)?;
+    let (mount, relative_path) = resolve(path)?;
+    (mount.ops.readdir)(mount.context, relative_path, index, name)
 }
 
 /// An opened file or device node. Handles are explicit and allocation-free.
