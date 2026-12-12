@@ -2656,6 +2656,7 @@ fn rmrr_identity_page_range(
     host_address_width: u8,
 ) -> Result<(u64, u64), VtdError> {
     if !(39..=52).contains(&host_address_width)
+        || base == 0
         || base > limit_inclusive
         || base & PAGE_MASK != 0
         || limit_inclusive & PAGE_MASK != PAGE_MASK
@@ -2675,6 +2676,167 @@ fn rmrr_identity_page_range(
         return Err(VtdError::TableAddressWidth);
     }
     Ok((base, end))
+}
+
+const MAX_RMRR_IDENTITY_PAGES: u64 = 262_144;
+
+/// Stages one firmware-reserved identity-mapped range in a requester's inactive
+/// second-level domain. Existing identical RW leaves are accepted so overlapping
+/// RMRRs for the same requester remain idempotent; conflicting leaves fail closed.
+fn stage_rmrr_identity_mapping(
+    unit_index: usize,
+    domain_id: u16,
+    base: u64,
+    end_exclusive: u64,
+    address_width: u8,
+    host_address_width: u8,
+) -> Result<(), VtdError> {
+    if domain_id == 0
+        || base == 0
+        || base & PAGE_MASK != 0
+        || end_exclusive <= base
+        || end_exclusive & PAGE_MASK != 0
+    {
+        return Err(VtdError::TableAddressWidth);
+    }
+    let page_count = (end_exclusive - base) / PAGE_SIZE;
+    if page_count == 0 || page_count > MAX_RMRR_IDENTITY_PAGES {
+        return Err(VtdError::TableAllocation);
+    }
+    let domain_index = usize::from(domain_id - 1);
+    let domain_record = VTD_DEVICE_DOMAINS
+        .get(unit_index)
+        .and_then(|domains| domains.get(domain_index))
+        .ok_or(VtdError::DmaDomainUnavailable)?;
+    if domain_record.load(Ordering::Acquire) == 0
+        || VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) == 0
+        || VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire)
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    let address_limit = 1_u64
+        .checked_shl(u32::from(12 + 9 * u32::from(second_level_page_walk_levels(address_width)?)))
+        .ok_or(VtdError::TableAddressWidth)?;
+    if end_exclusive > address_limit {
+        return Err(VtdError::TableAddressWidth);
+    }
+
+    let _guard = DmaMappingGuard::acquire();
+    if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    for physical in (base..end_exclusive).step_by(PAGE_SIZE as usize) {
+        let leaf_index = ensure_second_level_path(
+            unit_index,
+            domain_index,
+            physical,
+            address_width,
+            host_address_width,
+        )?;
+        let leaf = second_level_leaf_slot(
+            unit_index,
+            domain_index,
+            physical,
+            address_width,
+            host_address_width,
+        )?;
+        let expected = encode_second_level_leaf(physical, host_address_width, true, true)?;
+        // SAFETY: The leaf belongs to this inactive domain and the mapping lock
+        // serializes updates. No requester context is present during preparation.
+        let existing = unsafe { ptr::read_volatile(leaf) };
+        if existing == expected {
+            let _ = leaf_index;
+            continue;
+        }
+        if existing != 0 {
+            return Err(VtdError::DmaMappingExists);
+        }
+        // SAFETY: This identity mapping is staged before any context is present.
+        unsafe {
+            ptr::write_volatile(leaf, expected);
+            core::sync::atomic::fence(Ordering::Release);
+        }
+        // SAFETY: Read back the exact leaf value before continuing.
+        if unsafe { ptr::read_volatile(leaf) } != expected {
+            return Err(VtdError::InvalidSecondLevelEntry);
+        }
+        if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
+            flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
+        }
+    }
+    submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+    Ok(())
+}
+
+/// Applies every firmware RMRR to the unique reserved domain of each scoped
+/// requester. All mappings remain behind non-present contexts and disabled TES.
+fn prepare_rmrr_identity_mappings(
+    dmar: &DmarSummary,
+    summary: &VtdSummary,
+) -> Result<usize, VtdError> {
+    let mut mapped_scope_count = 0_usize;
+    let mut requesters = [PciRequesterId {
+        segment: 0,
+        bus: 0,
+        device: 0,
+        function: 0,
+    }; MAX_DEVICE_DOMAINS];
+
+    for scope in dmar.device_scopes.iter().take(dmar.device_scope_count) {
+        let Some(region_index) = scope.rmrr_region_index else {
+            continue;
+        };
+        let region = dmar
+            .reserved_regions
+            .get(usize::from(region_index))
+            .filter(|_| usize::from(region_index) < dmar.reserved_region_count)
+            .ok_or(VtdError::DmaDomainUnavailable)?;
+        if scope.segment != region.segment {
+            return Err(VtdError::DmaDomainUnavailable);
+        }
+        validate_rmrr_scope_type(scope.scope_type)?;
+        let (base, end_exclusive) = rmrr_identity_page_range(
+            region.base,
+            region.limit_inclusive,
+            dmar.host_address_width,
+        )?;
+        let requester_count = resolve_device_scope_requesters_with(
+            scope,
+            crate::pci::read_config,
+            &mut requesters,
+        )
+        .map_err(|_| VtdError::DmaDomainUnavailable)?;
+        if requester_count == 0 {
+            return Err(VtdError::DmaDomainUnavailable);
+        }
+
+        for requester in requesters.iter().take(requester_count) {
+            let (unit_index, domain_id) =
+                registered_domain_owner(*requester)?.ok_or(VtdError::DmaDomainUnavailable)?;
+            let unit = summary
+                .units
+                .get(unit_index)
+                .filter(|_| unit_index < summary.unit_count)
+                .ok_or(VtdError::DmaDomainUnavailable)?;
+            if dmar.remapping_units[unit_index].segment != requester.segment
+                || unit.root_table_physical == 0
+            {
+                return Err(VtdError::DmaDomainUnavailable);
+            }
+            stage_rmrr_identity_mapping(
+                unit_index,
+                domain_id,
+                base,
+                end_exclusive,
+                unit.second_level_aw,
+                dmar.host_address_width,
+            )?;
+            mapped_scope_count = mapped_scope_count
+                .checked_add(1)
+                .ok_or(VtdError::DomainRegistryFull)?;
+        }
+    }
+    Ok(mapped_scope_count)
 }
 
 /// Resolves an ACPI DMAR scope into its covered PCI requester IDs.
@@ -3068,6 +3230,12 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Res
     }
 
     prepare_include_all_domains(dmar, summary)?;
+    let rmrr_mapped_scope_count = prepare_rmrr_identity_mappings(dmar, summary)?;
+    let _ = writeln!(
+        crate::serial::EmergencyWriter,
+        "[VT-d] staged identity mappings for {} RMRR requester scope(s); contexts remain non-present",
+        rmrr_mapped_scope_count
+    );
 
     for (unit_index, unit) in summary
         .units
