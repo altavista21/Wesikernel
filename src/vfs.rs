@@ -18,6 +18,7 @@ pub enum VfsError {
     PathTooLong,
     AlreadyMounted,
     NotMounted,
+    NotFound,
     MountTableFull,
     InvalidFlags,
     InvalidHandle,
