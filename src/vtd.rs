@@ -2221,6 +2221,7 @@ pub fn remove_staged_dma_page_mapping(
         host_address_width,
         false,
         false,
+        None,
     )
 }
 
@@ -2257,6 +2258,7 @@ pub fn remove_dma_page_mapping_after_quiesce(
         host_address_width,
         true,
         true,
+        Some(token),
     )
 }
 
@@ -2337,6 +2339,7 @@ fn remove_staged_dma_page_mapping_inner(
     host_address_width: u8,
     allow_active_translation: bool,
     mapping_guard_held: bool,
+    quiesce_token: Option<&crate::ahci::AhciQuiesceToken>,
 ) -> Result<u64, VtdError> {
     if !VTD_INITIALIZED.load(Ordering::Acquire)
         || domain_id == 0
@@ -2409,6 +2412,11 @@ fn remove_staged_dma_page_mapping_inner(
     if VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire) {
         submit_domain_iotlb_invalidation(unit_index, domain_id)?;
     } else if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    // Revalidate the hardware proof after the final invalidation fence and
+    // before retiring the mapping record or returning its still-pinned frame.
+    if quiesce_token.is_some_and(|token| !token.is_still_quiesced()) {
         return Err(VtdError::DmaDomainUnavailable);
     }
     VTD_DMA_MAPPINGS[registry_slot].store(0, Ordering::Release);
