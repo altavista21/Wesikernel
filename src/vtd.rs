@@ -595,7 +595,7 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
     const GSTS_QI_ENABLE_STATUS: u32 = 1 << 26;
     const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
     const QI_ENABLE_TIMEOUT_ITERATIONS: usize = 1_000_000;
-    const QI_SUBMISSION_TIMEOUT_ITERATIONS: usize = 1_000_000;
+    const QI_SUBMISSION_TIMEOUT_ITERATIONS: usize = 100_000;
     const QI_INITIAL_BATCH_ENTRIES: usize = 3;
 
     CPU_CACHE_LINE_SIZE.store(
@@ -881,7 +881,7 @@ fn recover_qi_unit(register_base: u64) -> Result<(), VtdError> {
 fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result<(), VtdError> {
     const GSTS_QI_ENABLE_STATUS: u32 = 1 << 26;
     const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
-    const SUBMISSION_TIMEOUT_ITERATIONS: usize = 1_000_000;
+    const SUBMISSION_TIMEOUT_ITERATIONS: usize = 100_000;
 
     let _guard = QiSubmissionGuard::acquire();
     let register_base = VTD_UNIT_VIRTUAL_BASES
