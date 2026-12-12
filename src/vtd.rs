@@ -2220,6 +2220,7 @@ pub fn remove_staged_dma_page_mapping(
         address_width,
         host_address_width,
         false,
+        false,
     )
 }
 
@@ -2234,6 +2235,7 @@ pub fn remove_dma_page_mapping_after_quiesce(
     address_width: u8,
     host_address_width: u8,
 ) -> Result<u64, VtdError> {
+    let _guard = DmaMappingGuard::acquire();
     if !token.is_still_quiesced() {
         return Err(VtdError::DmaDomainUnavailable);
     }
@@ -2253,6 +2255,7 @@ pub fn remove_dma_page_mapping_after_quiesce(
         io_virtual_address,
         address_width,
         host_address_width,
+        true,
         true,
     )
 }
@@ -2332,6 +2335,7 @@ fn remove_staged_dma_page_mapping_inner(
     address_width: u8,
     host_address_width: u8,
     allow_active_translation: bool,
+    mapping_guard_held: bool,
 ) -> Result<u64, VtdError> {
     if !VTD_INITIALIZED.load(Ordering::Acquire)
         || domain_id == 0
@@ -2359,7 +2363,11 @@ fn remove_staged_dma_page_mapping_inner(
     {
         return Err(VtdError::DmaDomainUnavailable);
     }
-    let _guard = DmaMappingGuard::acquire();
+    let _guard = if mapping_guard_held {
+        None
+    } else {
+        Some(DmaMappingGuard::acquire())
+    };
     if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire)
         && !allow_active_translation
     {
