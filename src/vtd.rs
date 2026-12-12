@@ -700,18 +700,9 @@ fn activate_qi_queues(summary: &mut VtdSummary, host_address_width: u8) -> Resul
             );
             return Err(VtdError::QiHardwareBusy);
         }
+        // IQA is programmed before QIE; some hardware exposes its effective
+        // value only after QI is enabled, so verify it after GSTS.QIES is set.
         write_u64(unit.virtual_base + REGISTER_QI_ADDRESS, queue_address);
-        let address_readback = read_u64(unit.virtual_base + REGISTER_QI_ADDRESS);
-        if address_readback != queue_address {
-            let _ = writeln!(
-                crate::serial::EmergencyWriter,
-                "[VT-d DEBUG] QI unit {} rejected IQA: expected={:#x} readback={:#x}",
-                unit_index,
-                queue_address,
-                address_readback
-            );
-            return Err(VtdError::QiHardwareBusy);
-        }
 
         core::sync::atomic::fence(Ordering::SeqCst);
         write_u32(unit.virtual_base + REGISTER_GLOBAL_COMMAND, command);
