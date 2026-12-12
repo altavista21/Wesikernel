@@ -77,6 +77,7 @@ The read-only activation gate rejects a VT-d unit if QI is already enabled (GSTS
 - The PMM now has an explicit pinned frame state. Only allocated frames can be pinned; duplicate pins are rejected; only pinned frames can be unpinned.
 - `free_frame` refuses pinned frames, and `reserve_range` refuses to reserve a range containing a pinned frame.
 - Staged VT-d page mappings now require a PMM-pinned physical frame. Removing a staged mapping clears and verifies its non-present leaf before releasing the PMM pin.
+- A bounded 256-entry mapping registry rejects mapping the same physical frame more than once, preventing one removal from unpinning a frame still referenced by another staged IOVA.
 - Boot self-checks exercise the pin/unpin state transitions without mutating live allocator frames.
 - This is a software ownership guard, not proof of active IOMMU confinement. The VT-d device contexts remain non-present, so this API still cannot authorize live DMA or provide hardware fencing.
 
