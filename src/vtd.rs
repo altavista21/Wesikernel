@@ -76,15 +76,21 @@ static VTD_DMA_MAPPING_IOVAS: [AtomicU64; MAX_DMA_MAPPINGS] =
 static VTD_DMA_MAPPING_DOMAINS: [AtomicU64; MAX_DMA_MAPPINGS] =
     [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
 
-/// Reports whether every enumerated segment-zero PCI function has exactly one
-/// prepared requester domain and all explicit endpoint scopes resolved.
+/// Reports whether the complete supported PCI requester inventory has one
+/// prepared domain per function and every discovered DRHD is on segment zero.
 pub fn requester_inventory_complete() -> bool {
-    VTD_REQUESTER_INVENTORY_COMPLETE.load(Ordering::Acquire)
+    VTD_INITIALIZED.load(Ordering::Acquire)
+        && VTD_REQUESTER_INVENTORY_COMPLETE.load(Ordering::Acquire)
 }
 
 fn audit_requester_inventory(summary: &VtdSummary) {
     let mut requester_count = 0_u64;
-    let mut unresolved_count = 0_u64;
+    let mut unresolved_count = summary
+        .units
+        .iter()
+        .take(summary.unit_count)
+        .filter(|unit| unit.segment != 0)
+        .count() as u64;
     crate::pci::scan(|device| {
         requester_count = requester_count.saturating_add(1);
         let requester = PciRequesterId {
@@ -270,6 +276,9 @@ pub fn initialize(
     if VTD_INITIALIZED.load(Ordering::Acquire) {
         return Err(VtdError::AlreadyInitialized);
     }
+    VTD_REQUESTER_INVENTORY_COMPLETE.store(false, Ordering::Release);
+    VTD_REQUESTER_INVENTORY_COUNT.store(0, Ordering::Release);
+    VTD_REQUESTER_INVENTORY_UNRESOLVED.store(0, Ordering::Release);
 
     let pat_index = pat.uncached_index.ok_or(VtdError::MissingPat)?;
     let memory_type = *pat
@@ -364,6 +373,12 @@ pub fn initialize(
     // Queue and completion pages are pinned before QI can reference them.
     // QI activation does not enable DMA translation.
     activate_qi_queues(&mut summary, dmar.host_address_width)?;
+
+    // Publish readiness only after RMRR validation, second-level table checks,
+    // root-table installation, and QI completion fencing have all succeeded.
+    // Non-zero PCI segments are explicitly unsupported by the legacy CF8/CFC
+    // configuration backend and therefore keep the inventory fail-closed.
+    audit_requester_inventory(&summary);
 
     let _ = crate::serial::write_emergency("[VT-d DEBUG] root/context table verification passed\n");
     for (index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
@@ -3646,7 +3661,6 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Res
     }
 
     prepare_include_all_domains(dmar, summary)?;
-    audit_requester_inventory(summary);
     let rmrr_mapped_scope_count = prepare_rmrr_identity_mappings(dmar, summary)?;
     let _ = writeln!(
         crate::serial::EmergencyWriter,
