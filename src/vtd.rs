@@ -2897,9 +2897,7 @@ fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdErr
     Ok(resolved_count)
 }
 
-fn registered_domain_owner(
-    requester: PciRequesterId,
-) -> Result<Option<(usize, u16)>, VtdError> {
+fn registered_domain_owner(requester: PciRequesterId) -> Result<Option<(usize, u16)>, VtdError> {
     let key = requester_key(requester)?;
     let mut owner = None;
     for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
@@ -2945,12 +2943,7 @@ fn prepare_requester_domain(
         unit.second_level_aw,
         host_address_width,
     )?;
-    write_nonpresent_context_template(
-        unit_index,
-        requester,
-        domain_id,
-        unit.second_level_aw,
-    )?;
+    write_nonpresent_context_template(unit_index, requester, domain_id, unit.second_level_aw)?;
     Ok(domain_id)
 }
 
@@ -3056,11 +3049,8 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Res
             device: 0,
             function: 0,
         }; MAX_DEVICE_DOMAINS];
-        match resolve_device_scope_requesters_with(
-            scope,
-            crate::pci::read_config,
-            &mut requesters,
-        ) {
+        match resolve_device_scope_requesters_with(scope, crate::pci::read_config, &mut requesters)
+        {
             Ok(requester_count) if requester_count != 0 => {
                 for requester in requesters.iter().take(requester_count) {
                     prepare_requester_domain(
