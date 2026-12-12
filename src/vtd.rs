@@ -40,6 +40,8 @@ static VTD_QI_COMPLETION_PAGES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_QI_ACTIVE: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicBool::new(false) }; crate::acpi::MAX_DMAR_UNITS];
+static VTD_TRANSLATION_ACTIVE: [AtomicBool; crate::acpi::MAX_DMAR_UNITS] =
+    [const { AtomicBool::new(false) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_ROOT_TABLES: [AtomicU64; crate::acpi::MAX_DMAR_UNITS] =
     [const { AtomicU64::new(0) }; crate::acpi::MAX_DMAR_UNITS];
 static VTD_CONTEXT_TABLES: [[AtomicU64; 256]; crate::acpi::MAX_DMAR_UNITS] =
@@ -2008,7 +2010,11 @@ pub fn remove_staged_dma_page_mapping(
             return Err(VtdError::TableAllocation);
         }
     }
-    submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+    if VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire) {
+        submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+    } else if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
     crate::pmm::unpin_frame(physical_address).map_err(VtdError::Pmm)?;
     VTD_DMA_MAPPINGS[registry_slot].store(0, Ordering::Release);
     VTD_DMA_MAPPING_IOVAS[registry_slot].store(0, Ordering::Relaxed);
