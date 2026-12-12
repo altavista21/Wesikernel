@@ -2647,6 +2647,38 @@ fn prepare_second_level_root(
     }
 }
 
+/// Converts an inclusive RMRR byte range into a checked, page-aligned identity-map range.
+/// The returned end is exclusive. This validates arithmetic only; it does not map memory.
+fn rmrr_identity_page_range(
+    base: u64,
+    limit_inclusive: u64,
+    host_address_width: u8,
+) -> Result<(u64, u64), VtdError> {
+    if host_address_width == 0 || host_address_width > 64 || base > limit_inclusive {
+        return Err(VtdError::TableAddressWidth);
+    }
+    let address_limit = if host_address_width == 64 {
+        u64::MAX
+    } else {
+        1_u64 << host_address_width
+    };
+    if base >= address_limit || limit_inclusive >= address_limit {
+        return Err(VtdError::TableAddressWidth);
+    }
+    let start = base & !PAGE_MASK;
+    let end_inclusive_exclusive = limit_inclusive
+        .checked_add(1)
+        .ok_or(VtdError::TableAddressWidth)?;
+    let end = end_inclusive_exclusive
+        .checked_add(PAGE_MASK)
+        .ok_or(VtdError::TableAddressWidth)?
+        & !PAGE_MASK;
+    if end <= start || end > address_limit {
+        return Err(VtdError::TableAddressWidth);
+    }
+    Ok((start, end))
+}
+
 /// Resolves every PCI requester named by an RMRR to exactly one DRHD unit.
 /// This is a preflight only: it deliberately does not install identity mappings.
 fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdError> {
@@ -2664,6 +2696,11 @@ fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdErr
         if scope.segment != region.segment || (scope.scope_type != 1 && scope.scope_type != 2) {
             return Err(VtdError::DmaDomainUnavailable);
         }
+        let _identity_range = rmrr_identity_page_range(
+            region.base,
+            region.limit_inclusive,
+            dmar.host_address_width,
+        )?;
 
         let requester = resolve_device_scope(scope)
             .map_err(|_| VtdError::DmaDomainUnavailable)?
@@ -3166,6 +3203,15 @@ fn validate_context_or_iotlb_or_wait(descriptor: QiDescriptor) -> Result<(), Vtd
 /// Pure regression checks for VT-d capabilities, requester resolution, and domain IDs.
 pub fn self_check() -> bool {
     if !dma_mapping_registry_self_check() {
+        return false;
+    }
+    if rmrr_identity_page_range(0x1003, 0x2fff, 48) != Ok((0x1000, 0x3000))
+        || rmrr_identity_page_range(0x2000, 0x2fff, 48) != Ok((0x2000, 0x3000))
+        || rmrr_identity_page_range(0x3000, 0x2fff, 48).is_ok()
+        || rmrr_identity_page_range(0x1000, 0x0fff, 48).is_ok()
+        || rmrr_identity_page_range(0x1000, u64::MAX, 64).is_ok()
+        || rmrr_identity_page_range(0x1000, 0x1fff, 12).is_ok()
+    {
         return false;
     }
     let version = 0x10;
