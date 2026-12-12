@@ -2690,6 +2690,7 @@ fn stage_rmrr_identity_mapping(
     end_exclusive: u64,
     address_width: u8,
     host_address_width: u8,
+    coherent: bool,
 ) -> Result<(), VtdError> {
     if domain_id == 0
         || base == 0
@@ -2760,11 +2761,12 @@ fn stage_rmrr_identity_mapping(
         if unsafe { ptr::read_volatile(leaf) } != expected {
             return Err(VtdError::InvalidSecondLevelEntry);
         }
-        if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
+        if !coherent {
             flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
         }
     }
-    submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+    // Translation is disabled and every requester context is non-present at
+    // this point, so no hardware page walk can cache these staged entries.
     Ok(())
 }
 
@@ -2830,6 +2832,7 @@ fn prepare_rmrr_identity_mappings(
                 end_exclusive,
                 unit.second_level_aw,
                 dmar.host_address_width,
+                unit.capabilities.coherent,
             )?;
             mapped_scope_count = mapped_scope_count
                 .checked_add(1)
@@ -3062,18 +3065,16 @@ fn validate_rmrr_requester_ownership(dmar: &DmarSummary) -> Result<usize, VtdErr
 fn registered_domain_owner(requester: PciRequesterId) -> Result<Option<(usize, u16)>, VtdError> {
     let key = requester_key(requester)?;
     let mut owner = None;
+    // This lookup runs during boot-time preparation, before per-unit capacity
+    // atomics are published. reserve_domain_slot already checked hardware limits.
     for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
-        let capacity = VTD_DOMAIN_CAPACITIES[unit_index].load(Ordering::Acquire);
-        if capacity == 0 {
-            continue;
-        }
         for domain_index in 0..MAX_DEVICE_DOMAINS {
             if VTD_DEVICE_DOMAINS[unit_index][domain_index].load(Ordering::Acquire) != key {
                 continue;
             }
             let domain_id =
                 u16::try_from(domain_index + 1).map_err(|_| VtdError::DomainRegistryFull)?;
-            if u64::from(domain_id) >= capacity || owner.is_some() {
+            if owner.is_some() {
                 return Err(VtdError::DmaDomainUnavailable);
             }
             owner = Some((unit_index, domain_id));
