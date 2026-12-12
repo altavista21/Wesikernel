@@ -4266,6 +4266,67 @@ fn encode_root_entry(context_table_physical: u64) -> Result<u64, VtdError> {
     Ok(context_table_physical | 1)
 }
 
+/// Recursively validates a prepared second-level hierarchy. Every child table
+/// must be pinned and owned by this domain; every leaf must contain only legal
+/// address and permission bits. Aliased or cyclic table links are rejected.
+fn verify_second_level_table_tree(
+    unit_index: usize,
+    domain_index: usize,
+    table_physical: u64,
+    level: u8,
+    host_address_width: u8,
+    visited: &mut [u64; MAX_SECOND_LEVEL_TABLE_PAGES],
+    visited_count: &mut usize,
+) -> Result<(), VtdError> {
+    if table_physical == 0
+        || table_physical & PAGE_MASK != 0
+        || !crate::pmm::is_frame_pinned(table_physical).map_err(VtdError::Pmm)?
+        || *visited_count >= visited.len()
+        || visited[..*visited_count].contains(&table_physical)
+    {
+        return Err(VtdError::TableAllocation);
+    }
+    let owned = VTD_SECOND_LEVEL_TABLE_PAGES
+        .get(unit_index)
+        .and_then(|domains| domains.get(domain_index))
+        .is_some_and(|pages| {
+            pages
+                .iter()
+                .any(|page| page.load(Ordering::Acquire) == table_physical)
+        });
+    if !owned {
+        return Err(VtdError::TableAllocation);
+    }
+    visited[*visited_count] = table_physical;
+    *visited_count += 1;
+
+    let table_virtual = crate::hhdm::physical_range_to_virtual(table_physical, PAGE_SIZE)
+        .map_err(VtdError::Hhdm)? as *const u64;
+    for index in 0..(PAGE_SIZE as usize / core::mem::size_of::<u64>()) {
+        // SAFETY: The table is a pinned page registered to this inactive domain.
+        let entry = unsafe { ptr::read_volatile(table_virtual.add(index)) };
+        if entry == 0 {
+            continue;
+        }
+        if level == 1 {
+            validate_second_level_leaf(entry, host_address_width)?;
+            continue;
+        }
+        validate_second_level_table_pointer(entry, host_address_width)?;
+        let child = entry & !PAGE_MASK;
+        verify_second_level_table_tree(
+            unit_index,
+            domain_index,
+            child,
+            level - 1,
+            host_address_width,
+            visited,
+            visited_count,
+        )?;
+    }
+    Ok(())
+}
+
 /// Verifies all 256 root pointers and confirms every device context is absent.
 fn verify_translation_tables(
     summary: &VtdSummary,
@@ -4309,13 +4370,23 @@ fn verify_translation_tables(
                     return Err(VtdError::TableAllocation);
                 }
             }
-            let root_virtual = crate::hhdm::physical_range_to_virtual(root, PAGE_SIZE)
-                .map_err(VtdError::Hhdm)? as *const u64;
-            for entry in 0..(PAGE_SIZE as usize / core::mem::size_of::<u64>()) {
-                // SAFETY: This inactive root is owned by the corresponding domain.
-                if unsafe { ptr::read_volatile(root_virtual.add(entry)) } != 0 {
-                    return Err(VtdError::TableAllocation);
-                }
+            let mut visited = [0_u64; MAX_SECOND_LEVEL_TABLE_PAGES];
+            let mut visited_count = 0_usize;
+            verify_second_level_table_tree(
+                unit_index,
+                domain_index,
+                root,
+                second_level_page_walk_levels(unit.second_level_aw)?,
+                host_address_width,
+                &mut visited,
+                &mut visited_count,
+            )?;
+            let registered_page_count = owned_pages
+                .iter()
+                .filter(|page| page.load(Ordering::Acquire) != 0)
+                .count();
+            if visited_count != registered_page_count {
+                return Err(VtdError::TableAllocation);
             }
         }
         let root_virtual =
