@@ -2488,16 +2488,9 @@ fn verify_second_level_path_allocation(
     host_address_width: u8,
     dmar: &DmarSummary,
 ) -> Result<(), VtdError> {
-    const TEST_IOVAS: [u64; 8] = [
-        0x0000_0012_3456_7000,
-        0x0000_0234_5678_9000,
-        0x0000_0345_6789_a000,
-        0x0000_0456_789a_b000,
-        0x0000_0567_89ab_c000,
-        0x0000_0678_9abc_d000,
-        0x0000_0789_abcd_e000,
-        0x0000_089a_bcde_f000,
-    ];
+    const TEST_IOVA_BASE: u64 = 0x1000_0000;
+    const TEST_IOVA_STRIDE: u64 = 0x1_0000_0000;
+    const TEST_IOVA_CANDIDATES: u64 = 32;
 
     for (unit_index, unit) in summary.units.iter().take(summary.unit_count).enumerate() {
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
@@ -2508,7 +2501,10 @@ fn verify_second_level_path_allocation(
             }
 
             let mut test_iova = None;
-            for candidate in TEST_IOVAS {
+            for candidate_index in 0..TEST_IOVA_CANDIDATES {
+                let candidate = TEST_IOVA_BASE
+                    .checked_add(candidate_index * TEST_IOVA_STRIDE)
+                    .ok_or(VtdError::TableAddressWidth)?;
                 let mut reserved = false;
                 for region in dmar
                     .reserved_regions
