@@ -96,6 +96,35 @@ pub struct AhciQuiesceToken {
     implemented_ports: u32,
 }
 
+/// Validates the hardware-visible conditions required before DMA teardown.
+fn quiescence_registers_are_idle(
+    pci_command: u16,
+    command_issue: u32,
+    sata_active: u32,
+    port_command: u32,
+) -> bool {
+    pci_command & (1 << 2) == 0
+        && command_issue == 0
+        && sata_active == 0
+        && port_command & ((1 << 15) | (1 << 14)) == 0
+}
+
+/// Exercises quiescence proof validation against stale and active-device states.
+pub fn quiescence_validation_self_check() -> bool {
+    let idle = quiescence_registers_are_idle(0x0006, 0, 0, 0x0000_0001);
+    let bus_master_enabled = quiescence_registers_are_idle(0x0006 | (1 << 2), 0, 0, 0);
+    let command_in_flight = quiescence_registers_are_idle(0x0006, 1, 0, 0);
+    let sata_active = quiescence_registers_are_idle(0x0006, 0, 1, 0);
+    let command_engine_running = quiescence_registers_are_idle(0x0006, 0, 0, 1 << 15);
+    let fis_engine_running = quiescence_registers_are_idle(0x0006, 0, 0, 1 << 14);
+    idle
+        && !bus_master_enabled
+        && !command_in_flight
+        && !sata_active
+        && !command_engine_running
+        && !fis_engine_running
+}
+
 impl AhciQuiesceToken {
     pub(crate) const fn requester(&self) -> crate::pci::PciAddress {
         self.requester
@@ -110,9 +139,6 @@ impl AhciQuiesceToken {
             Some(value) => value as u16,
             None => return false,
         };
-        if command & (1 << 2) != 0 {
-            return false;
-        }
         for port in 0..self.port_count {
             if self.implemented_ports & (1_u32 << port) == 0 {
                 continue;
@@ -133,7 +159,12 @@ impl AhciQuiesceToken {
                 Ok(value) => value,
                 Err(_) => return false,
             };
-            if command_issue != 0 || sata_active != 0 || command & ((1 << 15) | (1 << 14)) != 0 {
+            if !quiescence_registers_are_idle(
+                command,
+                command_issue,
+                sata_active,
+                command,
+            ) {
                 return false;
             }
         }
