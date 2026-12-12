@@ -4,7 +4,7 @@
 //! names, nested directories, and random-access file reads. Long filenames,
 //! writes, and directory enumeration are intentionally not exposed yet.
 
-use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use crate::block::{self, BlockDeviceInfo, BlockError};
 use crate::vfs::{self, FilesystemOps, Metadata, NodeType, OpenFlags, VfsError};
@@ -142,12 +142,18 @@ pub fn mount(
     };
 
     volume.device_id.store(device, Ordering::Relaxed);
-    volume.partition_lba.store(geometry.partition_lba, Ordering::Relaxed);
-    volume.total_sectors.store(geometry.total_sectors, Ordering::Relaxed);
+    volume
+        .partition_lba
+        .store(geometry.partition_lba, Ordering::Relaxed);
+    volume
+        .total_sectors
+        .store(geometry.total_sectors, Ordering::Relaxed);
     volume.fat_start.store(geometry.fat_start, Ordering::Relaxed);
     volume.fat_sectors.store(geometry.fat_sectors, Ordering::Relaxed);
     volume.data_start.store(geometry.data_start, Ordering::Relaxed);
-    volume.sectors_per_cluster.store(geometry.sectors_per_cluster, Ordering::Relaxed);
+    volume
+        .sectors_per_cluster
+        .store(geometry.sectors_per_cluster, Ordering::Relaxed);
     volume.root_cluster.store(geometry.root_cluster, Ordering::Relaxed);
     volume.cluster_count.store(geometry.cluster_count, Ordering::Relaxed);
     volume.state.store(2, Ordering::Release);
@@ -291,12 +297,16 @@ fn looks_like_fat32_bpb(sector: &[u8; SECTOR_SIZE]) -> bool {
 }
 
 fn le16(bytes: &[u8], offset: usize) -> Result<u16, Fat32Error> {
-    let slice = bytes.get(offset..offset + 2).ok_or(Fat32Error::InvalidBootSector)?;
+    let slice = bytes
+        .get(offset..offset + 2)
+        .ok_or(Fat32Error::InvalidBootSector)?;
     Ok(u16::from_le_bytes([slice[0], slice[1]]))
 }
 
 fn le32(bytes: &[u8], offset: usize) -> Result<u32, Fat32Error> {
-    let slice = bytes.get(offset..offset + 4).ok_or(Fat32Error::InvalidBootSector)?;
+    let slice = bytes
+        .get(offset..offset + 4)
+        .ok_or(Fat32Error::InvalidBootSector)?;
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
@@ -305,11 +315,7 @@ fn read_sector(device: u32, lba: u64, buffer: &mut [u8; SECTOR_SIZE]) -> Result<
     Ok(())
 }
 
-fn next_cluster(
-    device: u32,
-    geometry: &Geometry,
-    cluster: u32,
-) -> Result<Option<u32>, Fat32Error> {
+fn next_cluster(device: u32, geometry: &Geometry, cluster: u32) -> Result<Option<u32>, Fat32Error> {
     if cluster < 2 || cluster >= geometry.cluster_count + 2 {
         return Err(Fat32Error::CorruptFilesystem);
     }
@@ -545,8 +551,7 @@ fn vfs_read(
     while copied < remaining {
         let sector_index = in_cluster_offset / SECTOR_SIZE;
         let sector_offset = in_cluster_offset % SECTOR_SIZE;
-        let lba = cluster_lba(&geometry, cluster).map_err(map_error)?
-            + sector_index as u64;
+        let lba = cluster_lba(&geometry, cluster).map_err(map_error)? + sector_index as u64;
         let mut sector = [0_u8; SECTOR_SIZE];
         read_sector(device, lba, &mut sector).map_err(map_error)?;
         let count = (SECTOR_SIZE - sector_offset).min(remaining - copied);
