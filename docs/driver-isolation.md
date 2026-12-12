@@ -72,6 +72,14 @@ Software can now stage validated 128-bit context-cache, IOTLB, and wait descript
 
 The read-only activation gate rejects a VT-d unit if QI is already enabled (GSTS.QIES), if IQE or ITE is pending in FSTS, or if IQH, IQT, or IQA is nonzero. This prevents the kernel from taking over a queue that may belong to firmware or contain outstanding work. No QI register is written and QI remains disabled. Hardware queue activation and descriptor submission are still pending.
 
+### DRI-4.5.1: Physical-frame pin lifecycle
+
+- The PMM now has an explicit pinned frame state. Only allocated frames can be pinned; duplicate pins are rejected; only pinned frames can be unpinned.
+- `free_frame` refuses pinned frames, and `reserve_range` refuses to reserve a range containing a pinned frame.
+- Staged VT-d page mappings now require a PMM-pinned physical frame. Removing a staged mapping clears and verifies its non-present leaf before releasing the PMM pin.
+- Boot self-checks exercise the pin/unpin state transitions without mutating live allocator frames.
+- This is a software ownership guard, not proof of active IOMMU confinement. The VT-d device contexts remain non-present, so this API still cannot authorize live DMA or provide hardware fencing.
+
 ### DRI-4: Isolated DMA
 - **DRI-4.1 implemented:** ACPI DMAR discovery now validates the table checksum through the common ACPI path, host physical-address width, reserved header fields, DRHD remapping-unit records, RMRR reserved-memory ranges, and bounded device-scope structures. The ACPI summary exposes sanitized remapping-unit and reserved-region metadata.
 - The boot path reports whether DMAR exists and independently verifies that user DMA remains denied. Absence of DMAR is not fatal and never enables DMA.
