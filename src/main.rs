@@ -140,8 +140,8 @@ fn run_ahci_multisector_self_test(
 fn verify_fat32_write(path: &[u8]) -> Result<(), &'static str> {
     const OFFSET: u64 = 4090;
     const LENGTH: usize = 32;
-    let mut file = vfs::open(path, vfs::OpenFlags::READ_WRITE)
-        .map_err(|_| "FAT32 writable open failed")?;
+    let mut file =
+        vfs::open(path, vfs::OpenFlags::READ_WRITE).map_err(|_| "FAT32 writable open failed")?;
     let mut original = [0_u8; LENGTH];
     let mut readback = [0_u8; LENGTH];
     let mut pattern = [0_u8; LENGTH];
@@ -182,7 +182,11 @@ fn verify_fat32_write(path: &[u8]) -> Result<(), &'static str> {
     if final_count != LENGTH || readback != original {
         return Err("FAT32 write test did not restore original data");
     }
-    if file.write(16_384, &pattern).map_err(|_| "FAT32 EOF write check failed")? != 0 {
+    if file
+        .write(16_384, &pattern)
+        .map_err(|_| "FAT32 EOF write check failed")?
+        != 0
+    {
         return Err("FAT32 write beyond EOF was not bounded");
     }
     file.close().map_err(|_| "FAT32 writable close failed")?;
@@ -236,7 +240,10 @@ fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'s
         truncate: false,
         append: false,
     };
-    if !matches!(vfs::open(b"/fat32/HELLO.TXT", create_flags), Err(vfs::VfsError::PermissionDenied)) {
+    if !matches!(
+        vfs::open(b"/fat32/HELLO.TXT", create_flags),
+        Err(vfs::VfsError::PermissionDenied)
+    ) {
         return Err("FAT32 unsupported create flag was accepted");
     }
 
