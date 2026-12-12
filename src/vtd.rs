@@ -1988,8 +1988,9 @@ pub fn stage_dma_page_mapping(
 /// Removes one staged 4 KiB DMA page from a non-present device domain.
 ///
 /// Because the context is deliberately non-present, no device transaction can
-/// be in flight through this mapping. After clearing and verifying the leaf,
-/// this function releases the PMM pin and returns the now-unpinned frame.
+/// be in flight through this mapping. The leaf is cleared and the domain IOTLB
+/// completion is verified before the mapping record is removed. The returned
+/// frame remains pinned; its owner releases the pin after all references end.
 pub fn remove_staged_dma_page_mapping(
     unit_index: usize,
     domain_id: u16,
@@ -2062,7 +2063,6 @@ pub fn remove_staged_dma_page_mapping(
     } else if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
         return Err(VtdError::DmaDomainUnavailable);
     }
-    crate::pmm::unpin_frame(physical_address).map_err(VtdError::Pmm)?;
     VTD_DMA_MAPPINGS[registry_slot].store(0, Ordering::Release);
     VTD_DMA_MAPPING_IOVAS[registry_slot].store(0, Ordering::Relaxed);
     VTD_DMA_MAPPING_DOMAINS[registry_slot].store(0, Ordering::Relaxed);
