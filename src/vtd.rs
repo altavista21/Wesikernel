@@ -320,7 +320,8 @@ pub fn initialize(
         VTD_DOMAIN_CAPACITIES[index]
             .store(u64::from(unit.capabilities.domain_count), Ordering::Release);
         VTD_HOST_ADDRESS_WIDTHS[index].store(u64::from(dmar.host_address_width), Ordering::Release);
-        VTD_SECOND_LEVEL_ADDRESS_WIDTHS[index].store(u64::from(unit.second_level_aw), Ordering::Release);
+        VTD_SECOND_LEVEL_ADDRESS_WIDTHS[index]
+            .store(u64::from(unit.second_level_aw), Ordering::Release);
         VTD_QI_COMPLETION_PAGES[index].store(unit.qi_completion_physical, Ordering::Release);
         VTD_QI_ACTIVE[index].store(
             read_u32(unit.virtual_base + REGISTER_GLOBAL_STATUS) & (1 << 26) != 0,
@@ -2011,8 +2012,7 @@ pub fn runtime_dma_mapping_self_check() -> bool {
         }
         let address_width =
             VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire) as u8;
-        let host_address_width =
-            VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire) as u8;
+        let host_address_width = VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire) as u8;
         if address_width == 0 || host_address_width == 0 {
             return false;
         }
@@ -2127,12 +2127,8 @@ fn verify_runtime_dma_page(
             return false;
         }
     };
-    let expected = match encode_second_level_leaf(
-        physical_address,
-        host_address_width,
-        readable,
-        writable,
-    ) {
+    let expected =
+        match encode_second_level_leaf(physical_address, host_address_width, readable, writable) {
         Ok(entry) => entry,
         Err(_) => {
             let _ = cleanup_runtime_dma_page(
