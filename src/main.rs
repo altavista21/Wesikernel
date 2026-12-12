@@ -455,11 +455,12 @@ pub extern "C" fn _start() -> ! {
                 if unit.capabilities.queued_invalidation {
                     let _ = writeln!(
                         serial::SerialWriter,
-                        "[VT-d QI] unit {} register snapshot: IQH {:#x}, IQT {:#x}, IQA {:#x}; read-only, no hardware state changed",
+                        "[VT-d QI] unit {} register state: IQH {:#x}, IQT {:#x}, IQA {:#x}, QIES {}; runtime submission enabled only after coherent queue activation",
                         index,
                         unit.qi_hardware_head,
                         unit.qi_hardware_tail,
-                        unit.qi_hardware_address
+                        unit.qi_hardware_address,
+                        unit.global_status & (1 << 26) != 0
                     );
                 }
                 let _ = writeln!(
@@ -524,9 +525,18 @@ pub extern "C" fn _start() -> ! {
                 .take(summary.unit_count)
                 .filter(|unit| unit.capabilities.queued_invalidation)
                 .count();
+            let qi_active_units = summary
+                .units
+                .iter()
+                .take(summary.unit_count)
+                .filter(|unit| unit.global_status & (1 << 26) != 0)
+                .count();
             if qi_hardware_units > 0 {
-                let _ = serial::write_line(
-                    "[OK] VT-d QI activation preflight: QIES clear, IQH/IQT/IQA zero, no IQE/ITE faults; hardware untouched",
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "[OK] VT-d QI activation: {} of {} coherent-capable queue(s) active; initial context/IOTLB invalidation batch completed",
+                    qi_active_units,
+                    qi_hardware_units
                 );
             }
             let qi_queues = summary
@@ -537,7 +547,7 @@ pub extern "C" fn _start() -> ! {
                 .count();
             let _ = writeln!(
                 serial::SerialWriter,
-                "[OK] VT-d QI queue storage: {} zeroed {}-entry queue(s), hardware not programmed",
+                "[OK] VT-d QI queue storage: {} zeroed {}-entry queue(s), active queues pinned for hardware lifetime",
                 qi_queues,
                 summary
                     .units
@@ -556,8 +566,23 @@ pub extern "C" fn _start() -> ! {
             if staged_queues > 0 {
                 let _ = writeln!(
                     serial::SerialWriter,
-                    "[OK] VT-d QI descriptor staging: {} software queue(s), context and IOTLB descriptors staged and read back; IQT and hardware remain untouched",
+                    "[OK] VT-d QI descriptor staging: {} queue(s), context/IOTLB/wait descriptors submitted and completion-fenced",
                     staged_queues
+                );
+            }
+            if qi_active_units > 0 && endpoint_domains > 0 {
+                if vtd::runtime_dma_mapping_self_check() {
+                    let _ = serial::write_line(
+                        "[OK] VT-d runtime DMA mappings: read-only/write-only/read-write pages, domain IOTLB invalidation, unmap fence, and PMM release verified",
+                    );
+                } else {
+                    let _ = serial::write_line(
+                        "[ERROR] VT-d runtime DMA mapping self-check failed; all device contexts remain non-present and DMA remains denied",
+                    );
+                }
+            } else {
+                let _ = serial::write_line(
+                    "[INFO] VT-d runtime DMA mapping self-check skipped: no active coherent QI endpoint domain",
                 );
             }
         }
