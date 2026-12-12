@@ -3477,18 +3477,16 @@ pub fn self_check() -> bool {
     }; MAX_DEVICE_DOMAINS];
     let downstream_count = resolve_device_scope_requesters_with(
         &downstream_scope,
-        |address, offset| {
-            match (address.bus, address.device, address.function, offset) {
-                (0, 1, 0, 0) => Some(0x1234_5678),
-                (0, 1, 0, 8) => Some(0x0604_0000),
-                (0, 1, 0, 0x18) => Some(0x0003_0200),
-                (2, 3, 0, 0) => Some(0x8086_1234),
-                (2, 3, 0, 0x0c) => Some(0),
-                (3, 4, 0, 0) => Some(0x1234_8086),
-                (3, 4, 0, 0x0c) => Some(0x0080_0000),
-                (3, 4, 1, 0) => Some(0x5678_8086),
-                _ => None,
-            }
+        |address, offset| match (address.bus, address.device, address.function, offset) {
+            (0, 1, 0, 0) => Some(0x1234_5678),
+            (0, 1, 0, 8) => Some(0x0604_0000),
+            (0, 1, 0, 0x18) => Some(0x0003_0200),
+            (2, 3, 0, 0) => Some(0x8086_1234),
+            (2, 3, 0, 0x0c) => Some(0),
+            (3, 4, 0, 0) => Some(0x1234_8086),
+            (3, 4, 0, 0x0c) => Some(0x0080_0000),
+            (3, 4, 1, 0) => Some(0x5678_8086),
+            _ => None,
         },
         &mut downstream_requesters,
     );
@@ -3507,13 +3505,11 @@ pub fn self_check() -> bool {
 
     let invalid_sub_hierarchy = resolve_device_scope_requesters_with(
         &downstream_scope,
-        |address, offset| {
-            match (address.bus, address.device, address.function, offset) {
-                (0, 1, 0, 0) => Some(0x1234_5678),
-                (0, 1, 0, 8) => Some(0x0604_0000),
-                (0, 1, 0, 0x18) => Some(0x0001_0200),
-                _ => None,
-            }
+        |address, offset| match (address.bus, address.device, address.function, offset) {
+            (0, 1, 0, 0) => Some(0x1234_5678),
+            (0, 1, 0, 8) => Some(0x0604_0000),
+            (0, 1, 0, 0x18) => Some(0x0001_0200),
+            _ => None,
         },
         &mut downstream_requesters,
     );
