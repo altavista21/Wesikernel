@@ -2096,7 +2096,16 @@ fn verify_runtime_dma_page(
         host_address_width,
     ) {
         Ok(leaf) => leaf,
-        Err(_) => return false,
+        Err(_) => {
+            let _ = cleanup_runtime_dma_page(
+                unit_index,
+                domain_id,
+                io_virtual_address,
+                address_width,
+                host_address_width,
+            );
+            return false;
+        }
     };
     let expected = match encode_second_level_leaf(
         physical_address,
@@ -2105,11 +2114,27 @@ fn verify_runtime_dma_page(
         writable,
     ) {
         Ok(entry) => entry,
-        Err(_) => return false,
+        Err(_) => {
+            let _ = cleanup_runtime_dma_page(
+                unit_index,
+                domain_id,
+                io_virtual_address,
+                address_width,
+                host_address_width,
+            );
+            return false;
+        }
     };
     // SAFETY: The leaf belongs to this inactive domain and the mapping lock
     // has serialized the self-check's map and unmap operations.
     if unsafe { ptr::read_volatile(leaf) } != expected {
+        let _ = cleanup_runtime_dma_page(
+            unit_index,
+            domain_id,
+            io_virtual_address,
+            address_width,
+            host_address_width,
+        );
         return false;
     }
 
@@ -2124,6 +2149,25 @@ fn verify_runtime_dma_page(
             crate::pmm::free_frame(physical_address).is_ok()
         }
         _ => false,
+    }
+}
+
+fn cleanup_runtime_dma_page(
+    unit_index: usize,
+    domain_id: u16,
+    io_virtual_address: u64,
+    address_width: u8,
+    host_address_width: u8,
+) -> bool {
+    match remove_staged_dma_page_mapping(
+        unit_index,
+        domain_id,
+        io_virtual_address,
+        address_width,
+        host_address_width,
+    ) {
+        Ok(physical_address) => crate::pmm::free_frame(physical_address).is_ok(),
+        Err(_) => false,
     }
 }
 
