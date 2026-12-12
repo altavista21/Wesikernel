@@ -1765,12 +1765,24 @@ pub extern "C" fn _start() -> ! {
     run_ring3_ipc_blocking_test();
 
     match ahci::quiesce_registered_qemu_test_controller() {
-        Ok(true) => {
-            let _ = serial::write_line(
-                "[OK] AHCI DMA quiesce: all port engines stopped, CI/SACT empty, PCI bus mastering disabled",
-            );
+        Ok(Some(proof)) => {
+            match vtd::revoke_requester_context_after_quiesce(&proof) {
+                Ok(()) => {
+                    let _ = serial::write_line(
+                        "[OK] AHCI quiescence proof consumed; requester context and IOTLB invalidations fenced",
+                    );
+                }
+                Err(error) => {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "ERROR: VT-d requester revocation failed; DMA buffers remain pinned: {:?}",
+                        error
+                    );
+                    halt_forever();
+                }
+            }
         }
-        Ok(false) => {}
+        Ok(None) => {}
         Err(error) => {
             let _ = writeln!(
                 serial::SerialWriter,
