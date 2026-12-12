@@ -302,7 +302,8 @@ pub fn initialize(
         rollback_mappings(&summary)?;
         return Err(error);
     }
-    if let Err(error) = verify_second_level_path_allocation(&summary, dmar.host_address_width, dmar) {
+    if let Err(error) = verify_second_level_path_allocation(&summary, dmar.host_address_width, dmar)
+    {
         rollback_translation_tables(&summary);
         rollback_mappings(&summary)?;
         return Err(error);
