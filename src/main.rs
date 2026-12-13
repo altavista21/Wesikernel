@@ -866,7 +866,7 @@ pub extern "C" fn _start() -> ! {
         "[OK] Trusted driver registry frozen; late driver registration and pre-freeze probing are blocked",
     );
     let _ = serial::write_line(
-        "[OK] AHCI PCI matcher registered; SATA command I/O is enabled only after DMA validation",
+        "[OK] AHCI kernel driver registered; DMA uses pinned kernel buffers while VT-d translation remains disabled",
     );
 
     let mut bus_master_enabled_count = 0_usize;
