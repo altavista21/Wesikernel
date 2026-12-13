@@ -1185,10 +1185,28 @@ pub fn active_root_physical() -> Result<u64, VmmError> {
     Ok(root)
 }
 
+/// Exercises the cross-CPU IPI and acknowledgement path against the active kernel root.
+/// Target CPUs must have interrupts enabled while idle and acknowledge only after
+/// checking their loaded CR3 and invalidating the requested virtual address.
+pub fn tlb_shootdown_self_check() -> Result<usize, VmmError> {
+    let _guard = acquire_lock();
+    let root = current_root_physical()?;
+    let cpu_count = crate::smp::cpu_count().map_err(|_| VmmError::TlbShootdownFailed)?;
+    if cpu_count <= 1 {
+        return Ok(0);
+    }
+    let address = (tlb_shootdown_self_check as *const () as u64) & !PAGE_MASK;
+    let acknowledged = shootdown_address_space(root, address)?;
+    if acknowledged == 0 {
+        return Err(VmmError::TlbShootdownFailed);
+    }
+    Ok(acknowledged)
+}
+
 /// Invalidates one user translation on every online CPU that may still have
 /// this address space loaded. The caller holds VMM_LOCK, preventing concurrent
 /// CR3 switches until every target acknowledges or the operation fails closed.
-fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(), VmmError> {
+fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<usize, VmmError> {
     let current_root = current_root_physical()?;
     let cpu_count = match crate::smp::cpu_count() {
         Ok(value) => value,
@@ -1196,7 +1214,7 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(
             if current_root == root_physical {
                 invalidate_page(virtual_address);
             }
-            return Ok(());
+            return Ok(0);
         }
     };
     if current_root == root_physical {
@@ -1217,6 +1235,7 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(
         return Err(VmmError::TlbShootdownFailed);
     }
 
+    let mut acknowledged_count = 0usize;
     for logical_id in 0..cpu_count {
         if logical_id == current_cpu {
             continue;
@@ -1242,9 +1261,10 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(
         if !acknowledged {
             return Err(VmmError::TlbShootdownFailed);
         }
+        acknowledged_count += 1;
     }
 
-    Ok(())
+    Ok(acknowledged_count)
 }
 
 fn current_cpu_slot() -> Result<usize, VmmError> {
