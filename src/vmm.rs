@@ -1271,8 +1271,7 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<u
         }
         if !acknowledged {
             let received = TLB_SHOOTDOWN_RECEIVED[logical_id].load(Ordering::Acquire);
-            let acknowledged_generation =
-                TLB_SHOOTDOWN_ACKS[logical_id].load(Ordering::Acquire);
+            let acknowledged_generation = TLB_SHOOTDOWN_ACKS[logical_id].load(Ordering::Acquire);
             let _ = writeln!(
                 crate::serial::SerialWriter,
                 "[TLB SHOOTDOWN] acknowledgement timeout: cpu={} apic_id={} generation={} received={} ack_generation={}",
