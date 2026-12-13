@@ -423,6 +423,7 @@ pub fn preempt_current_user_interrupt(
     }
 
     task.interrupt_frame.store(frame, Ordering::Release);
+    task.timer_interrupt_count.fetch_add(1, Ordering::Relaxed);
     if task
         .state
         .compare_exchange(
