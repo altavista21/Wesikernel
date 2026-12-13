@@ -1075,7 +1075,7 @@ pub extern "C" fn _start() -> ! {
                                                             ) {
                                                                 Ok(()) => {
                                                                     let _ = serial::write_line(
-                                                                        "[OK] FAT32 QEMU integration: mount, short/LFN lookup, directory enumeration, nested read, NotFound, and read-only policy verified",
+                                                                        "[OK] FAT32 QEMU integration: mount, short/LFN lookup, directory enumeration, nested read, in-place write/readback, EOF bounds, and create rejection verified",
                                                                     );
                                                                 }
                                                                 Err(error) => {

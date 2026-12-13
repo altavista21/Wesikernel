@@ -660,6 +660,9 @@ fn vfs_read(
         return Err(VfsError::Io);
     }
 
+    // Serialize reads with in-place writes so callers never observe a sector
+    // while it is being modified by the FAT32 backend.
+    let _guard = WriteGuard::acquire(&volume.write_lock);
     let remaining = (u64::from(file_size) - offset).min(buffer.len() as u64) as usize;
     let cluster_bytes = u64::from(geometry.sectors_per_cluster) * SECTOR_SIZE as u64;
     let mut cluster_index = offset / cluster_bytes;
