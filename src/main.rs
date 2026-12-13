@@ -1929,6 +1929,7 @@ pub extern "C" fn _start() -> ! {
     run_ring3_ipc_process_test();
     run_ring3_exception_isolation_test();
     run_ring3_ipc_blocking_test();
+    run_ring3_preemption_test();
 
     match ahci::quiesce_registered_qemu_test_controller() {
         Ok(Some(proof)) => match vtd::revoke_requester_context_after_quiesce(&proof) {
@@ -2676,6 +2677,112 @@ fn run_ring3_ipc_process_test() {
     );
     let _ = serial::write_line(
         "[OK] Ring 3 IPC process test: separate address spaces, payload, sender identity verified",
+    );
+}
+
+fn run_ring3_preemption_test() {
+    const USER_CODE: u64 = 0x0040_0000;
+    const USER_STATUS: u64 = 0x0050_0000;
+    const USER_STACK_PAGE: u64 = 0x007f_f000;
+    const USER_STACK_TOP: u64 = 0x0080_0000;
+    const BUSY_PROGRAM: [u8; 27] = [
+        0xb9, 0x00, 0xe1, 0xf5, 0x05, // mov ecx, 100_000_000
+        0xff, 0xc9,                   // dec ecx
+        0x75, 0xfc,                   // jnz loop
+        0xc7, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0xb8, 0x06, 0x00, 0x00, 0x00, 0xcd, 0x80,
+    ];
+
+    let mut spaces = [
+        vmm::create_address_space().unwrap_or_else(|error| {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 preemption address space: {:?}", error);
+            halt_forever();
+        }),
+        vmm::create_address_space().unwrap_or_else(|error| {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 preemption address space: {:?}", error);
+            halt_forever();
+        }),
+    ];
+    let mut frames = [[0_u64; 3]; 2];
+    let mut tasks = [None; 2];
+
+    for index in 0..2 {
+        frames[index][0] = allocate_ring3_test_frame("preemption code");
+        frames[index][1] = allocate_ring3_test_frame("preemption status");
+        frames[index][2] = allocate_ring3_test_frame("preemption stack");
+        write_ring3_test_program(frames[index][0], &BUSY_PROGRAM, "preemption code");
+        let mapped = unsafe {
+            spaces[index]
+                .map_page(USER_CODE, frames[index][0], vmm::PageFlags::USER_CODE)
+                .and_then(|()| spaces[index].map_page(USER_STATUS, frames[index][1], vmm::PageFlags::USER_DATA))
+                .and_then(|()| spaces[index].map_page(USER_STACK_PAGE, frames[index][2], vmm::PageFlags::USER_DATA))
+        };
+        if let Err(error) = mapped {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 preemption mapping: {:?}", error);
+            halt_forever();
+        }
+        tasks[index] = Some(unsafe {
+            scheduler::spawn_user_in_address_space(USER_CODE, USER_STACK_TOP, &spaces[index])
+        }.unwrap_or_else(|error| {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 preemption spawn: {:?}", error);
+            halt_forever();
+        }));
+    }
+
+    match scheduler::run() {
+        Ok(2) => {}
+        Ok(completed) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 preemption completed {} tasks, expected 2", completed);
+            halt_forever();
+        }
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 preemption scheduler: {:?}", error);
+            halt_forever();
+        }
+    }
+
+    for index in 0..2 {
+        let status = hhdm::physical_range_to_virtual(frames[index][1], 4096)
+            .unwrap_or_else(|error| {
+                let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 preemption status HHDM: {:?}", error);
+                halt_forever();
+            }) as *const u32;
+        let value = unsafe { core::ptr::read_volatile(status) };
+        let task = tasks[index].unwrap_or_else(|| halt_forever());
+        let stats = scheduler::task_statistics(task).unwrap_or_else(|| halt_forever());
+        if value != 1 || !stats.completed || stats.timer_interrupts == 0 || stats.dispatches < 2 {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 preemption verification failed: task={}, status={}, ticks={}, dispatches={}",
+                index, value, stats.timer_interrupts, stats.dispatches
+            );
+            halt_forever();
+        }
+    }
+
+    for index in 0..2 {
+        let task = tasks[index].unwrap_or_else(|| halt_forever());
+        if scheduler::reap_finished(task).is_err() {
+            let _ = serial::write_line("ERROR: Ring 3 preemption task reaping failed");
+            halt_forever();
+        }
+        for (address, frame) in [
+            (USER_CODE, frames[index][0]),
+            (USER_STATUS, frames[index][1]),
+            (USER_STACK_PAGE, frames[index][2]),
+        ] {
+            unmap_ring3_test_page(&spaces[index], address, frame);
+        }
+        if unsafe { spaces[index].destroy() }.is_err()
+            || frames[index].iter().any(|frame| pmm::free_frame(*frame).is_err())
+        {
+            let _ = serial::write_line("ERROR: Ring 3 preemption resource cleanup failed");
+            halt_forever();
+        }
+    }
+
+    let _ = serial::write_line(
+        "[OK] Ring 3 timer preemption: two isolated user tasks were time-sliced, resumed, and completed",
     );
 }
 

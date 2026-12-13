@@ -127,9 +127,7 @@ pub extern "C" fn wesikernel_syscall_handler(
     const RFLAGS_VIF: u64 = 1 << 19;
     const RFLAGS_AC: u64 = 1 << 18;
     const RFLAGS_VIP: u64 = 1 << 20;
-    const RFLAGS_IF: u64 = 1 << 9;
-    saved.rflags &=
-        !(RFLAGS_IOPL | RFLAGS_NT | RFLAGS_VM | RFLAGS_VIF | RFLAGS_VIP | RFLAGS_IF | RFLAGS_AC);
+    saved.rflags &= !(RFLAGS_IOPL | RFLAGS_NT | RFLAGS_VM | RFLAGS_VIF | RFLAGS_VIP | RFLAGS_AC);
     saved.rflags |= 1 << 1;
 
     match saved.rax {

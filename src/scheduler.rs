@@ -328,6 +328,153 @@ fn interrupts_disabled() -> bool {
     flags & (1 << 9) == 0
 }
 
+/// Preempts a Ring 3 task from its timer interrupt and resumes it through its
+/// saved privilege-transition frame. The interrupt handler has already sent
+/// APIC EOI and entered with maskable interrupts disabled.
+pub fn preempt_current_user_interrupt(
+    frame: *mut crate::idt::InterruptFrame,
+) -> *mut crate::idt::InterruptFrame {
+    if frame.is_null() || !interrupts_disabled() {
+        return core::ptr::null_mut();
+    }
+
+    let cpu_id = match crate::smp::current_logical_id() {
+        Ok(value) => value,
+        Err(_) => return core::ptr::null_mut(),
+    };
+    let cpu = match CPU_SCHEDULERS.get(cpu_id) {
+        Some(value) => value,
+        None => return core::ptr::null_mut(),
+    };
+    if !cpu.running.load(Ordering::Acquire) {
+        return frame;
+    }
+
+    let task_id = cpu.current_task.load(Ordering::Acquire);
+    if task_id == 0 || task_id >= MAX_TASKS {
+        return core::ptr::null_mut();
+    }
+    let task = &TASKS[task_id];
+    if task.state.load(Ordering::Acquire) != TaskState::Running as u8
+        || !task.user_mode.load(Ordering::Acquire)
+    {
+        return core::ptr::null_mut();
+    }
+
+    let entry_stack = unsafe { &*task.entry_stack.get() };
+    let stack_start = entry_stack.0.as_ptr() as usize;
+    let stack_end = match stack_start.checked_add(TASK_STACK_SIZE) {
+        Some(value) => value,
+        None => return core::ptr::null_mut(),
+    };
+    let frame_start = frame as usize;
+    let frame_end = match frame_start.checked_add(size_of::<crate::idt::UserExceptionFrame>()) {
+        Some(value) => value,
+        None => return core::ptr::null_mut(),
+    };
+    if frame_start < stack_start
+        || frame_end > stack_end
+        || frame_start & (core::mem::align_of::<u64>() - 1) != 0
+    {
+        return core::ptr::null_mut();
+    }
+
+    let user_frame = unsafe { &*frame.cast::<crate::idt::UserExceptionFrame>() };
+    let common = &user_frame.common;
+    let user_limit = match crate::vmm::user_address_limit() {
+        Ok(value) => value,
+        Err(_) => return core::ptr::null_mut(),
+    };
+    if common.vector != u64::from(crate::timer::LAPIC_TIMER_VECTOR)
+        || common.error_code != 0
+        || common.code_segment != u64::from(crate::gdt::USER_CODE_SELECTOR)
+        || user_frame.user_stack_segment != u64::from(crate::gdt::USER_DATA_SELECTOR)
+        || common.instruction_pointer < 4096
+        || common.instruction_pointer >= user_limit
+        || user_frame.user_stack_pointer < 4096
+        || user_frame.user_stack_pointer >= user_limit
+        || common.rflags & (1 << 9) == 0
+    {
+        return core::ptr::null_mut();
+    }
+
+    let root = task.address_space_root.load(Ordering::Acquire);
+    let address_space = match crate::vmm::AddressSpace::from_root(root) {
+        Some(value) => value,
+        None => return core::ptr::null_mut(),
+    };
+    let stack_byte = match user_frame.user_stack_pointer.checked_sub(1) {
+        Some(value) => value,
+        None => return core::ptr::null_mut(),
+    };
+    if address_space
+        .validate_user_page(common.instruction_pointer, false, true)
+        .is_err()
+        || address_space
+            .validate_user_page(stack_byte, true, false)
+            .is_err()
+    {
+        return core::ptr::null_mut();
+    }
+
+    let scheduler_context = cpu.scheduler_context.load(Ordering::Acquire);
+    if scheduler_context.is_null() {
+        return core::ptr::null_mut();
+    }
+
+    task.interrupt_frame.store(frame, Ordering::Release);
+    if task
+        .state
+        .compare_exchange(
+            TaskState::Running as u8,
+            TaskState::Ready as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_err()
+    {
+        task.interrupt_frame.store(core::ptr::null_mut(), Ordering::Release);
+        return core::ptr::null_mut();
+    }
+
+    if RUN_QUEUES[cpu_id].push(task_id).is_err() {
+        let restored = task
+            .state
+            .compare_exchange(
+                TaskState::Ready as u8,
+                TaskState::Running as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok();
+        if restored {
+            task.interrupt_frame.store(core::ptr::null_mut(), Ordering::Release);
+            return frame;
+        }
+        return core::ptr::null_mut();
+    }
+
+    // The task context now saves this interrupt-handler continuation on the
+    // task's dedicated entry stack. The scheduler selects another ready task;
+    // when this task is selected again, execution resumes here and returns its
+    // validated frame to the assembly IRETQ path.
+    unsafe {
+        wesikernel_context_switch(task.context.get(), scheduler_context.cast_const());
+    }
+
+    if cpu.current_task.load(Ordering::Acquire) != task_id
+        || task.state.load(Ordering::Acquire) != TaskState::Running as u8
+    {
+        return core::ptr::null_mut();
+    }
+    let saved = task.interrupt_frame.load(Ordering::Acquire);
+    if saved.is_null() {
+        core::ptr::null_mut()
+    } else {
+        saved
+    }
+}
+
 /// Records the current task's normalized kernel interrupt frame.
 ///
 /// The frame must reside entirely inside the task-owned stack. This only

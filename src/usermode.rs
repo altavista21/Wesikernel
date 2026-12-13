@@ -96,7 +96,7 @@ pub unsafe fn enter(entry: u64, stack: u64) -> Result<Infallible, UserModeError>
             "mov es, ax",
             "push {user_data}",
             "push {user_stack}",
-            "push 0x2",
+            "push 0x202",
             "push {user_code}",
             "push {user_entry}",
             "iretq",

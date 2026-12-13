@@ -199,12 +199,30 @@ pub extern "C" fn wesikernel_interrupt_handler(
     // SAFETY: The assembly entry point passes the address of the normalized
     // register frame that remains on the interrupted CPU's stack.
     let saved_frame = unsafe { &*frame };
-    if !saved_frame.matches_interrupt(vector, error_code) || !saved_frame.originated_in_kernel() {
+    if !saved_frame.matches_interrupt(vector, error_code) {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
     }
 
-    if vector == crate::timer::LAPIC_TIMER_VECTOR as u64 && !saved_frame.is_kernel_timer_interrupt()
+    let user_origin = !saved_frame.originated_in_kernel();
+    if user_origin
+        && vector == crate::timer::LAPIC_TIMER_VECTOR as u64
+        && error_code == 0
+    {
+        let handler = VECTOR_HANDLERS[vector as usize].load(Ordering::Acquire);
+        if handler == 0 {
+            crate::apic::end_of_interrupt();
+            fatal_unhandled_interrupt(vector, error_code);
+        }
+        // SAFETY: Registration stores only non-null extern "C" function pointers.
+        let callback: extern "C" fn(u8) = unsafe { core::mem::transmute(handler) };
+        callback(vector as u8);
+        crate::apic::end_of_interrupt();
+        return crate::scheduler::preempt_current_user_interrupt(frame);
+    }
+
+    if user_origin || (vector == crate::timer::LAPIC_TIMER_VECTOR as u64
+        && !saved_frame.is_kernel_timer_interrupt())
     {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
@@ -212,7 +230,7 @@ pub extern "C" fn wesikernel_interrupt_handler(
 
     if vector == crate::timer::LAPIC_TIMER_VECTOR as u64 {
         // The scheduler records this frame only when the interrupted stack
-        // belongs to a currently running task on this CPU.
+        // belongs to a currently running kernel task on this CPU.
         let _ = crate::scheduler::record_current_interrupt_frame(frame);
     }
 
