@@ -2280,6 +2280,110 @@ pub fn stage_dma_page_mapping(
     Ok(())
 }
 
+/// Adds a DMA page to an already active requester domain while the device is
+/// hardware-quiesced. The quiescence proof is checked before and after the
+/// page-table update and IOTLB completion fence. The caller retains ownership
+/// of the pinned frame and must keep it pinned until a separately fenced unmap.
+pub fn map_dma_page_after_quiesce(
+    token: &crate::ahci::AhciQuiesceToken,
+    io_virtual_address: u64,
+    physical_address: u64,
+    readable: bool,
+    writable: bool,
+) -> Result<(), VtdError> {
+    if !VTD_INITIALIZED.load(Ordering::Acquire)
+        || io_virtual_address == 0
+        || io_virtual_address & PAGE_MASK != 0
+        || physical_address == 0
+        || physical_address & PAGE_MASK != 0
+        || (!readable && !writable)
+        || !token.is_still_quiesced()
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+
+    let requester = token.requester();
+    let (unit_index, domain_id) =
+        domain_for_pci_requester(requester).ok_or(VtdError::DmaDomainUnavailable)?;
+    let address_width =
+        u8::try_from(VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::InvalidCapabilities)?;
+    let host_address_width =
+        u8::try_from(VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::TableAddressWidth)?;
+    let domain_index = usize::from(domain_id - 1);
+
+    if !VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire)
+        || !VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire)
+        || VTD_DEVICE_DOMAINS[unit_index][domain_index].load(Ordering::Acquire) == 0
+        || VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire) == 0
+        || !crate::pmm::is_frame_pinned(physical_address).map_err(VtdError::Pmm)?
+        || !token.is_still_quiesced()
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+
+    let _guard = DmaMappingGuard::acquire();
+    if !VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire)
+        || !VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire)
+        || !token.is_still_quiesced()
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    if find_dma_mapping_entry_for_iova(unit_index, domain_id, io_virtual_address).is_ok() {
+        return Err(VtdError::DmaMappingExists);
+    }
+
+    let registry_slot = find_dma_mapping_slot(physical_address)?;
+    ensure_second_level_path(
+        unit_index,
+        domain_index,
+        io_virtual_address,
+        address_width,
+        host_address_width,
+    )?;
+    let leaf = second_level_leaf_slot(
+        unit_index,
+        domain_index,
+        io_virtual_address,
+        address_width,
+        host_address_width,
+    )?;
+    // SAFETY: The active domain's pinned page tables are serialized by the
+    // DMA mapping guard, and the requester is proven quiescent.
+    if unsafe { ptr::read_volatile(leaf) } != 0 {
+        return Err(VtdError::DmaMappingExists);
+    }
+    let entry =
+        encode_second_level_leaf(physical_address, host_address_width, readable, writable)?;
+    // SAFETY: The requester remains quiesced while the new leaf is published.
+    unsafe {
+        ptr::write_volatile(leaf, entry);
+        core::sync::atomic::fence(Ordering::Release);
+    }
+    if unsafe { ptr::read_volatile(leaf) } != entry {
+        // Retain the pinned frame and do not recycle a possibly visible table.
+        return Err(VtdError::InvalidSecondLevelEntry);
+    }
+    VTD_DMA_MAPPING_IOVAS[registry_slot].store(io_virtual_address, Ordering::Relaxed);
+    VTD_DMA_MAPPING_DOMAINS[registry_slot].store(
+        dma_mapping_domain_key(unit_index, domain_id),
+        Ordering::Relaxed,
+    );
+    VTD_DMA_MAPPINGS[registry_slot].store(physical_address, Ordering::Release);
+
+    if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
+        flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
+    }
+    // A failed fence leaves the page pinned and registered. Never roll back or
+    // free memory while the hardware may retain a translation.
+    submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+    if !token.is_still_quiesced() {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    Ok(())
+}
+
 /// Removes a newly staged mapping when the requester context is still non-present
 /// and translation has not been enabled. The frame remains pinned and owned by
 /// the caller. A failed cache flush leaves the registry record intact for diagnosis.
