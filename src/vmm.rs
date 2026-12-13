@@ -1,4 +1,5 @@
 use core::arch::asm;
+use core::fmt::Write;
 use core::arch::x86_64::__cpuid;
 use core::hint::spin_loop;
 use core::ptr;
@@ -1247,8 +1248,16 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<u
             continue;
         }
         let apic_id = u8::try_from(cpu.apic_id).map_err(|_| VmmError::TlbShootdownFailed)?;
-        crate::apic::send_fixed_ipi(apic_id, TLB_SHOOTDOWN_VECTOR)
-            .map_err(|_| VmmError::TlbShootdownFailed)?;
+        if let Err(error) = crate::apic::send_fixed_ipi(apic_id, TLB_SHOOTDOWN_VECTOR) {
+            let _ = writeln!(
+                crate::serial::SerialWriter,
+                "[TLB SHOOTDOWN] send failed: cpu={} apic_id={} error={:?}",
+                logical_id,
+                apic_id,
+                error
+            );
+            return Err(VmmError::TlbShootdownFailed);
+        }
 
         let mut acknowledged = false;
         for _ in 0..TLB_SHOOTDOWN_SPIN_LIMIT {
@@ -1259,6 +1268,13 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<u
             spin_loop();
         }
         if !acknowledged {
+            let _ = writeln!(
+                crate::serial::SerialWriter,
+                "[TLB SHOOTDOWN] acknowledgement timeout: cpu={} apic_id={} generation={}",
+                logical_id,
+                apic_id,
+                generation
+            );
             return Err(VmmError::TlbShootdownFailed);
         }
         acknowledged_count += 1;
