@@ -167,6 +167,8 @@ required_markers=(
     "USER TASK FAULT: vector=6"
     "[OK] Ring 3 exception isolation: UD2 task terminated, capabilities revoked, survivor completed, memory reclaimed"
     "[OK] Ring 3 blocking IPC: receiver blocked, sender woke it, payload and identity verified"
+    "[OK] Ring 3 timer preemption: two isolated user tasks were time-sliced, resumed, and completed"
+    "[OK] Ring 3 block driver service: capability-checked read through kernel DMA/block broker verified"
     "[OK] FAT32 QEMU integration: mount, short/LFN lookup, directory enumeration, nested read, in-place write/readback, EOF bounds, and create rejection verified"
     "[OK] AHCI command engine:"
     "[OK] AHCI IDENTIFY DEVICE:"
