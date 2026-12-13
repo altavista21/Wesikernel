@@ -3648,7 +3648,7 @@ fn prepare_endpoint_domains(dmar: &DmarSummary, summary: &mut VtdSummary) -> Res
     let rmrr_requester_count = validate_rmrr_requester_ownership(dmar)?;
     let _ = writeln!(
         crate::serial::EmergencyWriter,
-        "[VT-d] resolved {} RMRR PCI requester scope(s); identity mappings remain disabled",
+        "[VT-d] resolved {} RMRR PCI requester scope(s); identity mappings staged behind non-present contexts",
         rmrr_requester_count
     );
 
