@@ -205,10 +205,7 @@ pub extern "C" fn wesikernel_interrupt_handler(
     }
 
     let user_origin = !saved_frame.originated_in_kernel();
-    if user_origin
-        && vector == crate::timer::LAPIC_TIMER_VECTOR as u64
-        && error_code == 0
-    {
+    if user_origin && vector == crate::timer::LAPIC_TIMER_VECTOR as u64 && error_code == 0 {
         let handler = VECTOR_HANDLERS[vector as usize].load(Ordering::Acquire);
         if handler == 0 {
             crate::apic::end_of_interrupt();

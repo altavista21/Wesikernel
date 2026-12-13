@@ -434,7 +434,8 @@ pub fn preempt_current_user_interrupt(
         )
         .is_err()
     {
-        task.interrupt_frame.store(core::ptr::null_mut(), Ordering::Release);
+        task.interrupt_frame
+            .store(core::ptr::null_mut(), Ordering::Release);
         return core::ptr::null_mut();
     }
 
@@ -449,7 +450,8 @@ pub fn preempt_current_user_interrupt(
             )
             .is_ok();
         if restored {
-            task.interrupt_frame.store(core::ptr::null_mut(), Ordering::Release);
+            task.interrupt_frame
+            .store(core::ptr::null_mut(), Ordering::Release);
             return frame;
         }
         return core::ptr::null_mut();
