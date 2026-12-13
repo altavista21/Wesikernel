@@ -78,8 +78,11 @@ pub unsafe fn enter_in_address_space(
 /// the syscall return path are not yet installed.
 ///
 /// # Safety
-/// Invalid mappings or a missing TSS kernel stack can fault during the privilege
-/// transition and leave the CPU unable to recover.
+/// The transition executes CLI before IRETQ. The user RFLAGS frame sets IF,
+/// so maskable interrupts become enabled only after CPL3 is entered. The caller
+/// must ensure the IDT, APIC routing, TSS RSP0 stack, and user interrupt-return
+/// path are fully initialized before invoking this function. Invalid mappings
+/// or a missing TSS kernel stack can fault during the transition.
 pub unsafe fn enter(entry: u64, stack: u64) -> Result<Infallible, UserModeError> {
     validate(entry, stack)?;
 
