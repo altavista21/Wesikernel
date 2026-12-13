@@ -4,6 +4,16 @@ use core::hint::spin_loop;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
+const MAX_TLB_SHOOTDOWN_CPUS: usize = 256;
+pub const TLB_SHOOTDOWN_VECTOR: u8 = 0x41;
+const TLB_SHOOTDOWN_SPIN_LIMIT: usize = 10_000_000;
+
+static TLB_SHOOTDOWN_GENERATION: AtomicU64 = AtomicU64::new(0);
+static TLB_SHOOTDOWN_ROOT: AtomicU64 = AtomicU64::new(0);
+static TLB_SHOOTDOWN_ADDRESS: AtomicU64 = AtomicU64::new(0);
+static TLB_SHOOTDOWN_ACKS: [AtomicU64; MAX_TLB_SHOOTDOWN_CPUS] =
+    [const { AtomicU64::new(0) }; MAX_TLB_SHOOTDOWN_CPUS];
+
 use crate::hhdm;
 use crate::pmm;
 
@@ -140,9 +150,9 @@ impl AddressSpace {
         // SAFETY: The VMM lock serializes this leaf-entry update.
         unsafe { ptr::write_volatile(leaf_table.add(leaf_index), 0) };
 
-        if current_root_physical()? == self.root_physical {
-            invalidate_page(virtual_address);
-        }
+        // The PTE is cleared before remote invalidation. If any online CPU
+        // cannot acknowledge, keep the frame allocated by returning an error.
+        shootdown_address_space(self.root_physical, virtual_address)?;
         Ok(entry & ADDRESS_MASK)
     }
 
@@ -355,6 +365,7 @@ pub enum VmmError {
     KernelRootUnavailable,
     AddressSpaceActive,
     AddressSpaceDestroyed,
+    TlbShootdownFailed,
 }
 
 struct LockGuard {
@@ -1163,6 +1174,82 @@ pub fn active_root_physical() -> Result<u64, VmmError> {
         return Err(VmmError::PhysicalAddressOutOfRange);
     }
     Ok(root)
+}
+
+/// Invalidates one user translation on every online CPU that may still have
+/// this address space loaded. The caller holds VMM_LOCK, preventing concurrent
+/// CR3 switches until every target acknowledges or the operation fails closed.
+fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(), VmmError> {
+    let current_cpu = crate::smp::current_logical_id().map_err(|_| VmmError::TlbShootdownFailed)?;
+    let current_root = current_root_physical()?;
+    if current_root == root_physical {
+        invalidate_page(virtual_address);
+    }
+
+    let generation = TLB_SHOOTDOWN_GENERATION
+        .load(Ordering::Relaxed)
+        .checked_add(1)
+        .filter(|value| *value != 0)
+        .ok_or(VmmError::TlbShootdownFailed)?;
+    TLB_SHOOTDOWN_ROOT.store(root_physical, Ordering::Relaxed);
+    TLB_SHOOTDOWN_ADDRESS.store(virtual_address, Ordering::Relaxed);
+    TLB_SHOOTDOWN_GENERATION.store(generation, Ordering::Release);
+
+    let cpu_count = crate::smp::cpu_count().map_err(|_| VmmError::TlbShootdownFailed)?;
+    if cpu_count > MAX_TLB_SHOOTDOWN_CPUS {
+        return Err(VmmError::TlbShootdownFailed);
+    }
+
+    for logical_id in 0..cpu_count {
+        if logical_id == current_cpu {
+            continue;
+        }
+        let cpu = crate::smp::cpu_info(logical_id).map_err(|_| VmmError::TlbShootdownFailed)?;
+        if cpu.state != crate::smp::CpuState::Online {
+            continue;
+        }
+        let apic_id = u8::try_from(cpu.apic_id).map_err(|_| VmmError::TlbShootdownFailed)?;
+        crate::apic::send_fixed_ipi(apic_id, TLB_SHOOTDOWN_VECTOR)
+            .map_err(|_| VmmError::TlbShootdownFailed)?;
+
+        let mut acknowledged = false;
+        for _ in 0..TLB_SHOOTDOWN_SPIN_LIMIT {
+            if TLB_SHOOTDOWN_ACKS[logical_id].load(Ordering::Acquire) == generation {
+                acknowledged = true;
+                break;
+            }
+            spin_loop();
+        }
+        if !acknowledged {
+            return Err(VmmError::TlbShootdownFailed);
+        }
+    }
+
+    Ok(())
+}
+
+/// Handles the dedicated TLB-shootdown IPI without taking VMM_LOCK.
+pub fn handle_tlb_shootdown_interrupt() -> bool {
+    let generation = TLB_SHOOTDOWN_GENERATION.load(Ordering::Acquire);
+    let root = TLB_SHOOTDOWN_ROOT.load(Ordering::Relaxed);
+    let address = TLB_SHOOTDOWN_ADDRESS.load(Ordering::Relaxed);
+    if generation == 0 || root == 0 || address & PAGE_MASK != 0 {
+        return false;
+    }
+
+    let logical_id = match crate::smp::current_logical_id() {
+        Ok(value) if value < MAX_TLB_SHOOTDOWN_CPUS => value,
+        _ => return false,
+    };
+    let current_root = match current_root_physical() {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    if current_root == root {
+        invalidate_page(address);
+    }
+    TLB_SHOOTDOWN_ACKS[logical_id].store(generation, Ordering::Release);
+    true
 }
 
 fn current_root_physical() -> Result<u64, VmmError> {
