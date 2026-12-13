@@ -218,8 +218,9 @@ pub extern "C" fn wesikernel_interrupt_handler(
         return crate::scheduler::preempt_current_user_interrupt(frame);
     }
 
-    if user_origin || (vector == crate::timer::LAPIC_TIMER_VECTOR as u64
-        && !saved_frame.is_kernel_timer_interrupt())
+    if user_origin
+        || (vector == crate::timer::LAPIC_TIMER_VECTOR as u64
+            && !saved_frame.is_kernel_timer_interrupt())
     {
         crate::apic::end_of_interrupt();
         fatal_unhandled_interrupt(vector, error_code);
