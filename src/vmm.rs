@@ -1,6 +1,6 @@
 use core::arch::asm;
-use core::fmt::Write;
 use core::arch::x86_64::__cpuid;
+use core::fmt::Write;
 use core::hint::spin_loop;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
