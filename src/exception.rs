@@ -204,6 +204,15 @@ pub extern "C" fn wesikernel_interrupt_handler(
         fatal_unhandled_interrupt(vector, error_code);
     }
 
+    if vector == u64::from(crate::vmm::TLB_SHOOTDOWN_VECTOR) {
+        if !crate::vmm::handle_tlb_shootdown_interrupt() {
+            crate::apic::end_of_interrupt();
+            fatal_unhandled_interrupt(vector, error_code);
+        }
+        crate::apic::end_of_interrupt();
+        return frame;
+    }
+
     let user_origin = !saved_frame.originated_in_kernel();
     if user_origin && vector == crate::timer::LAPIC_TIMER_VECTOR as u64 && error_code == 0 {
         let handler = VECTOR_HANDLERS[vector as usize].load(Ordering::Acquire);
