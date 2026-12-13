@@ -1667,9 +1667,9 @@ extern "C" fn task_bootstrap() -> ! {
         let address_space =
             crate::vmm::AddressSpace::from_root(root).unwrap_or_else(|| halt_current());
 
-        // Ring 3 remains non-preemptible until user-origin interrupt return
-        // handling is implemented. TSS.RSP0 already points at this task's
-        // dedicated entry stack, installed by the scheduler before dispatch.
+        // Keep interrupts masked while preparing the privilege transition.
+        // IRETQ restores IF from the user frame (0x202), allowing the LAPIC
+        // timer to preempt this task onto its dedicated TSS.RSP0 entry stack.
         unsafe {
             asm!("cli", options(nomem, nostack));
             match crate::usermode::enter_in_address_space(&address_space, entry, stack) {
