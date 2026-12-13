@@ -929,6 +929,11 @@ pub extern "C" fn ap_kernel_entry(logical_id: u64) -> ! {
         }
     }
 
+    if crate::vmm::register_current_cpu_address_space().is_err() {
+        let _ = mark_failed(logical_id);
+        halt_application_processor();
+    }
+
     if mark_online(logical_id).is_err() {
         let _ = mark_failed(logical_id);
         halt_application_processor();
