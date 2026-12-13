@@ -4095,6 +4095,262 @@ fn validate_context_or_iotlb_or_wait(descriptor: QiDescriptor) -> Result<(), Vtd
 }
 
 /// Pure regression checks for VT-d capabilities, requester resolution, and domain IDs.
+/// Publishes prepared requester contexts and enables translation only after
+/// every PCI function has stopped bus mastering. This is a terminal boot-time
+/// transition: callers must not restart devices or release DMA/table frames.
+pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> {
+    const GSTS_RTPS: u32 = 1 << 30;
+    const GSTS_QIES: u32 = 1 << 26;
+    const GSTS_TES: u32 = 1 << 31;
+    const GCMD_TE: u32 = 1 << 31;
+    const ACTIVATION_TIMEOUT_ITERATIONS: usize = 1_000_000;
+
+    if !VTD_INITIALIZED.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    if !VTD_REQUESTER_INVENTORY_COMPLETE.load(Ordering::Acquire) {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+
+    // A Present context with no mapping is intentionally restrictive. Do not
+    // publish any context until every function is confirmed unable to DMA.
+    let mut bus_mastering = 0_usize;
+    crate::pci::scan(|device| {
+        if device.command & (1 << 2) != 0 {
+            bus_mastering = bus_mastering.saturating_add(1);
+        }
+    });
+    if bus_mastering != 0 {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+
+    let mut unit_count = 0_usize;
+    for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
+        let register_base = VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire);
+        let root = VTD_ROOT_TABLES[unit_index].load(Ordering::Acquire);
+        let capacity = VTD_DOMAIN_CAPACITIES[unit_index].load(Ordering::Acquire);
+        if register_base == 0 && root == 0 && capacity == 0 {
+            continue;
+        }
+        if register_base == 0
+            || root == 0
+            || capacity < 2
+            || !VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire)
+            || VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire)
+        {
+            return Err(VtdError::DmaDomainUnavailable);
+        }
+        let status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
+        let faults = read_u32(register_base + REGISTER_FAULT_STATUS);
+        if status & (GSTS_RTPS | GSTS_QIES) != (GSTS_RTPS | GSTS_QIES)
+            || status & GSTS_TES != 0
+            || faults != 0
+            || read_u64(register_base + REGISTER_ROOT_TABLE_ADDRESS) != root
+            || !crate::pmm::is_frame_pinned(root).map_err(VtdError::Pmm)?
+        {
+            return Err(VtdError::QiHardwareBusy);
+        }
+
+        let host_width = u8::try_from(
+            VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
+        )
+        .map_err(|_| VtdError::TableAddressWidth)?;
+        let address_width = u8::try_from(
+            VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
+        )
+        .map_err(|_| VtdError::InvalidCapabilities)?;
+        if !(39..=52).contains(&host_width) || !(1..=3).contains(&address_width) {
+            return Err(VtdError::InvalidCapabilities);
+        }
+
+        // Verify every second-level tree before making any requester visible.
+        for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
+            if record.load(Ordering::Acquire) == 0 {
+                continue;
+            }
+            let domain_id = u16::try_from(domain_index + 1)
+                .map_err(|_| VtdError::DomainRegistryFull)?;
+            if u64::from(domain_id) >= capacity {
+                return Err(VtdError::DomainRegistryFull);
+            }
+            let second_level_root =
+                VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire);
+            if second_level_root == 0
+                || !crate::pmm::is_frame_pinned(second_level_root).map_err(VtdError::Pmm)?
+            {
+                return Err(VtdError::TableAllocation);
+            }
+            let mut visited = [0_u64; MAX_SECOND_LEVEL_TABLE_PAGES];
+            let mut visited_count = 0_usize;
+            verify_second_level_table_tree(
+                unit_index,
+                domain_index,
+                second_level_root,
+                second_level_page_walk_levels(address_width)?,
+                host_width,
+                &mut visited,
+                &mut visited_count,
+            )?;
+            let registered = VTD_SECOND_LEVEL_TABLE_PAGES[unit_index][domain_index]
+                .iter()
+                .filter(|page| page.load(Ordering::Acquire) != 0)
+                .count();
+            if visited_count != registered {
+                return Err(VtdError::TableAllocation);
+            }
+        }
+        for bus in 0..256 {
+            let context = VTD_CONTEXT_TABLES[unit_index][bus].load(Ordering::Acquire);
+            if context == 0 || !crate::pmm::is_frame_pinned(context).map_err(VtdError::Pmm)? {
+                return Err(VtdError::ContextTableMissing);
+            }
+        }
+        unit_count += 1;
+    }
+    if unit_count == 0 {
+        return Err(VtdError::InvalidCapabilities);
+    }
+
+    // Publish high words first and Present last. Any failure leaves bus
+    // mastering disabled, so partially published contexts cannot service DMA.
+    for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
+        let register_base = VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire);
+        if register_base == 0 {
+            continue;
+        }
+        let host_width = VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire) as u8;
+        let address_width =
+            VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire) as u8;
+        for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
+            let stored = record.load(Ordering::Acquire);
+            if stored == 0 {
+                continue;
+            }
+            let encoded = stored - 1;
+            let requester = PciRequesterId {
+                segment: 0,
+                bus: ((encoded >> 8) & 0xff) as u8,
+                device: ((encoded >> 3) & 0x1f) as u8,
+                function: (encoded & 0x7) as u8,
+            };
+            let domain_id = u16::try_from(domain_index + 1)
+                .map_err(|_| VtdError::DomainRegistryFull)?;
+            let second_level_root =
+                VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire);
+            let (low, high) =
+                encode_present_context_entry(second_level_root, domain_id, address_width)?;
+            let context_physical =
+                VTD_CONTEXT_TABLES[unit_index][usize::from(requester.bus)]
+                    .load(Ordering::Acquire);
+            let context_virtual =
+                crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
+                    .map_err(VtdError::Hhdm)? as *mut u64;
+            let entry_index =
+                usize::from(requester.device) * 8 + usize::from(requester.function);
+            let low_entry = unsafe { context_virtual.add(entry_index * 2) };
+            let high_entry = unsafe { context_virtual.add(entry_index * 2 + 1) };
+            // SAFETY: This context table is pinned and exclusively owned by this unit.
+            unsafe {
+                ptr::write_volatile(low_entry, 0);
+                ptr::write_volatile(high_entry, high);
+                core::sync::atomic::fence(Ordering::Release);
+                ptr::write_volatile(low_entry, low);
+            }
+            // SAFETY: Read back the just-published context pair.
+            if unsafe {
+                ptr::read_volatile(low_entry) != low || ptr::read_volatile(high_entry) != high
+            } {
+                return Err(VtdError::ContextTableVerification);
+            }
+        }
+
+        if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
+            for bus in 0..256 {
+                let context = VTD_CONTEXT_TABLES[unit_index][bus].load(Ordering::Acquire);
+                let virtual_address =
+                    crate::hhdm::physical_range_to_virtual(context, PAGE_SIZE)
+                        .map_err(VtdError::Hhdm)?;
+                flush_cache_range(virtual_address, PAGE_SIZE as usize)?;
+            }
+        }
+    }
+
+    // Invalidate context caches and IOTLBs for every domain before TE is set.
+    for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
+        if VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire) == 0 {
+            continue;
+        }
+        for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
+            if record.load(Ordering::Acquire) == 0 {
+                continue;
+            }
+            let domain_id = u16::try_from(domain_index + 1)
+                .map_err(|_| VtdError::DomainRegistryFull)?;
+            submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+        }
+    }
+
+    // Recheck quiescence immediately before the irreversible multi-unit
+    // transition. If a unit times out after another succeeds, all PCI BME
+    // remains off and all DMA/table frames stay pinned (fail-closed).
+    let mut final_bus_mastering = 0_usize;
+    crate::pci::scan(|device| {
+        if device.command & (1 << 2) != 0 {
+            final_bus_mastering = final_bus_mastering.saturating_add(1);
+        }
+    });
+    if final_bus_mastering != 0 {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
+        let register_base = VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire);
+        if register_base == 0 {
+            continue;
+        }
+        let status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
+        let faults = read_u32(register_base + REGISTER_FAULT_STATUS);
+        if status & (GSTS_RTPS | GSTS_QIES) != (GSTS_RTPS | GSTS_QIES)
+            || status & GSTS_TES != 0
+            || faults != 0
+            || !VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire)
+        {
+            return Err(VtdError::QiHardwareBusy);
+        }
+    }
+
+    for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
+        let register_base = VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire);
+        if register_base == 0 {
+            continue;
+        }
+        core::sync::atomic::fence(Ordering::SeqCst);
+        write_u32(register_base + REGISTER_GLOBAL_COMMAND, GCMD_TE);
+        let mut enabled = false;
+        for _ in 0..ACTIVATION_TIMEOUT_ITERATIONS {
+            let status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
+            if status & GSTS_TES != 0 {
+                enabled = true;
+                break;
+            }
+            if read_u32(register_base + REGISTER_FAULT_STATUS) != 0 {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        if !enabled {
+            return Err(VtdError::QiCompletionTimeout);
+        }
+        VTD_TRANSLATION_ACTIVE[unit_index].store(true, Ordering::Release);
+        let _ = writeln!(
+            crate::serial::EmergencyWriter,
+            "[OK] VT-d translation enabled on unit {}; all PCI bus mastering remains quiesced",
+            unit_index
+        );
+    }
+
+    Ok(true)
+}
+
 pub fn self_check() -> bool {
     if !dma_mapping_registry_self_check() {
         return false;
