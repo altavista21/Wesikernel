@@ -634,11 +634,7 @@ pub extern "C" fn wesikernel_syscall_handler(
             // SAFETY: The current task and its mappings remain live for this
             // syscall; usercopy validates the complete request range.
             if unsafe {
-                crate::usercopy::copy_from_user(
-                    &address_space,
-                    saved.rdi,
-                    &mut request_bytes,
-                )
+                crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut request_bytes)
             }
             .is_err()
             {

@@ -1929,7 +1929,7 @@ pub extern "C" fn _start() -> ! {
     run_ring3_ipc_process_test();
     run_ring3_exception_isolation_test();
     run_ring3_ipc_blocking_test();
-    run_ring3_preemption_test();
+    run_ring3_preemption_test(calibration);
 
     match ahci::quiesce_registered_qemu_test_controller() {
         Ok(Some(proof)) => match vtd::revoke_requester_context_after_quiesce(&proof) {
@@ -2680,7 +2680,15 @@ fn run_ring3_ipc_process_test() {
     );
 }
 
-fn run_ring3_preemption_test() {
+fn run_ring3_preemption_test(calibration: timer::TimerCalibration) {
+    if let Err(error) = timer::start_default_periodic(calibration) {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 preemption timer start: {:?}",
+            error
+        );
+        halt_forever();
+    }
     const USER_CODE: u64 = 0x0040_0000;
     const USER_STATUS: u64 = 0x0050_0000;
     const USER_STACK_PAGE: u64 = 0x007f_f000;
@@ -2774,6 +2782,15 @@ fn run_ring3_preemption_test() {
             );
             halt_forever();
         }
+    }
+
+    if let Err(error) = timer::stop() {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: Ring 3 preemption timer stop: {:?}",
+            error
+        );
+        halt_forever();
     }
 
     for index in 0..2 {
