@@ -1208,7 +1208,13 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
         if SCHEDULER_SHUTDOWN.load(Ordering::Acquire) {
             break;
         }
-        core::hint::spin_loop();
+
+        // APs must accept shootdown and other fixed IPIs while their private
+        // run queues are empty. Keep polling because task publication does not
+        // currently send a scheduler wake IPI.
+        unsafe {
+            asm!("sti", "pause", "cli", options(nomem, nostack));
+        }
     }
 
     cpu.current_task.store(0, Ordering::Release);
