@@ -2354,8 +2354,7 @@ pub fn map_dma_page_after_quiesce(
     if unsafe { ptr::read_volatile(leaf) } != 0 {
         return Err(VtdError::DmaMappingExists);
     }
-    let entry =
-        encode_second_level_leaf(physical_address, host_address_width, readable, writable)?;
+    let entry = encode_second_level_leaf(physical_address, host_address_width, readable, writable)?;
     // SAFETY: The requester remains quiesced while the new leaf is published.
     unsafe {
         ptr::write_volatile(leaf, entry);
