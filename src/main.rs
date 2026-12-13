@@ -1963,6 +1963,26 @@ pub extern "C" fn _start() -> ! {
             halt_forever();
         }
     }
+    match vtd::activate_translation_after_global_quiescence() {
+        Ok(true) => {
+            let _ = serial::write_line(
+                "[OK] VT-d TES activation completed after global PCI DMA quiescence",
+            );
+        }
+        Ok(false) => {
+            let _ = serial::write_line(
+                "[INFO] VT-d translation activation skipped: no remapping unit is available",
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: VT-d TES activation blocked or failed; PCI bus mastering remains quiesced and DMA/table frames remain pinned: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    }
     halt_forever()
 }
 
