@@ -247,6 +247,7 @@ global_asm!(
     "ISR_IRQ 46",
     "ISR_IRQ 47",
     "ISR_IRQ 64",
+    "ISR_IRQ 65",
     ".global wesikernel_syscall_stub",
     ".type wesikernel_syscall_stub, @function",
     "wesikernel_syscall_stub:",
@@ -445,6 +446,7 @@ unsafe extern "C" {
     fn wesikernel_isr_46();
     fn wesikernel_isr_47();
     fn wesikernel_isr_64();
+    fn wesikernel_isr_65();
     fn wesikernel_syscall_stub();
 }
 
@@ -532,6 +534,11 @@ pub fn initialize() {
         // Local APIC timer vector 0x40 has its own interrupt stub.
         idt_ptr.add(0x40).write(IdtEntry::interrupt_gate(
             wesikernel_isr_64 as *const () as u64,
+        ));
+
+        // Dedicated TLB shootdown IPI; 0xFF remains reserved for spurious delivery.
+        idt_ptr.add(0x41).write(IdtEntry::interrupt_gate(
+            wesikernel_isr_65 as *const () as u64,
         ));
 
         // User-callable software interrupt used as the initial syscall ABI.
