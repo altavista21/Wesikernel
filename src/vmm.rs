@@ -13,6 +13,8 @@ static TLB_SHOOTDOWN_ROOT: AtomicU64 = AtomicU64::new(0);
 static TLB_SHOOTDOWN_ADDRESS: AtomicU64 = AtomicU64::new(0);
 static TLB_SHOOTDOWN_ACKS: [AtomicU64; MAX_TLB_SHOOTDOWN_CPUS] =
     [const { AtomicU64::new(0) }; MAX_TLB_SHOOTDOWN_CPUS];
+static ACTIVE_ADDRESS_SPACE_ROOTS: [AtomicU64; MAX_TLB_SHOOTDOWN_CPUS] =
+    [const { AtomicU64::new(0) }; MAX_TLB_SHOOTDOWN_CPUS];
 
 use crate::hhdm;
 use crate::pmm;
@@ -263,6 +265,8 @@ impl AddressSpace {
         unsafe {
             asm!("mov cr3, {}", in(reg) self.root_physical, options(nostack, preserves_flags));
         }
+        let cpu_id = current_cpu_slot()?;
+        ACTIVE_ADDRESS_SPACE_ROOTS[cpu_id].store(self.root_physical, Ordering::Release);
         Ok(())
     }
 
@@ -457,6 +461,7 @@ pub fn initialize() -> Result<u8, VmmError> {
 
     table_pointer(root)?;
     KERNEL_ROOT.store(root, Ordering::Release);
+    ACTIVE_ADDRESS_SPACE_ROOTS[0].store(root, Ordering::Release);
     ROOT_LEVELS.store(levels, Ordering::Release);
     Ok(levels)
 }
@@ -1130,6 +1135,8 @@ pub unsafe fn activate_address_space_root(root_physical: u64) -> Result<(), VmmE
     unsafe {
         asm!("mov cr3, {}", in(reg) root_physical, options(nostack, preserves_flags));
     }
+    let cpu_id = current_cpu_slot()?;
+    ACTIVE_ADDRESS_SPACE_ROOTS[cpu_id].store(root_physical, Ordering::Release);
     Ok(())
 }
 
@@ -1144,6 +1151,8 @@ pub fn activate_kernel_address_space() -> Result<(), VmmError> {
     unsafe {
         asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags));
     }
+    let cpu_id = current_cpu_slot()?;
+    ACTIVE_ADDRESS_SPACE_ROOTS[cpu_id].store(root, Ordering::Release);
     Ok(())
 }
 
@@ -1214,7 +1223,9 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(
             continue;
         }
         let cpu = crate::smp::cpu_info(logical_id).map_err(|_| VmmError::TlbShootdownFailed)?;
-        if cpu.state != crate::smp::CpuState::Online {
+        if cpu.state != crate::smp::CpuState::Online
+            || ACTIVE_ADDRESS_SPACE_ROOTS[logical_id].load(Ordering::Acquire) != root_physical
+        {
             continue;
         }
         let apic_id = u8::try_from(cpu.apic_id).map_err(|_| VmmError::TlbShootdownFailed)?;
@@ -1234,6 +1245,23 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(
         }
     }
 
+    Ok(())
+}
+
+fn current_cpu_slot() -> Result<usize, VmmError> {
+    match crate::smp::cpu_count() {
+        Ok(count) if count <= MAX_TLB_SHOOTDOWN_CPUS => crate::smp::current_logical_id()
+            .map_err(|_| VmmError::TlbShootdownFailed),
+        Ok(_) => Err(VmmError::TlbShootdownFailed),
+        Err(_) => Ok(0),
+    }
+}
+
+/// Registers the current CPU's already-loaded CR3 before it becomes SMP-online.
+pub fn register_current_cpu_address_space() -> Result<(), VmmError> {
+    let root = current_root_physical()?;
+    let cpu_id = current_cpu_slot()?;
+    ACTIVE_ADDRESS_SPACE_ROOTS[cpu_id].store(root, Ordering::Release);
     Ok(())
 }
 
