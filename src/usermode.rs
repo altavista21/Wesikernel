@@ -42,7 +42,7 @@ pub fn validate(entry: u64, stack: u64) -> Result<(), UserModeError> {
 /// # Safety
 /// The caller must provide a valid per-CPU TSS RSP0 stack, keep the address
 /// space alive, and ensure the kernel's interrupt/exception policy is suitable
-/// for running user code. Interrupts remain disabled by `enter`.
+/// for running user code. `enter` enables maskable interrupts through the
 pub unsafe fn enter_in_address_space(
     address_space: &crate::vmm::AddressSpace,
     entry: u64,
@@ -73,9 +73,9 @@ pub unsafe fn enter_in_address_space(
 ///
 /// The caller must ensure that the entry points to executable user-accessible
 /// memory, the stack points to writable user-accessible memory, the current CPU
-/// has a valid TSS RSP0 stack, and the user mappings remain alive. Interrupts
-/// are deliberately disabled because user-origin interrupt-frame handling and
-/// the syscall return path are not yet installed.
+/// has a valid TSS RSP0 stack, the IDT and APIC routing are initialized, and the
+/// user-origin interrupt and syscall return paths are ready. The IRETQ frame
+/// enables maskable interrupts after the privilege transition.
 ///
 /// # Safety
 /// The transition executes CLI before IRETQ. The user RFLAGS frame sets IF,
