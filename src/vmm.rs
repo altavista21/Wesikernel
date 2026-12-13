@@ -14,6 +14,8 @@ static TLB_SHOOTDOWN_ROOT: AtomicU64 = AtomicU64::new(0);
 static TLB_SHOOTDOWN_ADDRESS: AtomicU64 = AtomicU64::new(0);
 static TLB_SHOOTDOWN_ACKS: [AtomicU64; MAX_TLB_SHOOTDOWN_CPUS] =
     [const { AtomicU64::new(0) }; MAX_TLB_SHOOTDOWN_CPUS];
+static TLB_SHOOTDOWN_RECEIVED: [AtomicU64; MAX_TLB_SHOOTDOWN_CPUS] =
+    [const { AtomicU64::new(0) }; MAX_TLB_SHOOTDOWN_CPUS];
 static ACTIVE_ADDRESS_SPACE_ROOTS: [AtomicU64; MAX_TLB_SHOOTDOWN_CPUS] =
     [const { AtomicU64::new(0) }; MAX_TLB_SHOOTDOWN_CPUS];
 
@@ -1268,12 +1270,17 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<u
             spin_loop();
         }
         if !acknowledged {
+            let received = TLB_SHOOTDOWN_RECEIVED[logical_id].load(Ordering::Acquire);
+            let acknowledged_generation =
+                TLB_SHOOTDOWN_ACKS[logical_id].load(Ordering::Acquire);
             let _ = writeln!(
                 crate::serial::SerialWriter,
-                "[TLB SHOOTDOWN] acknowledgement timeout: cpu={} apic_id={} generation={}",
+                "[TLB SHOOTDOWN] acknowledgement timeout: cpu={} apic_id={} generation={} received={} ack_generation={}",
                 logical_id,
                 apic_id,
-                generation
+                generation,
+                received,
+                acknowledged_generation
             );
             return Err(VmmError::TlbShootdownFailed);
         }
@@ -1303,17 +1310,18 @@ pub fn register_current_cpu_address_space() -> Result<(), VmmError> {
 
 /// Handles the dedicated TLB-shootdown IPI without taking VMM_LOCK.
 pub fn handle_tlb_shootdown_interrupt() -> bool {
+    let logical_id = match crate::smp::current_logical_id() {
+        Ok(value) if value < MAX_TLB_SHOOTDOWN_CPUS => value,
+        _ => return false,
+    };
+    TLB_SHOOTDOWN_RECEIVED[logical_id].fetch_add(1, Ordering::AcqRel);
+
     let generation = TLB_SHOOTDOWN_GENERATION.load(Ordering::Acquire);
     let root = TLB_SHOOTDOWN_ROOT.load(Ordering::Relaxed);
     let address = TLB_SHOOTDOWN_ADDRESS.load(Ordering::Relaxed);
     if generation == 0 || root == 0 || address & PAGE_MASK != 0 {
         return false;
     }
-
-    let logical_id = match crate::smp::current_logical_id() {
-        Ok(value) if value < MAX_TLB_SHOOTDOWN_CPUS => value,
-        _ => return false,
-    };
     let current_root = match current_root_physical() {
         Ok(value) => value,
         Err(_) => return false,
