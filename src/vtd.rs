@@ -119,7 +119,7 @@ fn audit_requester_inventory(summary: &VtdSummary) {
     VTD_REQUESTER_INVENTORY_COMPLETE.store(complete, Ordering::Release);
     let _ = writeln!(
         crate::serial::EmergencyWriter,
-        "[VT-d] requester inventory: {} PCI functions, {} unresolved; activation_ready={}",
+        "[VT-d] requester inventory: {} PCI functions, {} unresolved; domains_prepared={}",
         requester_count,
         unresolved_count,
         complete
