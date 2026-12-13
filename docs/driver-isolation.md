@@ -1,6 +1,6 @@
 # Wesikernel Driver Isolation Design
 
-Status: DRI-1 passed CI. DRI-2.1, DRI-2.2, and DRI-2.3 passed CI, including direct Ring 3 endpoint send/receive, invalid-capability rejection, and invalid-buffer rejection. The initial DRI-3 broker block-read path and READ-only write denial passed QEMU. DRI-4 remains fail-closed without IOMMU; DRI-5 migration is intentionally blocked until DMA isolation exists. DRI-6 has partial adversarial coverage, not a complete security audit.
+Status: DRI-1 through DRI-3 have passed the current QEMU smoke checks, including Ring 3 timer preemption and the capability-checked block-request syscall. The Ring 3 block service path is kernel-brokered; the physical AHCI controller and DMA engine remain Ring 0. DRI-4 remains fail-closed because VT-d translation is not enabled and its hardware safety gates are incomplete. Full DRI-5 AHCI migration is therefore blocked. DRI-6 has partial adversarial coverage, not a complete security audit.
 
 ## Goal
 
@@ -10,9 +10,9 @@ The existing driver registry freeze is an initialization-order safeguard only. I
 
 ## Current baseline
 
-- The kernel has Ring 3 entry, per-task address spaces, syscall validation, checked user copies, and bounded IPC.
-- User-mode execution currently keeps interrupts disabled. User-origin interrupt frames and timer-driven user preemption are not implemented.
-- PCI discovery and AHCI probing/controller operations currently execute in Ring 0.
+- The kernel has Ring 3 entry, per-task address spaces, syscall validation, checked user copies, bounded IPC, and timer-driven preemption of validated user interrupt frames.
+- Ring 3 tasks can issue a bounded block request through syscall 10; the kernel validates and copies request buffers before dispatching through the capability-checked device broker.
+- PCI discovery and AHCI probing/controller operations still execute in Ring 0.
 - The AHCI controller uses MMIO and DMA. Bus mastering and DMA descriptors are privileged resources.
 - The driver registry accepts static kernel descriptors and is frozen before PCI discovery.
 
@@ -45,7 +45,7 @@ Define fixed-capacity, allocation-free capability objects, generation-checked ha
 Provide a controlled Ring 3 task creation path with a private address space, user entry point, user stack, and explicit kernel-managed resources. Revoke every task-owned capability and close its endpoints on normal exit or user exception before returning to the scheduler; retain task stacks and address-space frames until the finished-task reaper confirms the task is no longer referenced. DRI-2.2 adds generation-checked, paired IPC endpoints with one owning task per side, endpoint capabilities, and a kernel launch descriptor. User-origin interrupts remain disabled until a safe interrupt-return path exists. DRI-2.3 exposes nonblocking endpoint send/receive syscalls. Each call validates the current task, endpoint handle, capability object identity, rights, and user buffer. Receive keeps the message queued if copying to user memory fails. QEMU executes both syscalls from Ring 3 and verifies invalid capabilities and invalid receive buffers are rejected. Blocking endpoint receive and the untrusted device-request dispatcher remain later work.
 
 ### DRI-3: Kernel device broker
-The broker registers bounded PCI identity records, binds initialized AHCI block devices, and grants task-scoped READ/WRITE capabilities. Its block dispatcher validates the versioned request, caller capability, device binding, LBA range, transfer size, and buffer length, then performs I/O through kernel-owned staging buffers. QEMU reads a sector through the broker and confirms a READ-only capability cannot write. PCI snapshots expose no BAR addresses; MMIO, interrupts, reset, and DMA remain kernel-only. Remaining work: expose the dispatcher to Ring 3 through a validated syscall/IPC request path and add multi-task isolation tests. Move device ownership and hardware-changing operations behind broker entry points. Validate every request against the caller's capabilities. Keep PCI configuration, MMIO, DMA, and reset operations in Ring 0 initially.
+The broker registers bounded PCI identity records, binds initialized AHCI block devices, and grants task-scoped READ/WRITE capabilities. Its block dispatcher validates the versioned request, caller capability, device binding, LBA range, transfer size, and buffer length, then performs I/O through kernel-owned staging buffers. QEMU reads a sector through the broker and confirms a READ-only capability cannot write. PCI snapshots expose no BAR addresses; MMIO, interrupts, reset, and DMA remain kernel-only. Implemented: syscall 10 exposes a bounded block request to Ring 3; the kernel copies user data through a staging buffer and the broker checks the caller's device capability. QEMU verifies a Ring 3 READ request and capability revocation after task exit. Remaining work: multi-task concurrent I/O, in-flight driver-failure handling, and device-reset recovery. PCI configuration, MMIO, DMA, and reset operations remain Ring 0.
 
 ### DRI-4: Isolated DMA
 
@@ -74,7 +74,7 @@ The broker registers bounded PCI identity records, binds initialized AHCI block 
   The checked items above describe software implementation and QEMU coverage only; they do not prove hardware DMA isolation. User DMA must remain denied until every unchecked safety gate is implemented and validated.
 
 ### DRI-5: AHCI migration
-Expose a narrow block-device protocol to a user-mode AHCI service only after DRI-1 through DRI-4 are complete. Keep controller reset, command-memory ownership, DMA pinning, timeout recovery, and teardown protected by the broker. Retain the current kernel AHCI path as a fallback during bring-up.
+Partial interface only: a Ring 3 task can request bounded block I/O through the kernel broker, but it is not an AHCI hardware driver. Full migration remains blocked until DRI-4 is complete. The physical AHCI controller, MMIO, command memory, DMA, reset, timeout recovery, and teardown remain in Ring 0. Retain the kernel AHCI path as the trusted implementation.
 
 ### DRI-6: Adversarial validation
 Current QEMU coverage verifies cross-owner endpoint rejection, task capability revocation, invalid Ring 3 endpoint capabilities, invalid user receive buffers, malformed protocol versions/operations/sizes/ranges, and READ-only broker write denial. The first DRI-6 adversarial slice adds 32 deterministic capability-generation mutations, owner and object-kind spoofing checks, 32 capability revoke/regrant stale-generation cycles, endpoint generation-overflow rejection, forged endpoint-generation checks, cross-owner endpoint rejection, and 32 endpoint close/reuse cycles. The QEMU smoke script requires both DRI-6 markers. This is not a complete DRI-6 audit: concurrent multi-task device requests, driver crashes during in-flight I/O, request timeouts, device reset recovery, and DMA teardown/fencing remain unverified. DMA-dependent cases remain blocked until DRI-4 mapping, invalidation, and teardown are implemented. Require QEMU regression coverage and hardware testing before declaring the driver isolated.
