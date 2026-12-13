@@ -4151,14 +4151,11 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
             return Err(VtdError::QiHardwareBusy);
         }
 
-        let host_width = u8::try_from(
-            VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
-        )
-        .map_err(|_| VtdError::TableAddressWidth)?;
-        let address_width = u8::try_from(
-            VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
-        )
-        .map_err(|_| VtdError::InvalidCapabilities)?;
+        let host_width = u8::try_from(VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::TableAddressWidth)?;
+        let address_width =
+            u8::try_from(VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+                .map_err(|_| VtdError::InvalidCapabilities)?;
         if !(39..=52).contains(&host_width) || !(1..=3).contains(&address_width) {
             return Err(VtdError::InvalidCapabilities);
         }
@@ -4168,8 +4165,8 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
             if record.load(Ordering::Acquire) == 0 {
                 continue;
             }
-            let domain_id = u16::try_from(domain_index + 1)
-                .map_err(|_| VtdError::DomainRegistryFull)?;
+            let domain_id =
+                u16::try_from(domain_index + 1).map_err(|_| VtdError::DomainRegistryFull)?;
             if u64::from(domain_id) >= capacity {
                 return Err(VtdError::DomainRegistryFull);
             }
@@ -4233,20 +4230,18 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
                 device: ((encoded >> 3) & 0x1f) as u8,
                 function: (encoded & 0x7) as u8,
             };
-            let domain_id = u16::try_from(domain_index + 1)
-                .map_err(|_| VtdError::DomainRegistryFull)?;
+            let domain_id =
+                u16::try_from(domain_index + 1).map_err(|_| VtdError::DomainRegistryFull)?;
             let second_level_root =
                 VTD_SECOND_LEVEL_ROOTS[unit_index][domain_index].load(Ordering::Acquire);
             let (low, high) =
                 encode_present_context_entry(second_level_root, domain_id, address_width)?;
             let context_physical =
-                VTD_CONTEXT_TABLES[unit_index][usize::from(requester.bus)]
-                    .load(Ordering::Acquire);
+                VTD_CONTEXT_TABLES[unit_index][usize::from(requester.bus)].load(Ordering::Acquire);
             let context_virtual =
                 crate::hhdm::physical_range_to_virtual(context_physical, PAGE_SIZE)
                     .map_err(VtdError::Hhdm)? as *mut u64;
-            let entry_index =
-                usize::from(requester.device) * 8 + usize::from(requester.function);
+            let entry_index = usize::from(requester.device) * 8 + usize::from(requester.function);
             let low_entry = unsafe { context_virtual.add(entry_index * 2) };
             let high_entry = unsafe { context_virtual.add(entry_index * 2 + 1) };
             // SAFETY: This context table is pinned and exclusively owned by this unit.
@@ -4267,9 +4262,8 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
         if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
             for bus in 0..256 {
                 let context = VTD_CONTEXT_TABLES[unit_index][bus].load(Ordering::Acquire);
-                let virtual_address =
-                    crate::hhdm::physical_range_to_virtual(context, PAGE_SIZE)
-                        .map_err(VtdError::Hhdm)?;
+                let virtual_address = crate::hhdm::physical_range_to_virtual(context, PAGE_SIZE)
+                    .map_err(VtdError::Hhdm)?;
                 flush_cache_range(virtual_address, PAGE_SIZE as usize)?;
             }
         }
@@ -4284,8 +4278,8 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
             if record.load(Ordering::Acquire) == 0 {
                 continue;
             }
-            let domain_id = u16::try_from(domain_index + 1)
-                .map_err(|_| VtdError::DomainRegistryFull)?;
+            let domain_id =
+                u16::try_from(domain_index + 1).map_err(|_| VtdError::DomainRegistryFull)?;
             submit_domain_iotlb_invalidation(unit_index, domain_id)?;
         }
     }
