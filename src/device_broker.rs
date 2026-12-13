@@ -344,6 +344,12 @@ pub fn dispatch_block_request(
     }
 }
 
+/// Returns the first PCI device with a kernel-owned block backend.
+/// The identifier is opaque and grants no rights by itself.
+pub fn first_bound_block_device_id() -> Option<DeviceObjectId> {
+    first_bound_block_device()
+}
+
 fn first_bound_block_device() -> Option<DeviceObjectId> {
     DEVICES.iter().enumerate().find_map(|(index, record)| {
         if record.present.load(Ordering::Acquire)
