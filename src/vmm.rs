@@ -1180,11 +1180,21 @@ pub fn active_root_physical() -> Result<u64, VmmError> {
 /// this address space loaded. The caller holds VMM_LOCK, preventing concurrent
 /// CR3 switches until every target acknowledges or the operation fails closed.
 fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(), VmmError> {
-    let current_cpu = crate::smp::current_logical_id().map_err(|_| VmmError::TlbShootdownFailed)?;
     let current_root = current_root_physical()?;
+    let cpu_count = match crate::smp::cpu_count() {
+        Ok(value) => value,
+        Err(_) => {
+            if current_root == root_physical {
+                invalidate_page(virtual_address);
+            }
+            return Ok(());
+        }
+    };
     if current_root == root_physical {
         invalidate_page(virtual_address);
     }
+    let current_cpu =
+        crate::smp::current_logical_id().map_err(|_| VmmError::TlbShootdownFailed)?;
 
     let generation = TLB_SHOOTDOWN_GENERATION
         .load(Ordering::Relaxed)
@@ -1195,7 +1205,6 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(
     TLB_SHOOTDOWN_ADDRESS.store(virtual_address, Ordering::Relaxed);
     TLB_SHOOTDOWN_GENERATION.store(generation, Ordering::Release);
 
-    let cpu_count = crate::smp::cpu_count().map_err(|_| VmmError::TlbShootdownFailed)?;
     if cpu_count > MAX_TLB_SHOOTDOWN_CPUS {
         return Err(VmmError::TlbShootdownFailed);
     }
