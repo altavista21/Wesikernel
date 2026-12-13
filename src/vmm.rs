@@ -1202,8 +1202,7 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(
     if current_root == root_physical {
         invalidate_page(virtual_address);
     }
-    let current_cpu =
-        crate::smp::current_logical_id().map_err(|_| VmmError::TlbShootdownFailed)?;
+    let current_cpu = crate::smp::current_logical_id().map_err(|_| VmmError::TlbShootdownFailed)?;
 
     let generation = TLB_SHOOTDOWN_GENERATION
         .load(Ordering::Relaxed)
@@ -1250,8 +1249,9 @@ fn shootdown_address_space(root_physical: u64, virtual_address: u64) -> Result<(
 
 fn current_cpu_slot() -> Result<usize, VmmError> {
     match crate::smp::cpu_count() {
-        Ok(count) if count <= MAX_TLB_SHOOTDOWN_CPUS => crate::smp::current_logical_id()
-            .map_err(|_| VmmError::TlbShootdownFailed),
+        Ok(count) if count <= MAX_TLB_SHOOTDOWN_CPUS => {
+            crate::smp::current_logical_id().map_err(|_| VmmError::TlbShootdownFailed)
+        }
         Ok(_) => Err(VmmError::TlbShootdownFailed),
         Err(_) => Ok(0),
     }
