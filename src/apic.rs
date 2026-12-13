@@ -674,7 +674,13 @@ pub fn initialize_current_cpu() -> Result<(), ApicError> {
         is_bsp: apic_base_msr & APIC_BASE_BSP != 0,
     };
     let registers = read_registers(&info)?;
-    initialize(&info, &registers)
+    initialize(&info, &registers)?;
+
+    // AP initialization starts with TPR=0xF0 to block all maskable APIC
+    // delivery while LVT state is configured. Lower it before the AP is
+    // marked online so fixed IPIs (including TLB shootdown vector 0x41)
+    // are eligible for delivery once the scheduler enables interrupts.
+    set_task_priority(0)
 }
 
 /// Reads the Local APIC ID and Version registers without modifying controller state.
