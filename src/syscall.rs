@@ -9,6 +9,7 @@ const SYSCALL_EXIT: u64 = 6;
 const SYSCALL_IPC_RECEIVE_BLOCKING: u64 = 7;
 const SYSCALL_DRIVER_ENDPOINT_SEND: u64 = 8;
 const SYSCALL_DRIVER_ENDPOINT_RECEIVE: u64 = 9;
+const SYSCALL_DRIVER_BLOCK_REQUEST: u64 = 10;
 const MAX_USER_IPC_MESSAGE: usize = crate::ipc::MAX_MESSAGE_SIZE;
 const ENOSYS: u64 = (-38_i64) as u64;
 const EAGAIN: u64 = (-11_i64) as u64;
@@ -78,8 +79,9 @@ fn authorize_driver_endpoint(
 /// call 7 blocks until a user-buffer IPC message is delivered. Call 8 sends
 /// through a task-owned driver endpoint (RDI=endpoint, RSI=capability,
 /// RDX=user buffer, RCX=length). Call 9 receives using the same arguments,
-/// with RCX as destination capacity. Endpoint operations require the matching
-/// per-task IPC capability and preserve queued messages if user delivery fails.
+/// with RCX as destination capacity. Call 10 submits a bounded block request
+/// (RDI=user pointer to the 48-byte request); the kernel broker validates the
+/// device capability and copies data through a bounded kernel staging buffer.
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_syscall_handler(
     frame: *mut UserSyscallFrame,
@@ -612,6 +614,118 @@ pub extern "C" fn wesikernel_syscall_handler(
                     saved.rdx = 0;
                 }
             }
+        }
+        SYSCALL_DRIVER_BLOCK_REQUEST => {
+            let task_id = match crate::scheduler::current_task_id() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let mut request_bytes = [0_u8; crate::driver_protocol::DRIVER_REQUEST_SIZE];
+            // SAFETY: The current task and its mappings remain live for this
+            // syscall; usercopy validates the complete request range.
+            if unsafe {
+                crate::usercopy::copy_from_user(
+                    &address_space,
+                    saved.rdi,
+                    &mut request_bytes,
+                )
+            }
+            .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            let request = match crate::driver_protocol::DriverRequest::decode(&request_bytes) {
+                Ok(value) => value,
+                Err(_) => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let operation = match request.validate() {
+                Ok(value) => value,
+                Err(_) => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let length = request.buffer_length as usize;
+            if !matches!(
+                operation,
+                crate::driver_protocol::DriverOperation::Read
+                    | crate::driver_protocol::DriverOperation::Write
+            ) || length == 0
+                || length > crate::driver_protocol::MAX_DRIVER_TRANSFER as usize
+            {
+                saved.rax = ENOSYS;
+                return frame;
+            }
+
+            let mut staging = [0_u8; crate::driver_protocol::MAX_DRIVER_TRANSFER as usize];
+            if operation == crate::driver_protocol::DriverOperation::Write {
+                // SAFETY: The request is bound to the current address space and
+                // the exact transfer range is checked by usercopy.
+                if unsafe {
+                    crate::usercopy::copy_from_user(
+                        &address_space,
+                        request.buffer_address,
+                        &mut staging[..length],
+                    )
+                }
+                .is_err()
+                {
+                    saved.rax = EFAULT;
+                    return frame;
+                }
+            }
+
+            let response = match crate::device_broker::dispatch_block_request(
+                task_id,
+                &request_bytes,
+                &mut staging[..length],
+            ) {
+                Ok(value) => value,
+                Err(crate::device_broker::BrokerError::Capability(_))
+                | Err(crate::device_broker::BrokerError::InvalidCapability)
+                | Err(crate::device_broker::BrokerError::InvalidDevice)
+                | Err(crate::device_broker::BrokerError::DeviceNotBound) => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+                Err(_) => {
+                    saved.rax = EAGAIN;
+                    return frame;
+                }
+            };
+
+            if operation == crate::driver_protocol::DriverOperation::Read {
+                // SAFETY: The destination range is checked by usercopy; the
+                // task's address space cannot be reclaimed during this syscall.
+                if unsafe {
+                    crate::usercopy::copy_to_user(
+                        &address_space,
+                        request.buffer_address,
+                        &staging[..length],
+                    )
+                }
+                .is_err()
+                {
+                    saved.rax = EFAULT;
+                    return frame;
+                }
+            }
+            saved.rax = u64::from(response.bytes_transferred);
+            saved.rdx = response.request_id;
         }
         _ => {
             saved.rax = ENOSYS;
