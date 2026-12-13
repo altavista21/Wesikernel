@@ -1213,7 +1213,13 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
         // run queues are empty. Keep polling because task publication does not
         // currently send a scheduler wake IPI.
         unsafe {
-            asm!("sti", "pause", "cli", options(nomem, nostack));
+            asm!("sti", options(nomem, nostack));
+        }
+        for _ in 0..256 {
+            spin_loop();
+        }
+        unsafe {
+            asm!("cli", options(nomem, nostack));
         }
     }
 
