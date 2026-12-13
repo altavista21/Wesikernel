@@ -2978,7 +2978,16 @@ fn run_ring3_block_driver_test() {
         );
         halt_forever();
     }
-    if capability::revoke(task, capability).is_err() || scheduler::reap_finished(task).is_err() {
+    if capability::with_authorized(
+        task,
+        capability,
+        capability::CapabilityObjectKind::Device,
+        capability::CapabilityRights::READ,
+        |_| (),
+    )
+    .is_ok()
+        || scheduler::reap_finished(task).is_err()
+    {
         let _ = serial::write_line("ERROR: Ring 3 block driver teardown failed");
         halt_forever();
     }
