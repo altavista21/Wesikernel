@@ -1553,6 +1553,34 @@ pub extern "C" fn _start() -> ! {
         smp_summary.eligible_cpus
     );
 
+    match vmm::tlb_shootdown_self_check() {
+        Ok(acknowledged) if acknowledged == online_cpus.saturating_sub(1) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] SMP TLB shootdown: IPI 0x41 acknowledged by {}/{} remote CPUs",
+                acknowledged,
+                online_cpus.saturating_sub(1)
+            );
+        }
+        Ok(acknowledged) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: SMP TLB shootdown acknowledged {}/{} remote CPUs",
+                acknowledged,
+                online_cpus.saturating_sub(1)
+            );
+            halt_forever();
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: SMP TLB shootdown self-check: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    }
+
     let task_a_id = match scheduler::spawn(scheduler_test_task_a) {
         Ok(task_id) => task_id,
         Err(error) => {
