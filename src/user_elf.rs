@@ -449,7 +449,7 @@ pub fn self_check() -> Result<(), UserElfError> {
     if !matches!(
         parse_program_header(&image, 64),
         Ok(Some(header))
-            if header.flags == ELF_PF_R | ELF_PF_X
+            if header.flags == (ELF_PF_R | ELF_PF_X)
                 && header.offset == 120
                 && header.virtual_address == 0x400000
                 && header.file_size == 0
