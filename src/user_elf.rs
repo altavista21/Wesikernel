@@ -63,17 +63,23 @@ struct ProgramHeader {
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, UserElfError> {
-    let value = bytes.get(offset..offset + 2).ok_or(UserElfError::Truncated)?;
+    let value = bytes
+        .get(offset..offset + 2)
+        .ok_or(UserElfError::Truncated)?;
     Ok(u16::from_le_bytes([value[0], value[1]]))
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, UserElfError> {
-    let value = bytes.get(offset..offset + 4).ok_or(UserElfError::Truncated)?;
+    let value = bytes
+        .get(offset..offset + 4)
+        .ok_or(UserElfError::Truncated)?;
     Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 
 fn read_u64(bytes: &[u8], offset: usize) -> Result<u64, UserElfError> {
-    let value = bytes.get(offset..offset + 8).ok_or(UserElfError::Truncated)?;
+    let value = bytes
+        .get(offset..offset + 8)
+        .ok_or(UserElfError::Truncated)?;
     Ok(u64::from_le_bytes([
         value[0], value[1], value[2], value[3], value[4], value[5], value[6], value[7],
     ]))
@@ -171,7 +177,8 @@ fn parse_program_header(bytes: &[u8], offset: usize) -> Result<ProgramHeader, Us
 
 fn validate_image(bytes: &[u8]) -> Result<(u64, u64, u16), UserElfError> {
     let (entry, program_offset, program_count) = parse_header(bytes)?;
-    let user_limit = crate::vmm::user_address_limit().map_err(|_| UserElfError::UserAddressRange)?;
+    let user_limit =
+        crate::vmm::user_address_limit().map_err(|_| UserElfError::UserAddressRange)?;
     let mut entry_executable = false;
     let mut total_pages = 0_usize;
 
@@ -204,9 +211,7 @@ fn validate_image(bytes: &[u8]) -> Result<(u64, u64, u16), UserElfError> {
         if total_pages > MAX_IMAGE_PAGES {
             return Err(UserElfError::ImageTooLarge);
         }
-        if segment.flags & ELF_PF_X != 0
-            && entry >= segment.virtual_address
-            && entry < segment_end
+        if segment.flags & ELF_PF_X != 0 && entry >= segment.virtual_address && entry < segment_end
         {
             entry_executable = true;
         }
@@ -311,7 +316,8 @@ pub unsafe fn load(
                         return Err(UserElfError::SegmentOutOfBounds);
                     }
                 };
-                let destination = match crate::hhdm::physical_range_to_virtual(physical, PAGE_SIZE) {
+                let destination = match crate::hhdm::physical_range_to_virtual(physical, PAGE_SIZE)
+                {
                     Ok(value) => value as *mut u8,
                     Err(_) => {
                         let _ = crate::pmm::free_frame(physical);
