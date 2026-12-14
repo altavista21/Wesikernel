@@ -4373,6 +4373,53 @@ fn validate_context_or_iotlb_or_wait(descriptor: QiDescriptor) -> Result<(), Vtd
     }
 }
 
+/// Best-effort rollback of translation units already enabled by a partial
+/// multi-unit activation. PCI bus mastering must remain disabled throughout.
+/// A unit that does not acknowledge TES clear remains marked active and all
+/// associated DMA/table frames must remain pinned.
+fn rollback_translation_activation() {
+    const GSTS_TES: u32 = 1 << 31;
+    const GCMD_TE: u32 = 1 << 31;
+    const ROLLBACK_TIMEOUT_ITERATIONS: usize = 1_000_000;
+
+    for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
+        let register_base = VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire);
+        if register_base == 0 || !VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
+            continue;
+        }
+
+        let command = read_u32(register_base + REGISTER_GLOBAL_COMMAND);
+        write_u32(
+            register_base + REGISTER_GLOBAL_COMMAND,
+            command & !GCMD_TE,
+        );
+
+        let mut disabled = false;
+        for _ in 0..ROLLBACK_TIMEOUT_ITERATIONS {
+            if read_u32(register_base + REGISTER_GLOBAL_STATUS) & GSTS_TES == 0 {
+                disabled = true;
+                break;
+            }
+            core::hint::spin_loop();
+        }
+
+        if disabled {
+            VTD_TRANSLATION_ACTIVE[unit_index].store(false, Ordering::Release);
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[OK] VT-d rollback: translation disabled on unit {}",
+                unit_index
+            );
+        } else {
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[ERROR] VT-d rollback: unit {} did not acknowledge TES clear; DMA memory remains pinned",
+                unit_index
+            );
+        }
+    }
+}
+
 /// Pure regression checks for VT-d capabilities, requester resolution, and domain IDs.
 /// Publishes prepared requester contexts and enables translation only after
 /// every PCI function has stopped bus mastering. This is a terminal boot-time
@@ -4617,6 +4664,10 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
             core::hint::spin_loop();
         }
         if !enabled {
+            // A previous unit may already have acknowledged TE. Roll those
+            // units back before returning; never release tables or DMA frames
+            // here, and keep PCI bus mastering disabled.
+            rollback_translation_activation();
             return Err(VtdError::QiCompletionTimeout);
         }
         VTD_TRANSLATION_ACTIVE[unit_index].store(true, Ordering::Release);
