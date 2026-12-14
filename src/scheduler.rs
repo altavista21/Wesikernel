@@ -84,6 +84,7 @@ pub enum SchedulerError {
     TaskStillReferenced,
     JoinSelf,
     AddressSpaceFailure,
+    ApplicationProcessorShutdownTimeout,
 }
 
 #[repr(C)]
@@ -1130,9 +1131,6 @@ pub fn run() -> Result<usize, SchedulerError> {
         .store(core::ptr::null_mut(), Ordering::Release);
     cpu.running.store(false, Ordering::Release);
 
-    if cpu_id == 0 {
-        SCHEDULER_SHUTDOWN.store(true, Ordering::Release);
-    }
     Ok(completed)
 }
 
@@ -1203,6 +1201,7 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
             if crate::vmm::activate_kernel_address_space().is_err() {
                 halt_current();
             }
+            cpu.current_task.store(0, Ordering::Release);
             continue;
         }
 
@@ -1229,6 +1228,26 @@ pub fn run_application_processor() -> Result<(), SchedulerError> {
         .store(core::ptr::null_mut(), Ordering::Release);
     cpu.running.store(false, Ordering::Release);
     Ok(())
+}
+
+/// Stops AP scheduler workers after all published work has completed.
+/// The caller must ensure no further tasks will be queued to AP run queues.
+pub fn shutdown_application_processors() -> Result<(), SchedulerError> {
+    if !interrupts_disabled() {
+        return Err(SchedulerError::InterruptsEnabled);
+    }
+    SCHEDULER_SHUTDOWN.store(true, Ordering::Release);
+    for _ in 0..10_000_000 {
+        if CPU_SCHEDULERS
+            .iter()
+            .skip(1)
+            .all(|cpu| !cpu.running.load(Ordering::Acquire))
+        {
+            return Ok(());
+        }
+        spin_loop();
+    }
+    Err(SchedulerError::ApplicationProcessorShutdownTimeout)
 }
 
 fn task_kernel_stack_top(task_id: usize) -> u64 {
