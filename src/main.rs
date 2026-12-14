@@ -1132,6 +1132,15 @@ pub extern "C" fn _start() -> ! {
                                                                 );
                                                                 halt_forever();
                                                             }
+                                                            if !ahci::recovery_fault_injection_self_check() {
+                                                                let _ = serial::write_line(
+                                                                    "ERROR: AHCI recovery fault-injection self-check failed",
+                                                                );
+                                                                halt_forever();
+                                                            }
+                                                            let _ = serial::write_line(
+                                                                "[OK] AHCI recovery fault injection: all 14 recovery boundaries fail closed and stop subsequent stages",
+                                                            );
                                                             let _ = serial::write_line(
                                                                 "[OK] AHCI DMA failure containment: READY/PREPARING slots quarantined and EMPTY slots preserved",
                                                             );
