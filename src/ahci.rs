@@ -1281,10 +1281,10 @@ pub fn initialize_sata_device(
         crate::vtd::stage_requester_dma_pages(
             controller.pci_address,
             [
-                dma.command_list_physical,
-                dma.received_fis_physical,
-                dma.command_table_physical,
-                dma.data_buffer_physical,
+                (dma.command_list_physical, true, true),
+                (dma.received_fis_physical, false, true),
+                (dma.command_table_physical, true, false),
+                (dma.data_buffer_physical, true, true),
             ],
         )
         .map_err(AhciError::Vtd)?;
