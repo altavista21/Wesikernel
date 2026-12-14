@@ -293,7 +293,10 @@ pub fn disable_all_bus_mastering_before_drivers() -> Result<usize, PciConfigErro
                 1
             };
             for function in 0..function_count {
-                let function_address = PciAddress { function, ..address };
+                let function_address = PciAddress {
+                    function,
+                    ..address
+                };
                 if !matches!(
                     read_config(function_address, 0),
                     Some(value) if value as u16 != u16::MAX
