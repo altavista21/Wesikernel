@@ -4539,7 +4539,8 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
     // publish any context until every function is confirmed unable to DMA.
     let mut bus_mastering = 0_usize;
     crate::pci::scan(|device| {
-        if device.command & (1 << 2) != 0 {
+        let is_pci_bridge = device.class_code == 0x06 && device.subclass == 0x04;
+        if !is_pci_bridge && device.command & (1 << 2) != 0 {
             bus_mastering = bus_mastering.saturating_add(1);
         }
     });
