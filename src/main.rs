@@ -1969,6 +1969,18 @@ pub extern "C" fn _start() -> ! {
     run_ring3_preemption_test(calibration);
     run_ring3_block_driver_test();
 
+    if let Err(error) = scheduler::shutdown_application_processors() {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: application processor shutdown failed before device quiescence: {:?}",
+            error
+        );
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] SMP scheduler shutdown: all AP workers stopped after user services completed",
+    );
+
     match ahci::quiesce_registered_qemu_test_controller() {
         Ok(Some(proof)) => match ahci::retire_quiesced_dma_resources(&proof) {
             Ok(retired_pages) => {
