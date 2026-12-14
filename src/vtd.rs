@@ -76,6 +76,18 @@ static VTD_DMA_MAPPING_IOVAS: [AtomicU64; MAX_DMA_MAPPINGS] =
 static VTD_DMA_MAPPING_DOMAINS: [AtomicU64; MAX_DMA_MAPPINGS] =
     [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
 
+const MAX_RMRR_BINDINGS: usize =
+    crate::acpi::MAX_DMAR_RESERVED_REGIONS * MAX_DEVICE_DOMAINS;
+static VTD_RMRR_BINDING_COUNT: AtomicU64 = AtomicU64::new(0);
+static VTD_RMRR_BINDING_UNITS: [AtomicU64; MAX_RMRR_BINDINGS] =
+    [const { AtomicU64::new(0) }; MAX_RMRR_BINDINGS];
+static VTD_RMRR_BINDING_DOMAINS: [AtomicU64; MAX_RMRR_BINDINGS] =
+    [const { AtomicU64::new(0) }; MAX_RMRR_BINDINGS];
+static VTD_RMRR_BINDING_BASES: [AtomicU64; MAX_RMRR_BINDINGS] =
+    [const { AtomicU64::new(0) }; MAX_RMRR_BINDINGS];
+static VTD_RMRR_BINDING_ENDS: [AtomicU64; MAX_RMRR_BINDINGS] =
+    [const { AtomicU64::new(0) }; MAX_RMRR_BINDINGS];
+
 /// Reports whether the complete supported PCI requester inventory has one
 /// prepared domain per function and every discovered DRHD is on segment zero.
 pub fn requester_inventory_complete() -> bool {
@@ -278,6 +290,7 @@ pub fn initialize(
     if VTD_INITIALIZED.load(Ordering::Acquire) {
         return Err(VtdError::AlreadyInitialized);
     }
+    VTD_RMRR_BINDING_COUNT.store(0, Ordering::Release);
     VTD_REQUESTER_INVENTORY_COMPLETE.store(false, Ordering::Release);
     VTD_REQUESTER_INVENTORY_COUNT.store(0, Ordering::Release);
     VTD_REQUESTER_INVENTORY_UNRESOLVED.store(0, Ordering::Release);
@@ -3226,6 +3239,115 @@ fn rmrr_identity_page_range(
 
 const MAX_RMRR_IDENTITY_PAGES: u64 = 262_144;
 
+/// Records the exact RMRR range required by one requester domain. Duplicate
+/// firmware scopes for the same domain/range share one verification record.
+fn register_rmrr_binding(
+    unit_index: usize,
+    domain_id: u16,
+    base: u64,
+    end_exclusive: u64,
+) -> Result<(), VtdError> {
+    if unit_index >= crate::acpi::MAX_DMAR_UNITS || domain_id == 0 {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    let count = usize::try_from(VTD_RMRR_BINDING_COUNT.load(Ordering::Acquire))
+        .map_err(|_| VtdError::DomainRegistryFull)?;
+    if count > MAX_RMRR_BINDINGS {
+        return Err(VtdError::DomainRegistryFull);
+    }
+    for index in 0..count {
+        if VTD_RMRR_BINDING_UNITS[index].load(Ordering::Acquire)
+            == u64::try_from(unit_index).map_err(|_| VtdError::DomainRegistryFull)?
+            && VTD_RMRR_BINDING_DOMAINS[index].load(Ordering::Acquire)
+                == u64::from(domain_id)
+            && VTD_RMRR_BINDING_BASES[index].load(Ordering::Acquire) == base
+            && VTD_RMRR_BINDING_ENDS[index].load(Ordering::Acquire) == end_exclusive
+        {
+            return Ok(());
+        }
+    }
+    if count == MAX_RMRR_BINDINGS {
+        return Err(VtdError::DomainRegistryFull);
+    }
+    VTD_RMRR_BINDING_UNITS[count].store(
+        u64::try_from(unit_index).map_err(|_| VtdError::DomainRegistryFull)?,
+        Ordering::Relaxed,
+    );
+    VTD_RMRR_BINDING_DOMAINS[count].store(u64::from(domain_id), Ordering::Relaxed);
+    VTD_RMRR_BINDING_BASES[count].store(base, Ordering::Relaxed);
+    VTD_RMRR_BINDING_ENDS[count].store(end_exclusive, Ordering::Relaxed);
+    VTD_RMRR_BINDING_COUNT.store((count + 1) as u64, Ordering::Release);
+    Ok(())
+}
+
+/// Rechecks every required firmware-reserved identity leaf immediately before
+/// publishing requester contexts. A missing, altered, or conflicting leaf
+/// prevents VT-d translation activation.
+fn verify_rmrr_identity_bindings() -> Result<usize, VtdError> {
+    let count = usize::try_from(VTD_RMRR_BINDING_COUNT.load(Ordering::Acquire))
+        .map_err(|_| VtdError::DomainRegistryFull)?;
+    if count > MAX_RMRR_BINDINGS {
+        return Err(VtdError::DomainRegistryFull);
+    }
+    let mut verified_pages = 0_usize;
+    for index in 0..count {
+        let unit_index = usize::try_from(
+            VTD_RMRR_BINDING_UNITS[index].load(Ordering::Acquire),
+        )
+        .map_err(|_| VtdError::DmaDomainUnavailable)?;
+        let domain_id = u16::try_from(
+            VTD_RMRR_BINDING_DOMAINS[index].load(Ordering::Acquire),
+        )
+        .map_err(|_| VtdError::DmaDomainUnavailable)?;
+        let base = VTD_RMRR_BINDING_BASES[index].load(Ordering::Acquire);
+        let end_exclusive = VTD_RMRR_BINDING_ENDS[index].load(Ordering::Acquire);
+        if unit_index >= crate::acpi::MAX_DMAR_UNITS
+            || domain_id == 0
+            || base == 0
+            || base & PAGE_MASK != 0
+            || end_exclusive <= base
+            || end_exclusive & PAGE_MASK != 0
+        {
+            return Err(VtdError::DmaDomainUnavailable);
+        }
+        let domain_index = usize::from(domain_id - 1);
+        if VTD_DEVICE_DOMAINS[unit_index]
+            .get(domain_index)
+            .is_none_or(|record| record.load(Ordering::Acquire) == 0)
+        {
+            return Err(VtdError::DmaDomainUnavailable);
+        }
+        let host_width = u8::try_from(
+            VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
+        )
+        .map_err(|_| VtdError::TableAddressWidth)?;
+        let address_width = u8::try_from(
+            VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
+        )
+        .map_err(|_| VtdError::InvalidCapabilities)?;
+        let _guard = DmaMappingGuard::acquire();
+        for physical in (base..end_exclusive).step_by(PAGE_SIZE as usize) {
+            let leaf = second_level_leaf_slot(
+                unit_index,
+                domain_index,
+                physical,
+                address_width,
+                host_width,
+            )?;
+            let expected = encode_second_level_leaf(physical, host_width, true, true)?;
+            // SAFETY: The domain tree is pinned and the mapping guard serializes
+            // software updates while the requester contexts are still inactive.
+            if unsafe { ptr::read_volatile(leaf) } != expected {
+                return Err(VtdError::InvalidSecondLevelEntry);
+            }
+            verified_pages = verified_pages
+                .checked_add(1)
+                .ok_or(VtdError::TableAllocation)?;
+        }
+    }
+    Ok(verified_pages)
+}
+
 /// Stages one firmware-reserved identity-mapped range in a requester's inactive
 /// second-level domain. Existing identical RW leaves are accepted so overlapping
 /// RMRRs for the same requester remain idempotent; conflicting leaves fail closed.
@@ -3376,6 +3498,7 @@ fn prepare_rmrr_identity_mappings(
                 dmar.host_address_width,
                 unit.capabilities.coherent,
             )?;
+            register_rmrr_binding(unit_index, domain_id, base, end_exclusive)?;
             mapped_scope_count = mapped_scope_count
                 .checked_add(1)
                 .ok_or(VtdError::DomainRegistryFull)?;
@@ -4214,6 +4337,12 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
     if !VTD_REQUESTER_INVENTORY_COMPLETE.load(Ordering::Acquire) {
         return Err(VtdError::DmaDomainUnavailable);
     }
+    let verified_rmrr_pages = verify_rmrr_identity_bindings()?;
+    let _ = writeln!(
+        crate::serial::EmergencyWriter,
+        "[OK] VT-d RMRR verification: {} reserved identity-mapped pages rechecked before context publication",
+        verified_rmrr_pages
+    );
 
     // A Present context with no mapping is intentionally restrictive. Do not
     // publish any context until every function is confirmed unable to DMA.
