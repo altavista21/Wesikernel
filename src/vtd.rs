@@ -2435,7 +2435,7 @@ fn rollback_unpublished_dma_mapping(
 /// is installed and the translation engine is explicitly activated.
 pub fn stage_requester_dma_pages(
     requester: crate::pci::PciAddress,
-    pages: [u64; 4],
+    pages: [(u64, bool, bool); 4],
 ) -> Result<bool, VtdError> {
     if !VTD_INITIALIZED.load(Ordering::Acquire) {
         return Ok(false);
@@ -2451,7 +2451,7 @@ pub fn stage_requester_dma_pages(
 
     let mut staged = 0_usize;
     while staged < pages.len() {
-        let physical = pages[staged];
+        let (physical, readable, writable) = pages[staged];
         if let Err(error) = stage_dma_page_mapping(
             unit_index,
             domain_id,
@@ -2459,15 +2459,15 @@ pub fn stage_requester_dma_pages(
             physical,
             address_width,
             host_address_width,
-            true,
-            true,
+            readable,
+            writable,
         ) {
             while staged > 0 {
                 staged -= 1;
                 let rollback = remove_staged_dma_page_mapping(
                     unit_index,
                     domain_id,
-                    pages[staged],
+                    pages[staged].0,
                     address_width,
                     host_address_width,
                 );
@@ -2481,7 +2481,6 @@ pub fn stage_requester_dma_pages(
     }
     Ok(true)
 }
-
 /// Removes one staged 4 KiB DMA page from a non-present device domain.
 ///
 /// Because the context is deliberately non-present, no device transaction can
