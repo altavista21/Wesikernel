@@ -4384,7 +4384,15 @@ fn rollback_translation_activation() {
 
     for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
         let register_base = VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire);
-        if register_base == 0 || !VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
+        if register_base == 0 {
+            continue;
+        }
+
+        // Include the unit whose TE write timed out. It may have accepted the
+        // command even if the acknowledgement was not observed before timeout.
+        let was_marked_active = VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire);
+        let status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
+        if !was_marked_active && status & GSTS_TES == 0 {
             continue;
         }
 
@@ -4411,6 +4419,9 @@ fn rollback_translation_activation() {
                 unit_index
             );
         } else {
+            // Preserve the active/unknown state. Callers must keep all DMA
+            // and translation-table frames pinned and all PCI BME bits clear.
+            VTD_TRANSLATION_ACTIVE[unit_index].store(true, Ordering::Release);
             let _ = writeln!(
                 crate::serial::EmergencyWriter,
                 "[ERROR] VT-d rollback: unit {} did not acknowledge TES clear; DMA memory remains pinned",
@@ -4419,7 +4430,6 @@ fn rollback_translation_activation() {
         }
     }
 }
-
 /// Pure regression checks for VT-d capabilities, requester resolution, and domain IDs.
 /// Publishes prepared requester contexts and enables translation only after
 /// every PCI function has stopped bus mastering. This is a terminal boot-time
