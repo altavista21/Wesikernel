@@ -1156,7 +1156,7 @@ fn submit_domain_iotlb_invalidation(
     let descriptors = if invalidate_context {
         [context, iotlb, wait]
     } else {
-        [iotlb, wait, [0; 2]]
+        [iotlb, wait, QiDescriptor::ZERO]
     };
     let descriptor_count = if invalidate_context { 3 } else { 2 };
     let staged = enqueue_qi_batch(
