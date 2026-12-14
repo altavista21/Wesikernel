@@ -762,7 +762,7 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
-    match pci::disable_all_bus_mastering_before_drivers() {
+    match pci::disable_endpoint_bus_mastering_before_drivers() {
         Ok(disabled) => {
             let _ = writeln!(
                 serial::SerialWriter,
