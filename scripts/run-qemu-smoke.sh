@@ -178,7 +178,7 @@ required_markers=(
     "[OK] AHCI block read: LBA 0"
     "[OK] AHCI multi-sector block I/O: LBA"
     "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified"
-    "[OK] AHCI quiescence proof consumed; requester context and IOTLB invalidations fenced"
+    "[OK] AHCI quiescence token verified; requester DMA mappings fenced and 8 pinned pages retired"
 )
 
 for marker in "${required_markers[@]}"; do
