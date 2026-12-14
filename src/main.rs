@@ -2910,156 +2910,179 @@ fn run_ring3_block_driver_test() {
     const USER_BUFFER: u64 = USER_DATA + 0x80;
     const USER_STATUS: u64 = USER_DATA + 0x300;
     const DRIVER_PROGRAM: [u8; 44] = [
-        0xb8, 0x0a, 0x00, 0x00, 0x00, // syscall 10: block request
-        0xbf, 0x00, 0x00, 0x50, 0x00, // request pointer
-        0xcd, 0x80, 0x48, 0x3d, 0x00, 0x02, 0x00, 0x00, // expect 512 bytes
-        0x0f, 0x85, 0x12, 0x00, 0x00, 0x00, // fail if request rejected
-        0xc7, 0x04, 0x25, 0x00, 0x03, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00, 0xb8, 0x06, 0x00, 0x00,
-        0x00, 0xcd, 0x80, 0x0f, 0x0b,
+        0xb8, 0x0a, 0x00, 0x00, 0x00,
+        0xbf, 0x00, 0x00, 0x50, 0x00,
+        0xcd, 0x80, 0x48, 0x3d, 0x00, 0x02, 0x00, 0x00,
+        0x0f, 0x85, 0x12, 0x00, 0x00, 0x00,
+        0xc7, 0x04, 0x25, 0x00, 0x03, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0xb8, 0x06, 0x00, 0x00, 0x00, 0xcd, 0x80, 0x0f, 0x0b,
     ];
 
-    let mut address_space = vmm::create_address_space().unwrap_or_else(|error| {
-        let _ = writeln!(
-            serial::SerialWriter,
-            "ERROR: Ring 3 block driver address space: {:?}",
-            error
-        );
-        halt_forever();
-    });
-    let code = allocate_ring3_test_frame("Ring 3 block driver code");
-    let data = allocate_ring3_test_frame("Ring 3 block driver data");
-    let stack = allocate_ring3_test_frame("Ring 3 block driver stack");
-    write_ring3_test_program(code, &DRIVER_PROGRAM, "Ring 3 block driver code");
-
-    let mapped = unsafe {
-        address_space
-            .map_page(USER_CODE, code, vmm::PageFlags::USER_CODE)
-            .and_then(|()| address_space.map_page(USER_DATA, data, vmm::PageFlags::USER_DATA))
-            .and_then(|()| {
-                address_space.map_page(USER_STACK_PAGE, stack, vmm::PageFlags::USER_DATA)
-            })
-    };
-    if let Err(error) = mapped {
-        let _ = writeln!(
-            serial::SerialWriter,
-            "ERROR: Ring 3 block driver mapping: {:?}",
-            error
-        );
-        halt_forever();
-    }
-
-    let task = match unsafe {
-        scheduler::spawn_user_in_address_space(USER_CODE, USER_STACK_TOP, &address_space)
-    } {
-        Ok(value) => value,
-        Err(error) => {
-            let _ = writeln!(
-                serial::SerialWriter,
-                "ERROR: Ring 3 block driver spawn: {:?}",
-                error
-            );
+    let mut spaces = [
+        vmm::create_address_space().unwrap_or_else(|error| {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 block driver address space 0: {:?}", error);
             halt_forever();
-        }
-    };
+        }),
+        vmm::create_address_space().unwrap_or_else(|error| {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 block driver address space 1: {:?}", error);
+            halt_forever();
+        }),
+    ];
+    let mut frames = [[0_u64; 3]; 2];
+    let mut tasks = [None; 2];
+    let mut capabilities = [None; 2];
     let device = device_broker::first_bound_block_device_id().unwrap_or_else(|| {
         let _ = serial::write_line("ERROR: Ring 3 block driver has no bound block device");
         halt_forever();
     });
-    let capability = match device_broker::grant_block_access(task, device, false) {
-        Ok(value) => value,
-        Err(error) => {
-            let _ = writeln!(
-                serial::SerialWriter,
-                "ERROR: Ring 3 block driver capability: {:?}",
-                error
-            );
+
+    for index in 0..2 {
+        frames[index][0] = allocate_ring3_test_frame("concurrent block driver code");
+        frames[index][1] = allocate_ring3_test_frame("concurrent block driver data");
+        frames[index][2] = allocate_ring3_test_frame("concurrent block driver stack");
+        write_ring3_test_program(frames[index][0], &DRIVER_PROGRAM, "concurrent block driver code");
+
+        let mapped = unsafe {
+            spaces[index]
+                .map_page(USER_CODE, frames[index][0], vmm::PageFlags::USER_CODE)
+                .and_then(|()| spaces[index].map_page(USER_DATA, frames[index][1], vmm::PageFlags::USER_DATA))
+                .and_then(|()| spaces[index].map_page(USER_STACK_PAGE, frames[index][2], vmm::PageFlags::USER_DATA))
+        };
+        if let Err(error) = mapped {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 concurrent block driver mapping {}: {:?}", index, error);
             halt_forever();
         }
-    };
 
-    let mut request = [0_u8; driver_protocol::DRIVER_REQUEST_SIZE];
-    request[0..2].copy_from_slice(&driver_protocol::DRIVER_PROTOCOL_VERSION.to_le_bytes());
-    request[2..4].copy_from_slice(&(driver_protocol::DriverOperation::Read as u16).to_le_bytes());
-    request[8..16].copy_from_slice(&capability.as_raw().to_le_bytes());
-    request[16..24].copy_from_slice(&1_u64.to_le_bytes());
-    request[24..32].copy_from_slice(&0_u64.to_le_bytes());
-    request[32..40].copy_from_slice(&USER_BUFFER.to_le_bytes());
-    request[40..44].copy_from_slice(&512_u32.to_le_bytes());
-    let data_virtual = hhdm::physical_range_to_virtual(data, 4096).unwrap_or_else(|error| {
-        let _ = writeln!(
-            serial::SerialWriter,
-            "ERROR: Ring 3 block driver data HHDM: {:?}",
-            error
-        );
-        halt_forever();
-    }) as *mut u8;
-    unsafe {
-        core::ptr::copy_nonoverlapping(request.as_ptr(), data_virtual, request.len());
+        tasks[index] = Some(unsafe {
+            if index == 0 {
+                scheduler::spawn_user_on_in_address_space(0, USER_CODE, USER_STACK_TOP, &spaces[index])
+            } else {
+                scheduler::spawn_user_on_in_address_space(1, USER_CODE, USER_STACK_TOP, &spaces[index])
+            }
+        }.unwrap_or_else(|error| {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 concurrent block driver spawn on CPU {}: {:?}", index, error);
+            halt_forever();
+        }));
+
+        capabilities[index] = Some(device_broker::grant_block_access(
+            tasks[index].unwrap_or_else(|| halt_forever()),
+            device,
+            false,
+        ).unwrap_or_else(|error| {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 concurrent block driver capability {}: {:?}", index, error);
+            halt_forever();
+        }));
+
+        let mut request = [0_u8; driver_protocol::DRIVER_REQUEST_SIZE];
+        request[0..2].copy_from_slice(&driver_protocol::DRIVER_PROTOCOL_VERSION.to_le_bytes());
+        request[2..4].copy_from_slice(&(driver_protocol::DriverOperation::Read as u16).to_le_bytes());
+        request[8..16].copy_from_slice(&capabilities[index].unwrap_or_else(|| halt_forever()).as_raw().to_le_bytes());
+        request[16..24].copy_from_slice(&1_u64.to_le_bytes());
+        request[24..32].copy_from_slice(&0_u64.to_le_bytes());
+        request[32..40].copy_from_slice(&USER_BUFFER.to_le_bytes());
+        request[40..44].copy_from_slice(&512_u32.to_le_bytes());
+
+        let data_virtual = hhdm::physical_range_to_virtual(frames[index][1], 4096).unwrap_or_else(|error| {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 concurrent block driver data HHDM {}: {:?}", index, error);
+            halt_forever();
+        }) as *mut u8;
+        unsafe {
+            core::ptr::copy_nonoverlapping(request.as_ptr(), data_virtual, request.len());
+        }
     }
 
+    // One Ring 3 client runs on the BSP and the other on an AP. The broker's
+    // per-controller lock must serialize their shared AHCI command resources.
     match scheduler::run() {
         Ok(1) => {}
         Ok(completed) => {
-            let _ = writeln!(
-                serial::SerialWriter,
-                "ERROR: Ring 3 block driver completed {} tasks, expected 1",
-                completed
-            );
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 BSP block driver completed {} tasks, expected 1", completed);
             halt_forever();
         }
         Err(error) => {
-            let _ = writeln!(
-                serial::SerialWriter,
-                "ERROR: Ring 3 block driver scheduler: {:?}",
-                error
-            );
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 BSP block driver scheduler: {:?}", error);
             halt_forever();
         }
     }
 
-    let status = unsafe {
-        core::ptr::read_volatile(
-            data_virtual
-                .add((USER_STATUS - USER_DATA) as usize)
-                .cast::<u32>(),
-        )
-    };
-    if status != 1 || !matches!(scheduler::task_statistics(task), Some(stats) if stats.completed) {
-        let _ = writeln!(
-            serial::SerialWriter,
-            "ERROR: Ring 3 block driver request failed: status={}",
-            status
-        );
-        halt_forever();
+    let mut ap_completed = false;
+    for _ in 0..50_000_000 {
+        if matches!(
+            scheduler::task_statistics(tasks[1].unwrap_or_else(|| halt_forever())),
+            Some(stats) if stats.completed
+        ) {
+            ap_completed = true;
+            break;
+        }
+        core::hint::spin_loop();
     }
-    if capability::with_authorized(
-        task,
-        capability,
-        capability::CapabilityObjectKind::Device,
-        capability::CapabilityRights::READ,
-        |_| (),
-    )
-    .is_ok()
-        || scheduler::reap_finished(task).is_err()
-    {
-        let _ = serial::write_line("ERROR: Ring 3 block driver teardown failed");
+    if !ap_completed {
+        let stats = scheduler::task_statistics(tasks[1].unwrap_or_else(|| halt_forever()));
+        let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 AP block driver did not complete: {:?}", stats);
         halt_forever();
     }
 
-    unmap_ring3_test_page(&address_space, USER_CODE, code);
-    unmap_ring3_test_page(&address_space, USER_DATA, data);
-    unmap_ring3_test_page(&address_space, USER_STACK_PAGE, stack);
-    if unsafe { address_space.destroy() }.is_err()
-        || pmm::free_frame(code).is_err()
-        || pmm::free_frame(data).is_err()
-        || pmm::free_frame(stack).is_err()
-    {
-        let _ = serial::write_line("ERROR: Ring 3 block driver resource cleanup failed");
+    for index in 0..2 {
+        let data_virtual = hhdm::physical_range_to_virtual(frames[index][1], 4096).unwrap_or_else(|error| {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 block driver status HHDM {}: {:?}", index, error);
+            halt_forever();
+        }) as *const u8;
+        let status = unsafe {
+            core::ptr::read_volatile(data_virtual.add((USER_STATUS - USER_DATA) as usize).cast::<u32>())
+        };
+        let task = tasks[index].unwrap_or_else(|| halt_forever());
+        if status != 1 || !matches!(scheduler::task_statistics(task), Some(stats) if stats.completed) {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 concurrent block driver request {} failed: status={}", index, status);
+            halt_forever();
+        }
+        let handle = capabilities[index].unwrap_or_else(|| halt_forever());
+        if capability::with_authorized(
+            task,
+            handle,
+            capability::CapabilityObjectKind::Device,
+            capability::CapabilityRights::READ,
+            |_| (),
+        ).is_ok() {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 block driver capability {} survived task exit", index);
+            halt_forever();
+        }
+    }
+
+    // The AP must leave its current-task slot before its stack/address space is reclaimed.
+    let ap_task = tasks[1].unwrap_or_else(|| halt_forever());
+    let mut ap_reaped = false;
+    for _ in 0..1_000_000 {
+        if scheduler::reap_finished(ap_task).is_ok() {
+            ap_reaped = true;
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    if !ap_reaped {
+        let _ = serial::write_line("ERROR: Ring 3 AP block driver task could not be safely reaped");
         halt_forever();
+    }
+    if scheduler::reap_finished(tasks[0].unwrap_or_else(|| halt_forever())).is_err() {
+        let _ = serial::write_line("ERROR: Ring 3 BSP block driver task reaping failed");
+        halt_forever();
+    }
+
+    for index in 0..2 {
+        unmap_ring3_test_page(&spaces[index], USER_CODE, frames[index][0]);
+        unmap_ring3_test_page(&spaces[index], USER_DATA, frames[index][1]);
+        unmap_ring3_test_page(&spaces[index], USER_STACK_PAGE, frames[index][2]);
+        if unsafe { spaces[index].destroy() }.is_err()
+            || pmm::free_frame(frames[index][0]).is_err()
+            || pmm::free_frame(frames[index][1]).is_err()
+            || pmm::free_frame(frames[index][2]).is_err()
+        {
+            let _ = writeln!(serial::SerialWriter, "ERROR: Ring 3 block driver resource cleanup {} failed", index);
+            halt_forever();
+        }
     }
 
     let _ = serial::write_line(
-        "[OK] Ring 3 block driver service: capability-checked read through kernel DMA/block broker verified",
+        "[OK] Ring 3 block driver service: simultaneous BSP/AP clients completed capability-checked reads through the serialized kernel AHCI broker",
     );
 }
 
