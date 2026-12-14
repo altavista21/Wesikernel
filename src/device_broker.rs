@@ -519,9 +519,7 @@ fn block_request_lock_self_check() -> bool {
     let interrupts_before = local_interrupts_enabled();
     {
         let _guard = BlockRequestGuard::acquire(&lock);
-        if !lock.load(Ordering::Acquire)
-            || local_interrupts_enabled() != interrupts_before
-        {
+        if !lock.load(Ordering::Acquire) || local_interrupts_enabled() != interrupts_before {
             return false;
         }
     }
