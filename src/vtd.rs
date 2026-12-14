@@ -4749,6 +4749,18 @@ pub fn self_check() -> bool {
         return false;
     }
 
+    let dma_test_page = 0x0020_0000;
+    if encode_second_level_leaf(dma_test_page, 48, true, true)
+        != Ok(dma_test_page | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
+        || encode_second_level_leaf(dma_test_page, 48, true, false)
+            != Ok(dma_test_page | SECOND_LEVEL_READ)
+        || encode_second_level_leaf(dma_test_page, 48, false, true)
+            != Ok(dma_test_page | SECOND_LEVEL_WRITE)
+        || encode_second_level_leaf(dma_test_page, 48, false, false).is_ok()
+    {
+        return false;
+    }
+
     let mut scope = crate::acpi::DmarDeviceScope {
         scope_type: 1,
         enumeration_id: 0,
