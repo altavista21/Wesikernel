@@ -1175,7 +1175,7 @@ fn submit_domain_iotlb_invalidation(
     }
 
     let published_tail =
-        validate_qi_batch_tail_transition(hardware_head, current_tail, descriptors.len())?;
+        validate_qi_batch_tail_transition(hardware_head, current_tail, descriptor_count)?;
     core::sync::atomic::fence(Ordering::SeqCst);
     write_u64(register_base + REGISTER_QI_TAIL, published_tail);
     if read_u64(register_base + REGISTER_QI_TAIL) != published_tail {
