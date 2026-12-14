@@ -1293,6 +1293,9 @@ pub fn initialize_sata_device(
             )
             .map_err(AhciError::Vtd)?;
         }
+        let _ = crate::serial::write_line(
+            "[OK] AHCI DMA isolation: four pinned pages mapped into active VT-d domain before BME",
+        );
         write_mmio_register(window, port_base, dma.command_list_physical as u32)?;
         write_mmio_register(
             window,
