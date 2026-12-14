@@ -268,9 +268,20 @@ pub unsafe fn load(
         let mut page = first_page;
 
         while page < last_page {
-            if mapped == MAX_IMAGE_PAGES || address_space.translate(page).map_err(|_| UserElfError::AddressSpace)?.is_some() {
+            if mapped == MAX_IMAGE_PAGES {
                 rollback_mappings(address_space, &virtual_pages, &physical_pages, mapped)?;
-                return Err(UserElfError::MappingConflict);
+                return Err(UserElfError::ImageTooLarge);
+            }
+            match address_space.translate(page) {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    rollback_mappings(address_space, &virtual_pages, &physical_pages, mapped)?;
+                    return Err(UserElfError::MappingConflict);
+                }
+                Err(_) => {
+                    rollback_mappings(address_space, &virtual_pages, &physical_pages, mapped)?;
+                    return Err(UserElfError::AddressSpace);
+                }
             }
             let physical = match crate::pmm::allocate_zeroed_frame_below(u64::MAX) {
                 Ok(Some(value)) => value,
