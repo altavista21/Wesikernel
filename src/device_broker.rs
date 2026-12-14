@@ -60,6 +60,7 @@ pub enum BrokerError {
     SelfCheckRights,
     SelfCheckRevocation,
     SelfCheckDmaPolicy,
+    SelfCheckRequestLock,
     SelfCheckWriteDenied,
     SelfCheckProtocol(crate::driver_protocol::DriverProtocolError),
 }
@@ -502,9 +503,7 @@ pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
         return Err(BrokerError::SelfCheckRevocation);
     }
     if !block_request_lock_self_check() {
-        return Err(BrokerError::SelfCheckProtocol(
-            crate::driver_protocol::DriverProtocolError::InvalidRequest,
-        ));
+        return Err(BrokerError::SelfCheckRequestLock);
     }
     if !crate::dma_policy::self_check() {
         return Err(BrokerError::SelfCheckDmaPolicy);
