@@ -343,9 +343,13 @@ pub unsafe fn load(
         }
     }
 
-    address_space
+    if address_space
         .validate_user_page(entry, false, true)
-        .map_err(|_| UserElfError::EntryNotExecutable)?;
+        .is_err()
+    {
+        rollback_mappings(address_space, &virtual_pages, &physical_pages, mapped)?;
+        return Err(UserElfError::EntryNotExecutable);
+    }
     Ok(LoadedUserImage {
         entry,
         mapped_pages: mapped,
