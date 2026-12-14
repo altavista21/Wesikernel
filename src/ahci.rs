@@ -1093,10 +1093,8 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
         }
         AhciRecoveryStep::WaitLinkDetect => wait_register(window, port_base + 0x28, 0x0f, 3)
             .map_err(|_| AhciError::LinkDetectionTimeout),
-        AhciRecoveryStep::WaitLinkActive => {
-            wait_register(window, port_base + 0x28, 0x0f00, 0x0100)
-                .map_err(|_| AhciError::LinkActiveTimeout)
-        }
+        AhciRecoveryStep::WaitLinkActive => wait_register(window, port_base + 0x28, 0x0f00, 0x0100)
+            .map_err(|_| AhciError::LinkActiveTimeout),
         AhciRecoveryStep::DrainCommandIssue => {
             wait_register(window, port_base + 0x38, u32::MAX, 0).map_err(|_| AhciError::PortBusy)
         }
