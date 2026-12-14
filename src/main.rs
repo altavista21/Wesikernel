@@ -1961,21 +1961,18 @@ pub extern "C" fn _start() -> ! {
     run_ring3_block_driver_test();
 
     match ahci::quiesce_registered_qemu_test_controller() {
-        Ok(Some(proof)) => match vtd::revoke_requester_context_after_quiesce(&proof) {
-            Ok(true) => {
-                let _ = serial::write_line(
-                    "[OK] AHCI quiescence proof consumed; requester context and IOTLB invalidations fenced",
-                );
-            }
-            Ok(false) => {
-                let _ = serial::write_line(
-                    "[OK] AHCI quiescence verified; VT-d was not initialized, no requester context was active",
+        Ok(Some(proof)) => match ahci::retire_quiesced_dma_resources(&proof) {
+            Ok(retired_pages) => {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "[OK] AHCI quiescence token verified; requester DMA mappings fenced and {} pinned pages retired",
+                    retired_pages
                 );
             }
             Err(error) => {
                 let _ = writeln!(
                     serial::SerialWriter,
-                    "ERROR: VT-d requester revocation failed; DMA buffers remain pinned: {:?}",
+                    "ERROR: quiesced AHCI DMA teardown failed; remaining frames stay quarantined: {:?}",
                     error
                 );
                 halt_forever();
