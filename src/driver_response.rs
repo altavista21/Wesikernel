@@ -51,7 +51,8 @@ impl DriverResponse {
             return Err(DriverResponseError::InvalidTransferCount);
         }
 
-        output[0..2].copy_from_slice(&crate::driver_protocol::DRIVER_PROTOCOL_VERSION.to_le_bytes());
+        output[0..2]
+            .copy_from_slice(&crate::driver_protocol::DRIVER_PROTOCOL_VERSION.to_le_bytes());
         output[2..4].copy_from_slice(&(self.status as u16).to_le_bytes());
         output[4..8].fill(0);
         output[8..16].copy_from_slice(&self.request_id.to_le_bytes());
