@@ -1109,7 +1109,7 @@ pub extern "C" fn _start() -> ! {
                                                                     ) {
                                                                         Ok(()) => {
                                                                             let _ = serial::write_line(
-                                                                                "[OK] AHCI COMRESET recovery: idle link reset, CI/SACT clear, command engine restarted, subsequent block read verified",
+                                                                                "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified",
                                                                             );
                                                                         }
                                                                         Err(error) => {
