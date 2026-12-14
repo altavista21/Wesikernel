@@ -4432,8 +4432,9 @@ fn rollback_translation_activation() {
 }
 /// Pure regression checks for VT-d capabilities, requester resolution, and domain IDs.
 /// Publishes prepared requester contexts and enables translation only after
-/// every PCI function has stopped bus mastering. This is a terminal boot-time
-/// transition: callers must not restart devices or release DMA/table frames.
+/// every PCI function has stopped bus mastering. On a partial multi-unit TE
+/// failure, translation is rolled back best-effort and all DMA/table frames
+/// remain pinned; callers must keep PCI bus mastering disabled.
 pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> {
     const GSTS_RTPS: u32 = 1 << 30;
     const GSTS_QIES: u32 = 1 << 26;
