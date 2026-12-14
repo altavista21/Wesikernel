@@ -4559,6 +4559,7 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
     const GSTS_QIES: u32 = 1 << 26;
     const GSTS_TES: u32 = 1 << 31;
     const GCMD_TE: u32 = 1 << 31;
+    const GCMD_QIE: u32 = 1 << 26;
     const ACTIVATION_TIMEOUT_ITERATIONS: usize = 1_000_000;
 
     if !VTD_INITIALIZED.load(Ordering::Acquire) {
@@ -4781,11 +4782,16 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
             continue;
         }
         core::sync::atomic::fence(Ordering::SeqCst);
-        write_u32(register_base + REGISTER_GLOBAL_COMMAND, GCMD_TE);
+        // Request QI and translation together so queued invalidation
+        // remains enabled across the transition to translated DMA.
+        write_u32(
+            register_base + REGISTER_GLOBAL_COMMAND,
+            GCMD_TE | GCMD_QIE,
+        );
         let mut enabled = false;
         for _ in 0..ACTIVATION_TIMEOUT_ITERATIONS {
             let status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
-            if status & GSTS_TES != 0 {
+            if status & (GSTS_TES | GSTS_QIES) == (GSTS_TES | GSTS_QIES) {
                 enabled = true;
                 break;
             }
