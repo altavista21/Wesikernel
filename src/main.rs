@@ -568,6 +568,8 @@ pub extern "C" fn _start() -> ! {
     }
     let _ = serial::write_line(
         "[OK] VT-d rollback fault injection: delayed, immediate, and stuck TES-clear acknowledgements verified",
+    );
+    let _ = serial::write_line(
         "[OK] VT-d capability and requester-domain self-check: endpoint/sub-hierarchy PCI paths, address widths, and bounded domain IDs verified",
     );
     let _ = serial::write_line(
