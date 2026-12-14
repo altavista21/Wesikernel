@@ -4388,13 +4388,8 @@ fn rollback_translation_activation() {
             continue;
         }
 
-        // Include the unit whose TE write timed out. It may have accepted the
-        // command even if the acknowledgement was not observed before timeout.
-        let was_marked_active = VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire);
-        let status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
-        if !was_marked_active && status & GSTS_TES == 0 {
-            continue;
-        }
+        // Clear TE on every discovered unit, including the unit whose TE
+        // acknowledgement timed out. It may have accepted the write late.
 
         let command = read_u32(register_base + REGISTER_GLOBAL_COMMAND);
         write_u32(
