@@ -1087,6 +1087,15 @@ pub extern "C" fn _start() -> ! {
                                                                     halt_forever();
                                                                 }
                                                             }
+                                                            if !ahci::dma_recovery_quarantine_self_check() {
+                                                                let _ = serial::write_line(
+                                                                    "ERROR: AHCI DMA recovery quarantine self-check failed",
+                                                                );
+                                                                halt_forever();
+                                                            }
+                                                            let _ = serial::write_line(
+                                                                "[OK] AHCI DMA failure containment: READY/PREPARING slots quarantined and EMPTY slots preserved",
+                                                            );
                                                             match ahci::run_qemu_link_reset_self_test(
                                                                 &device_info,
                                                             ) {
@@ -1100,7 +1109,7 @@ pub extern "C" fn _start() -> ! {
                                                                     ) {
                                                                         Ok(()) => {
                                                                             let _ = serial::write_line(
-                                                                                "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified",
+                                                                                "[OK] AHCI COMRESET recovery: idle link reset, CI/SACT clear, command engine restarted, subsequent block read verified",
                                                                             );
                                                                         }
                                                                         Err(error) => {
