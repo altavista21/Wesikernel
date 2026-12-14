@@ -1105,14 +1105,25 @@ fn submit_domain_iotlb_invalidation(
     let global_status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
     let fault_status = read_u32(register_base + REGISTER_FAULT_STATUS);
     if global_status & GSTS_QI_ENABLE_STATUS == 0 || fault_status & FSTS_QI_ERROR != 0 {
-        let _ = writeln!(crate::serial::EmergencyWriter, "[VT-d QI ERROR] pre-submit: domain={} GSTS={:#010x} FSTS={:#010x}", domain_id, global_status, fault_status);
+        let _ = writeln!(
+            crate::serial::EmergencyWriter,
+            "[VT-d QI ERROR] pre-submit: domain={} GSTS={:#010x} FSTS={:#010x}",
+            domain_id,
+            global_status,
+            fault_status
+        );
         VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
         return Err(VtdError::QiHardwareBusy);
     }
     let queue_address = encode_qi_address(queue_physical, host_address_width.min(52))?;
     let actual_queue_address = read_u64(register_base + REGISTER_QI_ADDRESS);
     if actual_queue_address != queue_address {
-        let _ = writeln!(crate::serial::EmergencyWriter, "[VT-d QI ERROR] IQA mismatch: expected={:#018x} actual={:#018x}", queue_address, actual_queue_address);
+        let _ = writeln!(
+            crate::serial::EmergencyWriter,
+            "[VT-d QI ERROR] IQA mismatch: expected={:#018x} actual={:#018x}",
+            queue_address,
+            actual_queue_address
+        );
         VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
         return Err(VtdError::QiHardwareBusy);
     }
@@ -1183,7 +1194,12 @@ fn submit_domain_iotlb_invalidation(
     write_u64(register_base + REGISTER_QI_TAIL, published_tail);
     let actual_tail = read_u64(register_base + REGISTER_QI_TAIL);
     if actual_tail != published_tail {
-        let _ = writeln!(crate::serial::EmergencyWriter, "[VT-d QI ERROR] IQT mismatch: expected={:#x} actual={:#x}", published_tail, actual_tail);
+        let _ = writeln!(
+            crate::serial::EmergencyWriter,
+            "[VT-d QI ERROR] IQT mismatch: expected={:#x} actual={:#x}",
+            published_tail,
+            actual_tail
+        );
         let _ = recover_qi_unit(register_base);
         VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
         return Err(VtdError::QiHardwareBusy);
@@ -1216,7 +1232,15 @@ fn submit_domain_iotlb_invalidation(
     for _ in 0..SUBMISSION_TIMEOUT_ITERATIONS {
         let current_faults = read_u32(register_base + REGISTER_FAULT_STATUS);
         if current_faults & FSTS_QI_ERROR != 0 {
-            let _ = writeln!(crate::serial::EmergencyWriter, "[VT-d QI ERROR] completion fault: domain={} GSTS={:#010x} FSTS={:#010x} IQH={:#x} IQT={:#x}", domain_id, read_u32(register_base + REGISTER_GLOBAL_STATUS), current_faults, read_u64(register_base + REGISTER_QI_HEAD), read_u64(register_base + REGISTER_QI_TAIL));
+            let _ = writeln!(
+                crate::serial::EmergencyWriter,
+                "[VT-d QI ERROR] completion fault: domain={} GSTS={:#010x} FSTS={:#010x} IQH={:#x} IQT={:#x}",
+                domain_id,
+                read_u32(register_base + REGISTER_GLOBAL_STATUS),
+                current_faults,
+                read_u64(register_base + REGISTER_QI_HEAD),
+                read_u64(register_base + REGISTER_QI_TAIL)
+            );
             let _ = recover_qi_unit(register_base);
             VTD_QI_ACTIVE[unit_index].store(false, Ordering::Release);
             return Err(VtdError::QiHardwareBusy);
