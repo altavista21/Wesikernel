@@ -1382,10 +1382,10 @@ fn quarantine_failed_initialization(
     let _ = pci::disable_bus_mastering(requester);
 }
 
-/// Exercises an idle SATA link reset on the isolated QEMU test disk.
+/// Exercises the real COMRESET recovery path on the isolated QEMU test disk.
 ///
-/// This validates COMRESET and command-engine restart without issuing an
-/// intentionally invalid ATA command that some devices may leave outstanding.
+/// This validates reset sequencing, CI/SACT drain checks, and command-engine
+/// restart without issuing an invalid ATA command that could remain outstanding.
 pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
     if !device.is_qemu_test_disk || device.serial != *b"WESIKERNEL-TEST-DISK" {
         return Err(AhciError::UnsupportedDmaDevice);
