@@ -2567,14 +2567,12 @@ pub fn teardown_requester_dma_mappings_after_quiesce(
     let requester = token.requester();
     let (unit_index, domain_id) =
         domain_for_pci_requester(requester).ok_or(VtdError::DmaDomainUnavailable)?;
-    let address_width = u8::try_from(
-        VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
-    )
-    .map_err(|_| VtdError::InvalidCapabilities)?;
-    let host_address_width = u8::try_from(
-        VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
-    )
-    .map_err(|_| VtdError::TableAddressWidth)?;
+    let address_width =
+        u8::try_from(VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::InvalidCapabilities)?;
+    let host_address_width =
+        u8::try_from(VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::TableAddressWidth)?;
 
     if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
         revoke_requester_context_locked(token, unit_index, domain_id)?;
@@ -2598,7 +2596,9 @@ pub fn teardown_requester_dma_mappings_after_quiesce(
             true,
             Some(token),
         )?;
-        removed = removed.checked_add(1).ok_or(VtdError::DmaMappingRegistryFull)?;
+        removed = removed
+            .checked_add(1)
+            .ok_or(VtdError::DmaMappingRegistryFull)?;
     }
 
     if !token.is_still_quiesced() {
