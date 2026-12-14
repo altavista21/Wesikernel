@@ -446,14 +446,16 @@ pub fn self_check() -> Result<(), UserElfError> {
     if parse_header(&image).is_err() {
         return Err(UserElfError::InvalidHeader);
     }
-    if parse_program_header(&image, 64) != Ok(Some(ProgramHeader {
-        flags: ELF_PF_R | ELF_PF_X,
-        offset: 120,
-        virtual_address: 0x400000,
-        file_size: 0,
-        memory_size: 1,
-        alignment: 1,
-    })) {
+    if !matches!(
+        parse_program_header(&image, 64),
+        Ok(Some(header))
+            if header.flags == ELF_PF_R | ELF_PF_X
+                && header.offset == 120
+                && header.virtual_address == 0x400000
+                && header.file_size == 0
+                && header.memory_size == 1
+                && header.alignment == 1
+    ) {
         return Err(UserElfError::InvalidProgramHeader);
     }
 
@@ -464,7 +466,7 @@ pub fn self_check() -> Result<(), UserElfError> {
     with_stack[120..124].copy_from_slice(&ELF_PT_GNU_STACK.to_le_bytes());
     with_stack[124..128].copy_from_slice(&(ELF_PF_R | ELF_PF_W).to_le_bytes());
     with_stack[168..176].copy_from_slice(&16_u64.to_le_bytes());
-    if parse_program_header(&with_stack, 120)? .is_some() {
+    if parse_program_header(&with_stack, 120)?.is_some() {
         return Err(UserElfError::UnsupportedSegment);
     }
 
