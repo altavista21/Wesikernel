@@ -762,6 +762,25 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    match vtd::activate_translation_after_global_quiescence() {
+        Ok(true) => {
+            let _ = serial::write_line(
+                "[OK] VT-d TES activation completed before AHCI bus mastering; requester DMA is IOMMU-confined",
+            );
+        }
+        Ok(false) => {
+            let _ = serial::write_line(
+                "[WARN] VT-d unavailable; AHCI DMA initialization will remain disabled",
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[WARN] VT-d activation failed; AHCI bus mastering will remain disabled: {:?}",
+                error
+            );
+        }
+    }
     match apic::map_mmio(&apic_info, &pat_info) {
         Ok(virtual_address) => {
             let _ = writeln!(
@@ -2012,26 +2031,8 @@ pub extern "C" fn _start() -> ! {
             halt_forever();
         }
     }
-    match vtd::activate_translation_after_global_quiescence() {
-        Ok(true) => {
-            let _ = serial::write_line(
-                "[OK] VT-d TES activation completed after global PCI DMA quiescence",
-            );
-        }
-        Ok(false) => {
-            let _ = serial::write_line(
-                "[INFO] VT-d translation activation skipped: no remapping unit is available",
-            );
-        }
-        Err(error) => {
-            let _ = writeln!(
-                serial::SerialWriter,
-                "ERROR: VT-d TES activation blocked or failed; PCI bus mastering remains quiesced and DMA/table frames remain pinned: {:?}",
-                error
-            );
-            halt_forever();
-        }
-    }
+    // VT-d translation was activated before any AHCI bus mastering.
+
     halt_forever()
 }
 
