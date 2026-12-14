@@ -256,15 +256,15 @@ Wesikernel masih merupakan proyek kernel yang sedang dibangun. Berdasarkan imple
 | Ring 3 lifecycle dan endpoint IPC | Implementasi bertahap serta pengujian tersedia |
 | Device broker dan block read | Jalur awal serta pengujian tersedia |
 | AHCI/SATA | Implementasi dan pengujian pada QEMU tersedia |
-| Intel VT-d | QI aktif pada unit koheren atau unit non-koheren dengan CLFLUSH; invalidasi IOTLB runtime, translation tetap nonaktif |
-| DMA mapping granular | Mapping 4 KiB bertahap, izin baca/tulis, PMM pinning, invalidasi IOTLB runtime, dan uji unmap tersedia |
-| Domain requester AHCI | QEMU: PCI 00:1f.2 terpetakan ke unit 0, DID 5; context tetap non-present |
-| Quiesce AHCI | Uji QEMU setelah seluruh tes disk: port dihentikan dan PCI bus mastering dinonaktifkan |
-| DMA perangkat melalui VT-d | Belum aktif; konteks perangkat masih non-present dan user DMA tetap ditolak |
-| Migrasi driver sepenuhnya ke user mode | Belum selesai |
-| Adversarial security validation | Belum merupakan audit keamanan lengkap |
+| Intel VT-d | QI runtime, context-cache/IOTLB invalidation, publication context, dan aktivasi TES setelah seluruh PCI bus mastering terverifikasi nonaktif |
+| DMA mapping granular | Mapping 4 KiB per-domain, izin baca/tulis, PMM pinning, invalidasi IOTLB runtime, dan uji unmap tersedia |
+| Domain requester AHCI | QEMU: PCI 00:1f.2 dipetakan ke unit 0, DID 5; context dipublikasikan saat aktivasi global |
+| Quiesce AHCI | QEMU memverifikasi port idle, command/FIS engine berhenti, dan PCI bus mastering dinonaktifkan |
+| DMA perangkat melalui VT-d | TES aktif setelah quiescence pada konfigurasi QEMU; bus mastering tetap nonaktif sehingga tidak ada DMA perangkat yang diaktifkan kembali |
+| Migrasi driver sepenuhnya ke user mode | Belum selesai; layanan block Ring 3 masih memakai broker dan driver AHCI Ring 0 |
+| Adversarial security validation | Cakupan self-check tersedia, tetapi crash saat I/O, timeout, reset recovery, dan audit perangkat fisik belum tuntas |
 
-Driver AHCI saat ini masih merupakan driver tepercaya di Ring 0. User DMA harus tetap ditolak kecuali isolasi perangkat melalui IOMMU benar-benar terverifikasi. Dukungan VT-d yang sudah ada tidak boleh ditafsirkan sebagai jaminan bahwa semua perangkat telah terlindungi dari DMA.
+Driver AHCI saat ini masih merupakan driver tepercaya di Ring 0. Aktivasi TES setelah seluruh PCI bus mastering dinonaktifkan membuktikan jalur aktivasi translation pada konfigurasi uji, bukan kesiapan untuk mengizinkan DMA perangkat. RMRR enforcement, cakupan requester pada firmware fisik, pemulihan kegagalan, dan validasi IOMMU pada perangkat nyata masih menjadi gerbang sebelum bus mastering boleh diaktifkan kembali. User DMA tetap ditolak.
 
 Wesikernel belum menyediakan lingkungan desktop, aplikasi pengguna, atau kompatibilitas umum dengan aplikasi Linux/Windows. Proyek ini berfokus pada pengembangan kernel dan belum direkomendasikan untuk penggunaan produksi.
 
