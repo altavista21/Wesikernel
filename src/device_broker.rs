@@ -97,29 +97,55 @@ struct BlockRequestGuard<'a> {
 impl<'a> BlockRequestGuard<'a> {
     fn acquire(lock: &'a AtomicBool) -> Self {
         let flags: u64;
-        // SAFETY: Preserve IF and prevent local interrupt re-entry while this
-        // device's synchronous block request is using its hardware backend.
+        // SAFETY: Save the caller's interrupt state before attempting the lock.
         unsafe {
             asm!("pushfq", "pop {}", "cli", out(reg) flags);
         }
-        while lock
-            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
+        let restore_interrupts = flags & (1 << 9) != 0;
+
+        loop {
+            if lock
+                .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+            {
+                // The lock is held, so normal task preemption is safe. No IRQ
+                // handler calls the broker; only the short lock transition is
+                // protected against local interrupt re-entry.
+                if restore_interrupts {
+                    unsafe {
+                        asm!("sti", options(nomem, nostack));
+                    }
+                }
+                return Self {
+                    lock,
+                    restore_interrupts,
+                };
+            }
+
+            if restore_interrupts {
+                // Do not spin with interrupts disabled: the lock owner may be
+                // a task on this CPU that needs a timer tick to resume.
+                unsafe {
+                    asm!("sti", options(nomem, nostack));
+                }
+            }
             core::hint::spin_loop();
-        }
-        Self {
-            lock,
-            restore_interrupts: flags & (1 << 9) != 0,
+            unsafe {
+                asm!("cli", options(nomem, nostack));
+            }
         }
     }
 }
 
 impl Drop for BlockRequestGuard<'_> {
     fn drop(&mut self) {
+        // SAFETY: Keep the release atomic with respect to local interrupt
+        // re-entry, then restore the caller's original interrupt state.
+        unsafe {
+            asm!("cli", options(nomem, nostack));
+        }
         self.lock.store(false, Ordering::Release);
         if self.restore_interrupts {
-            // SAFETY: Release the per-device lock before restoring the caller's IF.
             unsafe {
                 asm!("sti", options(nomem, nostack));
             }
