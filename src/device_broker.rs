@@ -503,16 +503,29 @@ fn block_dispatch_self_check(owner: TaskId) -> Result<(), BrokerError> {
     Ok(())
 }
 
-/// Verifies the per-device request lock is acquired and released with RAII.
+/// Reads the current local interrupt-enable flag without changing it.
+fn local_interrupts_enabled() -> bool {
+    let flags: u64;
+    // SAFETY: PUSHFQ reads the current flags register without side effects.
+    unsafe {
+        asm!("pushfq", "pop {}", out(reg) flags, options(nomem));
+    }
+    flags & (1 << 9) != 0
+}
+
+/// Verifies lock lifecycle and preservation of the caller's interrupt state.
 fn block_request_lock_self_check() -> bool {
     let lock = AtomicBool::new(false);
+    let interrupts_before = local_interrupts_enabled();
     {
         let _guard = BlockRequestGuard::acquire(&lock);
-        if !lock.load(Ordering::Acquire) {
+        if !lock.load(Ordering::Acquire)
+            || local_interrupts_enabled() != interrupts_before
+        {
             return false;
         }
     }
-    !lock.load(Ordering::Acquire)
+    !lock.load(Ordering::Acquire) && local_interrupts_enabled() == interrupts_before
 }
 
 /// Exercises the broker's read-only grant, metadata filtering, rights check,
