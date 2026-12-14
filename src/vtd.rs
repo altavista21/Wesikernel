@@ -2545,6 +2545,68 @@ pub fn remove_dma_page_mapping_after_quiesce(
     )
 }
 
+/// Removes every supplied requester IOVA after hardware quiescence.
+/// The requester context is revoked once, then each leaf is cleared and fenced.
+/// Returned mappings no longer reference device-visible frames; callers must
+/// still retain their PMM pins until they have completed all CPU-side use.
+pub fn teardown_requester_dma_mappings_after_quiesce(
+    token: &crate::ahci::AhciQuiesceToken,
+    io_virtual_addresses: &[u64],
+) -> Result<usize, VtdError> {
+    if !token.is_still_quiesced() {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    if io_virtual_addresses.is_empty() {
+        return Ok(0);
+    }
+    if !VTD_INITIALIZED.load(Ordering::Acquire) {
+        return Ok(0);
+    }
+
+    let _guard = DmaMappingGuard::acquire();
+    let requester = token.requester();
+    let (unit_index, domain_id) =
+        domain_for_pci_requester(requester).ok_or(VtdError::DmaDomainUnavailable)?;
+    let address_width = u8::try_from(
+        VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
+    )
+    .map_err(|_| VtdError::InvalidCapabilities)?;
+    let host_address_width = u8::try_from(
+        VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
+    )
+    .map_err(|_| VtdError::TableAddressWidth)?;
+
+    if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
+        revoke_requester_context_locked(token, unit_index, domain_id)?;
+    }
+
+    let mut removed = 0_usize;
+    for (index, io_virtual_address) in io_virtual_addresses.iter().copied().enumerate() {
+        if io_virtual_address == 0
+            || io_virtual_address & PAGE_MASK != 0
+            || io_virtual_addresses[..index].contains(&io_virtual_address)
+        {
+            return Err(VtdError::InvalidSecondLevelEntry);
+        }
+        let _physical_address = remove_staged_dma_page_mapping_inner(
+            unit_index,
+            domain_id,
+            io_virtual_address,
+            address_width,
+            host_address_width,
+            true,
+            true,
+            Some(token),
+        )?;
+        removed = removed.checked_add(1).ok_or(VtdError::DmaMappingRegistryFull)?;
+    }
+
+    if !token.is_still_quiesced() {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
+    Ok(removed)
+}
+
 /// Consumes an AHCI hardware-quiescence proof and invalidates its requester
 /// context and domain IOTLB before the caller may retire any associated DMA state.
 /// No VT-d state is touched when this kernel did not initialize a remapping unit.
