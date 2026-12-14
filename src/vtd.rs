@@ -76,8 +76,7 @@ static VTD_DMA_MAPPING_IOVAS: [AtomicU64; MAX_DMA_MAPPINGS] =
 static VTD_DMA_MAPPING_DOMAINS: [AtomicU64; MAX_DMA_MAPPINGS] =
     [const { AtomicU64::new(0) }; MAX_DMA_MAPPINGS];
 
-const MAX_RMRR_BINDINGS: usize =
-    crate::acpi::MAX_DMAR_RESERVED_REGIONS * MAX_DEVICE_DOMAINS;
+const MAX_RMRR_BINDINGS: usize = crate::acpi::MAX_DMAR_RESERVED_REGIONS * MAX_DEVICE_DOMAINS;
 static VTD_RMRR_BINDING_COUNT: AtomicU64 = AtomicU64::new(0);
 static VTD_RMRR_BINDING_UNITS: [AtomicU64; MAX_RMRR_BINDINGS] =
     [const { AtomicU64::new(0) }; MAX_RMRR_BINDINGS];
@@ -3258,8 +3257,7 @@ fn register_rmrr_binding(
     for index in 0..count {
         if VTD_RMRR_BINDING_UNITS[index].load(Ordering::Acquire)
             == u64::try_from(unit_index).map_err(|_| VtdError::DomainRegistryFull)?
-            && VTD_RMRR_BINDING_DOMAINS[index].load(Ordering::Acquire)
-                == u64::from(domain_id)
+            && VTD_RMRR_BINDING_DOMAINS[index].load(Ordering::Acquire) == u64::from(domain_id)
             && VTD_RMRR_BINDING_BASES[index].load(Ordering::Acquire) == base
             && VTD_RMRR_BINDING_ENDS[index].load(Ordering::Acquire) == end_exclusive
         {
@@ -3291,14 +3289,10 @@ fn verify_rmrr_identity_bindings() -> Result<usize, VtdError> {
     }
     let mut verified_pages = 0_usize;
     for index in 0..count {
-        let unit_index = usize::try_from(
-            VTD_RMRR_BINDING_UNITS[index].load(Ordering::Acquire),
-        )
-        .map_err(|_| VtdError::DmaDomainUnavailable)?;
-        let domain_id = u16::try_from(
-            VTD_RMRR_BINDING_DOMAINS[index].load(Ordering::Acquire),
-        )
-        .map_err(|_| VtdError::DmaDomainUnavailable)?;
+        let unit_index = usize::try_from(VTD_RMRR_BINDING_UNITS[index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::DmaDomainUnavailable)?;
+        let domain_id = u16::try_from(VTD_RMRR_BINDING_DOMAINS[index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::DmaDomainUnavailable)?;
         let base = VTD_RMRR_BINDING_BASES[index].load(Ordering::Acquire);
         let end_exclusive = VTD_RMRR_BINDING_ENDS[index].load(Ordering::Acquire);
         if unit_index >= crate::acpi::MAX_DMAR_UNITS
@@ -3317,14 +3311,11 @@ fn verify_rmrr_identity_bindings() -> Result<usize, VtdError> {
         {
             return Err(VtdError::DmaDomainUnavailable);
         }
-        let host_width = u8::try_from(
-            VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
-        )
-        .map_err(|_| VtdError::TableAddressWidth)?;
-        let address_width = u8::try_from(
-            VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire),
-        )
-        .map_err(|_| VtdError::InvalidCapabilities)?;
+        let host_width = u8::try_from(VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+            .map_err(|_| VtdError::TableAddressWidth)?;
+        let address_width =
+            u8::try_from(VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
+                .map_err(|_| VtdError::InvalidCapabilities)?;
         let _guard = DmaMappingGuard::acquire();
         for physical in (base..end_exclusive).step_by(PAGE_SIZE as usize) {
             let leaf = second_level_leaf_slot(
