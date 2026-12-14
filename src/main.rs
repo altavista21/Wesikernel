@@ -1654,6 +1654,17 @@ pub extern "C" fn _start() -> ! {
     let _ = serial::write_line(
         "[OK] Ring 3 ELF loader: ELF64 x86_64 header, bounded PT_LOAD parsing, and W^X rejection verified",
     );
+    if let Err(error) = driver_response::self_check() {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: driver response protocol self-check: {:?}",
+            error
+        );
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] Driver response ABI: bounded 24-byte IPC completion encoding verified",
+    );
 
     let task_a_id = match scheduler::spawn(scheduler_test_task_a) {
         Ok(task_id) => task_id,
