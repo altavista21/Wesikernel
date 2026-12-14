@@ -10,6 +10,7 @@ pub mod device_broker;
 pub mod dma_policy;
 pub mod driver;
 pub mod driver_protocol;
+pub mod driver_response;
 mod exception;
 pub mod fat32;
 pub mod gdt;
