@@ -762,6 +762,23 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    match pci::disable_all_bus_mastering_before_drivers() {
+        Ok(disabled) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] PCI boot handoff: {} bus-master requester(s) disabled and read back before VT-d activation",
+                disabled
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[WARN] PCI boot handoff could not verify every bus-master bit: {:?}; VT-d activation will fail closed",
+                error
+            );
+        }
+    }
+
     match vtd::activate_translation_after_global_quiescence() {
         Ok(true) => {
             let _ = serial::write_line(
