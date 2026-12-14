@@ -372,6 +372,25 @@ pub fn dispatch_block_request(
     // AHCI command lists and controller port state are shared hardware
     // resources. Serialize requests per PCI function across Ring 3 callers.
     let _request_guard = BlockRequestGuard::acquire(&record.block_request_locked);
+
+    // Authorization may have been revoked while this caller waited behind
+    // another CPU's in-flight request. Revalidate after acquiring the device
+    // lock so a queued request cannot outlive its task-scoped capability.
+    capability::with_authorized(
+        owner,
+        CapabilityHandle::from_raw(request.capability).ok_or(BrokerError::InvalidCapability)?,
+        CapabilityObjectKind::Device,
+        required_rights,
+        |grant| grant.object_id,
+    )
+    .map_err(BrokerError::Capability)?;
+
+    if !record.present.load(Ordering::Acquire)
+        || record.block_device_id.load(Ordering::Acquire) != encoded_block_id
+    {
+        return Err(BrokerError::DeviceNotBound);
+    }
+
     let info = crate::block::info(block_device_id).map_err(BrokerError::Block)?;
 
     match operation {
