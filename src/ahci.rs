@@ -814,6 +814,68 @@ pub fn quiesce_controller_dma(
     })
 }
 
+/// Tears down initialized AHCI DMA pages only after the controller token is
+/// revalidated and VT-d has removed every corresponding requester mapping.
+/// A failed unmap or PMM release leaves the affected port quarantined.
+pub fn retire_quiesced_dma_resources(token: &AhciQuiesceToken) -> Result<usize, AhciError> {
+    if !token.is_still_quiesced() {
+        return Err(AhciError::DmaQuarantined);
+    }
+
+    let mut retired_pages = 0_usize;
+    for port in 0..token.port_count {
+        if token.implemented_ports & (1_u32 << port) == 0 {
+            continue;
+        }
+        let index = usize::from(port);
+        if AHCI_DMA_STATE[index].load(Ordering::Acquire) != AHCI_DMA_STATE_READY {
+            continue;
+        }
+
+        AHCI_IO_READY[index].store(false, Ordering::Release);
+        AHCI_DMA_STATE[index].store(AHCI_DMA_STATE_QUARANTINED, Ordering::Release);
+        let pages = [
+            AHCI_DMA_COMMAND_LIST[index].load(Ordering::Acquire),
+            AHCI_DMA_RECEIVED_FIS[index].load(Ordering::Acquire),
+            AHCI_DMA_COMMAND_TABLE[index].load(Ordering::Acquire),
+            AHCI_DMA_DATA_BUFFER[index].load(Ordering::Acquire),
+        ];
+        if pages.iter().any(|physical| *physical == 0) {
+            return Err(AhciError::ControllerNotReady);
+        }
+
+        crate::vtd::teardown_requester_dma_mappings_after_quiesce(token, &pages)
+            .map_err(AhciError::Vtd)?;
+        if !token.is_still_quiesced() {
+            return Err(AhciError::DmaQuarantined);
+        }
+
+        for (slot, physical) in [
+            &AHCI_DMA_COMMAND_LIST[index],
+            &AHCI_DMA_RECEIVED_FIS[index],
+            &AHCI_DMA_COMMAND_TABLE[index],
+            &AHCI_DMA_DATA_BUFFER[index],
+        ]
+        .into_iter()
+        .zip(pages)
+        {
+            if crate::pmm::is_frame_pinned(physical).map_err(AhciError::DmaPmm)? {
+                crate::pmm::unpin_frame(physical).map_err(AhciError::DmaPmm)?;
+            }
+            crate::pmm::free_frame(physical).map_err(AhciError::DmaPmm)?;
+            slot.store(0, Ordering::Release);
+            retired_pages += 1;
+        }
+        AHCI_DMA_DATA_BUFFER_VIRTUAL[index].store(0, Ordering::Release);
+        AHCI_DMA_STATE[index].store(AHCI_DMA_STATE_EMPTY, Ordering::Release);
+    }
+
+    if !token.is_still_quiesced() {
+        return Err(AhciError::DmaQuarantined);
+    }
+    Ok(retired_pages)
+}
+
 fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), AhciError> {
     let command_issue = read_mmio_register(window, port_base + 0x38)?;
     let sata_active = read_mmio_register(window, port_base + 0x34)?;
