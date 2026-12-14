@@ -1,8 +1,9 @@
 //! PCI AHCI controller matching and safe BAR discovery.
 //!
 //! MMIO mapping uses a dedicated uncached virtual window. AHCI remains a
-//! trusted Ring 0 driver; its DMA frames are PMM-pinned, but device DMA is not
-//! yet confined by active VT-d translation.
+//! trusted Ring 0 driver. When VT-d is active, pinned command/FIS/table/data
+//! pages are mapped into its requester domain before PCI bus mastering; if
+//! isolation cannot be established, controller bus mastering stays disabled.
 
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
