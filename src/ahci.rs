@@ -429,9 +429,9 @@ pub fn dma_recovery_quarantine_self_check() -> bool {
     let preparing_state = AtomicU8::new(AHCI_DMA_STATE_PREPARING);
     let preparing_flag = AtomicBool::new(true);
     quarantine_dma_slot(&preparing_state, &preparing_flag);
-    let preparing_quarantined =
-        preparing_state.load(Ordering::Acquire) == AHCI_DMA_STATE_QUARANTINED
-            && !preparing_flag.load(Ordering::Acquire);
+    let preparing_quarantined = preparing_state.load(Ordering::Acquire)
+        == AHCI_DMA_STATE_QUARANTINED
+        && !preparing_flag.load(Ordering::Acquire);
 
     let empty_state = AtomicU8::new(AHCI_DMA_STATE_EMPTY);
     let empty_flag = AtomicBool::new(false);
