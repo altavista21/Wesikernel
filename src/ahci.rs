@@ -1278,16 +1278,21 @@ pub fn initialize_sata_device(
 
     let initialization = (|| {
         let dma = prepare_dma_resources(registers, port)?;
-        crate::vtd::stage_requester_dma_pages(
-            controller.pci_address,
-            [
-                (dma.command_list_physical, true, true),
-                (dma.received_fis_physical, false, true),
-                (dma.command_table_physical, true, false),
-                (dma.data_buffer_physical, true, true),
-            ],
-        )
-        .map_err(AhciError::Vtd)?;
+        for (physical, readable, writable) in [
+            (dma.command_list_physical, true, true),
+            (dma.received_fis_physical, false, true),
+            (dma.command_table_physical, true, false),
+            (dma.data_buffer_physical, true, true),
+        ] {
+            crate::vtd::map_dma_page_for_requester(
+                controller.pci_address,
+                physical,
+                physical,
+                readable,
+                writable,
+            )
+            .map_err(AhciError::Vtd)?;
+        }
         write_mmio_register(window, port_base, dma.command_list_physical as u32)?;
         write_mmio_register(
             window,
