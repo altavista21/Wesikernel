@@ -4505,6 +4505,39 @@ fn validate_context_or_iotlb_or_wait(descriptor: QiDescriptor) -> Result<(), Vtd
 /// multi-unit activation. PCI bus mastering must remain disabled throughout.
 /// A unit that does not acknowledge TES clear remains marked active and all
 /// associated DMA/table frames must remain pinned.
+fn wait_for_translation_disable(
+    mut request_disable: impl FnMut(),
+    mut read_status: impl FnMut() -> u32,
+    timeout_iterations: usize,
+) -> bool {
+    const GSTS_TES: u32 = 1 << 31;
+    request_disable();
+    for _ in 0..timeout_iterations {
+        if read_status() & GSTS_TES == 0 {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
+    false
+}
+
+/// Exercises delayed acknowledgement, immediate acknowledgement, and a stuck unit.
+fn translation_rollback_self_check() -> bool {
+    let mut reads = 0_usize;
+    let mut requested = false;
+    let delayed = wait_for_translation_disable(
+        || requested = true,
+        || {
+            reads += 1;
+            if reads < 3 { 1 << 31 } else { 0 }
+        },
+        4,
+    );
+    let immediate = wait_for_translation_disable(|| {}, || 0, 1);
+    let stuck = wait_for_translation_disable(|| {}, || 1 << 31, 3);
+    requested && delayed && reads == 3 && immediate && !stuck
+}
+
 fn rollback_translation_activation() {
     const GSTS_TES: u32 = 1 << 31;
     const GCMD_TE: u32 = 1 << 31;
@@ -4519,17 +4552,14 @@ fn rollback_translation_activation() {
         // Clear TE on every discovered unit, including the unit whose TE
         // acknowledgement timed out. It may have accepted the write late.
 
-        let command = read_u32(register_base + REGISTER_GLOBAL_COMMAND);
-        write_u32(register_base + REGISTER_GLOBAL_COMMAND, command & !GCMD_TE);
-
-        let mut disabled = false;
-        for _ in 0..ROLLBACK_TIMEOUT_ITERATIONS {
-            if read_u32(register_base + REGISTER_GLOBAL_STATUS) & GSTS_TES == 0 {
-                disabled = true;
-                break;
-            }
-            core::hint::spin_loop();
-        }
+        let disabled = wait_for_translation_disable(
+            || {
+                let command = read_u32(register_base + REGISTER_GLOBAL_COMMAND);
+                write_u32(register_base + REGISTER_GLOBAL_COMMAND, command & !GCMD_TE);
+            },
+            || read_u32(register_base + REGISTER_GLOBAL_STATUS),
+            ROLLBACK_TIMEOUT_ITERATIONS,
+        );
 
         if disabled {
             VTD_TRANSLATION_ACTIVE[unit_index].store(false, Ordering::Release);
@@ -4816,6 +4846,9 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
 }
 
 pub fn self_check() -> bool {
+    if !translation_rollback_self_check() {
+        return false;
+    }
     if !dma_mapping_registry_self_check() {
         return false;
     }
