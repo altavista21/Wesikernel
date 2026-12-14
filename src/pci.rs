@@ -226,11 +226,10 @@ pub fn disable_bus_mastering(address: PciAddress) -> Result<u16, PciConfigError>
     Ok(verified)
 }
 
-/// Clears and verifies Bus Master Enable on every discovered PCI function.
-///
-/// This boot-handoff operation is called before any kernel device driver starts.
-/// It must not be used after drivers have begun issuing device I/O.
-pub fn disable_all_bus_mastering_before_drivers() -> Result<usize, PciConfigError> {
+/// Clears and verifies Bus Master Enable on every discovered PCI endpoint.
+/// PCI-to-PCI bridges retain forwarding enabled for downstream traffic.
+/// Call only during boot handoff before any kernel device driver starts.
+pub fn disable_endpoint_bus_mastering_before_drivers() -> Result<usize, PciConfigError> {
     let mut disabled = 0_usize;
 
     for bus in 0..MAX_BUS {
