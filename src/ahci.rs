@@ -1022,12 +1022,9 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
     wait_register(window, port_base + 0x38, u32::MAX, 0).map_err(|_| AhciError::PortBusy)?;
     wait_register(window, port_base + 0x34, u32::MAX, 0).map_err(|_| AhciError::PortBusy)?;
 
-    let task_file = wait_task_file_ready(window, port_base + 0x20)?;
-    if task_file & 1 != 0 {
-        return Err(AhciError::DeviceError);
-    }
-
-    // PxIS and PxSERR are write-one-to-clear status registers.
+    // PxIS and PxSERR are write-one-to-clear status registers. Re-enable
+    // FIS reception before trusting PxTFD: otherwise the task-file status
+    // may still contain the pre-COMRESET device state.
     write_mmio_register(window, port_base + 0x10, u32::MAX)?;
     write_mmio_register(window, port_base + 0x30, u32::MAX)?;
 
@@ -1035,6 +1032,11 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
     write_mmio_register(window, port_base + 0x18, command | (1 << 4))?;
     wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)
         .map_err(|_| AhciError::StartFisReceiveTimeout)?;
+
+    let task_file = wait_task_file_ready(window, port_base + 0x20)?;
+    if task_file & 1 != 0 {
+        return Err(AhciError::DeviceError);
+    }
 
     let command = read_mmio_register(window, port_base + 0x18)?;
     write_mmio_register(window, port_base + 0x18, command | 1)?;
