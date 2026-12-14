@@ -145,8 +145,8 @@ fn parse_program_header(
     let segment_type = read_u32(bytes, offset)?;
     if segment_type != ELF_PT_LOAD {
         return match segment_type {
-            ELF_PT_NULL | ELF_PT_NOTE | ELF_PT_PHDR | ELF_PT_GNU_EH_FRAME
-            | ELF_PT_GNU_RELRO | ELF_PT_GNU_PROPERTY => Ok(None),
+            ELF_PT_NULL | ELF_PT_NOTE | ELF_PT_PHDR | ELF_PT_GNU_EH_FRAME | ELF_PT_GNU_RELRO
+            | ELF_PT_GNU_PROPERTY => Ok(None),
             ELF_PT_GNU_STACK => {
                 let flags = read_u32(bytes, offset + 4)?;
                 if flags & ELF_PF_X != 0 {
