@@ -952,6 +952,38 @@ fn stop_port_engine(window: &AhciRegisterWindow, port_base: u64) -> Result<(), A
 ///
 /// DMA memory is not reused unless the command and active masks are clear,
 /// and both command-engine running bits have been observed clear.
+/// Restarts an idle command engine without resetting the SATA device link.
+/// DMA memory is reused only after CI/SACT are empty and CR/FR are clear.
+fn restart_idle_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), AhciError> {
+    let port_base = port_register_base(port)?;
+    stop_port_engine(window, port_base)?;
+
+    if read_mmio_register(window, port_base + 0x38)? != 0
+        || read_mmio_register(window, port_base + 0x34)? != 0
+    {
+        return Err(AhciError::PortBusy);
+    }
+
+    let sata_status = read_mmio_register(window, port_base + 0x28)?;
+    if sata_status & 0x0f != 3 || (sata_status >> 8) & 0x0f != 1 {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+
+    write_mmio_register(window, port_base + 0x10, u32::MAX)?;
+    write_mmio_register(window, port_base + 0x30, u32::MAX)?;
+
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command | (1 << 4))?;
+    wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)
+        .map_err(|_| AhciError::StartFisReceiveTimeout)?;
+
+    let command = read_mmio_register(window, port_base + 0x18)?;
+    write_mmio_register(window, port_base + 0x18, command | 1)?;
+    wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)
+        .map_err(|_| AhciError::StartCommandEngineTimeout)?;
+    Ok(())
+}
+
 fn stop_port_engine_for_recovery(
     window: &AhciRegisterWindow,
     port_base: u64,
@@ -1348,10 +1380,10 @@ fn quarantine_failed_initialization(
     let _ = pci::disable_bus_mastering(requester);
 }
 
-/// Exercises the real COMRESET recovery path on the isolated QEMU test disk.
+/// Exercises an idle command-engine stop/start on the isolated QEMU test disk.
 ///
-/// This validates reset sequencing, CI/SACT drain checks, and command-engine
-/// restart without issuing an invalid ATA command that could remain outstanding.
+/// This does not simulate an in-flight timeout or claim to validate COMRESET;
+/// those recovery paths remain fail-closed and require device-model/hardware tests.
 pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
     if !device.is_qemu_test_disk || device.serial != *b"WESIKERNEL-TEST-DISK" {
         return Err(AhciError::UnsupportedDmaDevice);
@@ -1377,9 +1409,8 @@ pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), 
     };
 
     AHCI_IO_READY[port_index].store(false, Ordering::Release);
-    match recover_port_engine(&window, device.port) {
+    match restart_idle_port_engine(&window, device.port) {
         Ok(()) => {
-            AHCI_DMA_STATE[port_index].store(AHCI_DMA_STATE_READY, Ordering::Release);
             AHCI_IO_READY[port_index].store(true, Ordering::Release);
             Ok(())
         }
