@@ -226,6 +226,86 @@ pub fn disable_bus_mastering(address: PciAddress) -> Result<u16, PciConfigError>
     Ok(verified)
 }
 
+/// Clears and verifies Bus Master Enable on every discovered PCI function.
+///
+/// This boot-handoff operation is called before any kernel device driver starts.
+/// It must not be used after drivers have begun issuing device I/O.
+pub fn disable_all_bus_mastering_before_drivers() -> Result<usize, PciConfigError> {
+    let mut disabled = 0_usize;
+
+    for bus in 0..MAX_BUS {
+        for device in 0..MAX_DEVICE {
+            let address = PciAddress {
+                bus: bus as u8,
+                device,
+                function: 0,
+            };
+            let identity = match read_config(address, 0) {
+                Some(value) if value as u16 != u16::MAX => value,
+                _ => continue,
+            };
+            let header = read_config(address, 0x0c).ok_or(PciConfigError::ReadFailed)?;
+            let function_count = if (header >> 16) as u8 & 0x80 != 0 {
+                MAX_FUNCTION
+            } else {
+                1
+            };
+
+            for function in 0..function_count {
+                let function_address = PciAddress { function, ..address };
+                if function != 0 {
+                    match read_config(function_address, 0) {
+                        Some(value) if value as u16 != u16::MAX => {}
+                        _ => continue,
+                    }
+                } else if identity as u16 == u16::MAX {
+                    continue;
+                }
+
+                let command =
+                    read_config(function_address, 0x04).ok_or(PciConfigError::ReadFailed)? as u16;
+                if command & (1 << 2) != 0 {
+                    disable_bus_mastering(function_address)?;
+                    disabled = disabled.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    // Re-scan the command bits. A single unverified requester blocks VT-d activation.
+    for bus in 0..MAX_BUS {
+        for device in 0..MAX_DEVICE {
+            let address = PciAddress {
+                bus: bus as u8,
+                device,
+                function: 0,
+            };
+            if !matches!(read_config(address, 0), Some(value) if value as u16 != u16::MAX) {
+                continue;
+            }
+            let header = read_config(address, 0x0c).ok_or(PciConfigError::ReadFailed)?;
+            let function_count = if (header >> 16) as u8 & 0x80 != 0 {
+                MAX_FUNCTION
+            } else {
+                1
+            };
+            for function in 0..function_count {
+                let function_address = PciAddress { function, ..address };
+                if !matches!(read_config(function_address, 0), Some(value) if value as u16 != u16::MAX) {
+                    continue;
+                }
+                let command =
+                    read_config(function_address, 0x04).ok_or(PciConfigError::ReadFailed)? as u16;
+                if command & (1 << 2) != 0 {
+                    return Err(PciConfigError::WriteFailed);
+                }
+            }
+        }
+    }
+
+    Ok(disabled)
+}
+
 /// Enumerates all functions on buses 0 through 255 and reports each present device.
 pub fn scan(mut visit: impl FnMut(PciDevice)) -> PciSummary {
     let mut summary = PciSummary::default();
