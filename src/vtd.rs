@@ -1061,7 +1061,11 @@ fn recover_qi_unit(register_base: u64) -> Result<(), VtdError> {
 /// Submits a domain-scoped IOTLB invalidation and waits for the hardware fence.
 /// The caller must keep the domain's device context non-present or quiesce the
 /// device before using this as part of an unmap/reclamation sequence.
-fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result<(), VtdError> {
+fn submit_domain_iotlb_invalidation(
+    unit_index: usize,
+    domain_id: u16,
+    invalidate_context: bool,
+) -> Result<(), VtdError> {
     const GSTS_QI_ENABLE_STATUS: u32 = 1 << 26;
     const FSTS_QI_ERROR: u32 = (1 << 4) | (1 << 6);
     const SUBMISSION_TIMEOUT_ITERATIONS: usize = 100_000;
@@ -1149,14 +1153,19 @@ fn submit_domain_iotlb_invalidation(unit_index: usize, domain_id: u16) -> Result
         completion_data,
         host_address_width.min(52),
     )?;
-    let descriptors = [context, iotlb, wait];
+    let descriptors = if invalidate_context {
+        [context, iotlb, wait]
+    } else {
+        [iotlb, wait, [0; 2]]
+    };
+    let descriptor_count = if invalidate_context { 3 } else { 2 };
     let staged = enqueue_qi_batch(
         &mut cursor,
-        &descriptors,
+        &descriptors[..descriptor_count],
         |slot, descriptor| stage_qi_descriptor(queue_physical, slot, descriptor),
         |slot| clear_qi_descriptor(queue_physical, slot),
     )?;
-    if staged != descriptors.len() {
+    if staged != descriptor_count {
         return Err(VtdError::InvalidQiDescriptor);
     }
     if !coherent {
@@ -2284,7 +2293,7 @@ pub fn stage_dma_page_mapping(
             return Err(error);
         }
     }
-    if let Err(error) = submit_domain_iotlb_invalidation(unit_index, domain_id) {
+    if let Err(error) = submit_domain_iotlb_invalidation(unit_index, domain_id, true) {
         rollback_unpublished_dma_mapping(unit_index, leaf, registry_slot)?;
         return Err(error);
     }
@@ -2388,7 +2397,7 @@ pub fn map_dma_page_after_quiesce(
     }
     // A failed fence leaves the page pinned and registered. Never roll back or
     // free memory while the hardware may retain a translation.
-    submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+    submit_domain_iotlb_invalidation(unit_index, domain_id, false)?;
     if !token.is_still_quiesced() {
         return Err(VtdError::DmaDomainUnavailable);
     }
@@ -2482,7 +2491,7 @@ pub fn map_dma_page_for_requester(
     if !VTD_UNIT_COHERENT[unit_index].load(Ordering::Acquire) {
         flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
     }
-    submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+    submit_domain_iotlb_invalidation(unit_index, domain_id, false)?;
     Ok(())
 }
 /// Removes a newly staged mapping when the requester context is still non-present
@@ -2778,7 +2787,7 @@ fn revoke_requester_context_locked(
             flush_cache_range(low_entry as u64, core::mem::size_of::<u64>())?;
         }
     }
-    submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+    submit_domain_iotlb_invalidation(unit_index, domain_id, true)?;
     if !token.is_still_quiesced() {
         return Err(VtdError::DmaDomainUnavailable);
     }
@@ -2864,7 +2873,7 @@ fn remove_staged_dma_page_mapping_inner(
         flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
     }
     if VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire) {
-        submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+        submit_domain_iotlb_invalidation(unit_index, domain_id, false)?;
     } else if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
         return Err(VtdError::DmaDomainUnavailable);
     }
@@ -4704,7 +4713,7 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
             }
             let domain_id =
                 u16::try_from(domain_index + 1).map_err(|_| VtdError::DomainRegistryFull)?;
-            submit_domain_iotlb_invalidation(unit_index, domain_id)?;
+            submit_domain_iotlb_invalidation(unit_index, domain_id, true)?;
         }
     }
 
