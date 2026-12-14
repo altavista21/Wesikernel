@@ -71,6 +71,7 @@ struct DeviceRecord {
     class: AtomicU64,
     interrupt: AtomicU64,
     block_device_id: AtomicU64,
+    block_request_locked: AtomicBool,
 }
 
 impl DeviceRecord {
@@ -82,6 +83,45 @@ impl DeviceRecord {
             class: AtomicU64::new(0),
             interrupt: AtomicU64::new(0),
             block_device_id: AtomicU64::new(0),
+            block_request_locked: AtomicBool::new(false),
+        }
+    }
+}
+
+struct BlockRequestGuard<'a> {
+    lock: &'a AtomicBool,
+    restore_interrupts: bool,
+}
+
+impl<'a> BlockRequestGuard<'a> {
+    fn acquire(lock: &'a AtomicBool) -> Self {
+        let flags: u64;
+        // SAFETY: Preserve IF and prevent local interrupt re-entry while this
+        // device's synchronous block request is using its hardware backend.
+        unsafe {
+            asm!("pushfq", "pop {}", "cli", out(reg) flags);
+        }
+        while lock
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Self {
+            lock,
+            restore_interrupts: flags & (1 << 9) != 0,
+        }
+    }
+}
+
+impl Drop for BlockRequestGuard<'_> {
+    fn drop(&mut self) {
+        self.lock.store(false, Ordering::Release);
+        if self.restore_interrupts {
+            // SAFETY: Release the per-device lock before restoring the caller's IF.
+            unsafe {
+                asm!("sti", options(nomem, nostack));
+            }
         }
     }
 }
@@ -302,6 +342,9 @@ pub fn dispatch_block_request(
     }
     let block_device_id =
         usize::try_from(encoded_block_id - 1).map_err(|_| BrokerError::InvalidDevice)?;
+    // AHCI command lists and controller port state are shared hardware
+    // resources. Serialize requests per PCI function across Ring 3 callers.
+    let _request_guard = BlockRequestGuard::acquire(&record.block_request_locked);
     let info = crate::block::info(block_device_id).map_err(BrokerError::Block)?;
 
     match operation {
@@ -457,6 +500,11 @@ pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
     capability::revoke(owner, handle).map_err(BrokerError::Capability)?;
     if query_device(owner, handle) != Err(BrokerError::Capability(CapabilityError::InvalidHandle)) {
         return Err(BrokerError::SelfCheckRevocation);
+    }
+    if !block_request_lock_self_check() {
+        return Err(BrokerError::SelfCheckProtocol(
+            crate::driver_protocol::DriverProtocolError::InvalidRequest,
+        ));
     }
     if !crate::dma_policy::self_check() {
         return Err(BrokerError::SelfCheckDmaPolicy);
