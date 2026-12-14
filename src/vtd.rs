@@ -4539,7 +4539,6 @@ fn translation_rollback_self_check() -> bool {
 }
 
 fn rollback_translation_activation() {
-    const GSTS_TES: u32 = 1 << 31;
     const GCMD_TE: u32 = 1 << 31;
     const ROLLBACK_TIMEOUT_ITERATIONS: usize = 1_000_000;
 
