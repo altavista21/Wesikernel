@@ -12,7 +12,14 @@ const MAX_PROGRAM_HEADERS: usize = 16;
 const MAX_IMAGE_PAGES: usize = 128;
 const PAGE_SIZE: u64 = 4096;
 const PAGE_MASK: u64 = PAGE_SIZE - 1;
+const ELF_PT_NULL: u32 = 0;
 const ELF_PT_LOAD: u32 = 1;
+const ELF_PT_NOTE: u32 = 4;
+const ELF_PT_PHDR: u32 = 6;
+const ELF_PT_GNU_EH_FRAME: u32 = 0x6474_e550;
+const ELF_PT_GNU_STACK: u32 = 0x6474_e551;
+const ELF_PT_GNU_RELRO: u32 = 0x6474_e552;
+const ELF_PT_GNU_PROPERTY: u32 = 0x6474_e553;
 const ELF_PF_X: u32 = 1;
 const ELF_PF_W: u32 = 2;
 const ELF_PF_R: u32 = 4;
@@ -131,9 +138,25 @@ fn parse_header(bytes: &[u8]) -> Result<(u64, u64, u16), UserElfError> {
     Ok((entry, program_offset, program_count))
 }
 
-fn parse_program_header(bytes: &[u8], offset: usize) -> Result<ProgramHeader, UserElfError> {
-    if read_u32(bytes, offset)? != ELF_PT_LOAD {
-        return Err(UserElfError::UnsupportedSegment);
+fn parse_program_header(
+    bytes: &[u8],
+    offset: usize,
+) -> Result<Option<ProgramHeader>, UserElfError> {
+    let segment_type = read_u32(bytes, offset)?;
+    if segment_type != ELF_PT_LOAD {
+        return match segment_type {
+            ELF_PT_NULL | ELF_PT_NOTE | ELF_PT_PHDR | ELF_PT_GNU_EH_FRAME
+            | ELF_PT_GNU_RELRO | ELF_PT_GNU_PROPERTY => Ok(None),
+            ELF_PT_GNU_STACK => {
+                let flags = read_u32(bytes, offset + 4)?;
+                if flags & ELF_PF_X != 0 {
+                    Err(UserElfError::WritableExecutableSegment)
+                } else {
+                    Ok(None)
+                }
+            }
+            _ => Err(UserElfError::UnsupportedSegment),
+        };
     }
     let flags = read_u32(bytes, offset + 4)?;
     let header = ProgramHeader {
@@ -172,7 +195,7 @@ fn parse_program_header(bytes: &[u8], offset: usize) -> Result<ProgramHeader, Us
         .virtual_address
         .checked_add(header.memory_size)
         .ok_or(UserElfError::UserAddressRange)?;
-    Ok(header)
+    Ok(Some(header))
 }
 
 fn validate_image(bytes: &[u8]) -> Result<(u64, u64, u16), UserElfError> {
@@ -187,7 +210,9 @@ fn validate_image(bytes: &[u8]) -> Result<(u64, u64, u16), UserElfError> {
             .checked_add(u64::from(index) * PROGRAM_HEADER_SIZE as u64)
             .and_then(|value| usize::try_from(value).ok())
             .ok_or(UserElfError::InvalidHeader)?;
-        let segment = parse_program_header(bytes, header_offset)?;
+        let Some(segment) = parse_program_header(bytes, header_offset)? else {
+            continue;
+        };
         let segment_end = segment
             .virtual_address
             .checked_add(segment.memory_size)
@@ -205,6 +230,27 @@ fn validate_image(bytes: &[u8]) -> Result<(u64, u64, u16), UserElfError> {
             & !PAGE_MASK;
         let pages = usize::try_from((last_page - first_page) / PAGE_SIZE)
             .map_err(|_| UserElfError::ImageTooLarge)?;
+        for previous_index in 0..index {
+            let previous_offset = program_offset
+                .checked_add(u64::from(previous_index) * PROGRAM_HEADER_SIZE as u64)
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or(UserElfError::InvalidHeader)?;
+            let Some(previous) = parse_program_header(bytes, previous_offset)? else {
+                continue;
+            };
+            let previous_end = previous
+                .virtual_address
+                .checked_add(previous.memory_size)
+                .ok_or(UserElfError::UserAddressRange)?;
+            let previous_first_page = previous.virtual_address & !PAGE_MASK;
+            let previous_last_page = previous_end
+                .checked_add(PAGE_MASK)
+                .ok_or(UserElfError::UserAddressRange)?
+                & !PAGE_MASK;
+            if first_page < previous_last_page && previous_first_page < last_page {
+                return Err(UserElfError::MappingConflict);
+            }
+        }
         total_pages = total_pages
             .checked_add(pages)
             .ok_or(UserElfError::ImageTooLarge)?;
@@ -261,7 +307,8 @@ pub unsafe fn load(
             .and_then(|value| usize::try_from(value).ok())
             .ok_or(UserElfError::InvalidHeader)?;
         let segment = match parse_program_header(bytes, header_offset) {
-            Ok(value) => value,
+            Ok(Some(value)) => value,
+            Ok(None) => continue,
             Err(error) => {
                 rollback_mappings(address_space, &virtual_pages, &physical_pages, mapped)?;
                 return Err(error);
@@ -399,8 +446,26 @@ pub fn self_check() -> Result<(), UserElfError> {
     if parse_header(&image).is_err() {
         return Err(UserElfError::InvalidHeader);
     }
-    if parse_program_header(&image, 64).is_err() {
+    if parse_program_header(&image, 64) != Ok(Some(ProgramHeader {
+        flags: ELF_PF_R | ELF_PF_X,
+        offset: 120,
+        virtual_address: 0x400000,
+        file_size: 0,
+        memory_size: 1,
+        alignment: 1,
+    })) {
         return Err(UserElfError::InvalidProgramHeader);
+    }
+
+    // A conventional non-executable GNU stack descriptor must be accepted.
+    let mut with_stack = [0_u8; 176];
+    with_stack[..120].copy_from_slice(&image);
+    with_stack[56..58].copy_from_slice(&2_u16.to_le_bytes());
+    with_stack[120..124].copy_from_slice(&ELF_PT_GNU_STACK.to_le_bytes());
+    with_stack[124..128].copy_from_slice(&(ELF_PF_R | ELF_PF_W).to_le_bytes());
+    with_stack[168..176].copy_from_slice(&16_u64.to_le_bytes());
+    if parse_program_header(&with_stack, 120)? .is_some() {
+        return Err(UserElfError::UnsupportedSegment);
     }
 
     let mut invalid = image;
