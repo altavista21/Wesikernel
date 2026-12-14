@@ -265,6 +265,12 @@ pub fn disable_all_bus_mastering_before_drivers() -> Result<usize, PciConfigErro
                     continue;
                 }
 
+                let class = read_config(function_address, 0x08)
+                    .ok_or(PciConfigError::ReadFailed)?;
+                let is_pci_bridge = (class >> 24) as u8 == 0x06 && (class >> 16) as u8 == 0x04;
+                if is_pci_bridge {
+                    continue;
+                }
                 let command =
                     read_config(function_address, 0x04).ok_or(PciConfigError::ReadFailed)? as u16;
                 if command & (1 << 2) != 0 {
@@ -301,6 +307,12 @@ pub fn disable_all_bus_mastering_before_drivers() -> Result<usize, PciConfigErro
                     read_config(function_address, 0),
                     Some(value) if value as u16 != u16::MAX
                 ) {
+                    continue;
+                }
+                let class = read_config(function_address, 0x08)
+                    .ok_or(PciConfigError::ReadFailed)?;
+                let is_pci_bridge = (class >> 24) as u8 == 0x06 && (class >> 16) as u8 == 0x04;
+                if is_pci_bridge {
                     continue;
                 }
                 let command =
