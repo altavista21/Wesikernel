@@ -4481,10 +4481,7 @@ fn rollback_translation_activation() {
         // acknowledgement timed out. It may have accepted the write late.
 
         let command = read_u32(register_base + REGISTER_GLOBAL_COMMAND);
-        write_u32(
-            register_base + REGISTER_GLOBAL_COMMAND,
-            command & !GCMD_TE,
-        );
+        write_u32(register_base + REGISTER_GLOBAL_COMMAND, command & !GCMD_TE);
 
         let mut disabled = false;
         for _ in 0..ROLLBACK_TIMEOUT_ITERATIONS {
