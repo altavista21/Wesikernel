@@ -181,6 +181,7 @@ required_markers=(
     "[OK] AHCI multi-disk:"
     "[OK] AHCI block read: LBA 0"
     "[OK] AHCI multi-sector block I/O: LBA"
+    "[OK] AHCI recovery fault injection: all 14 recovery boundaries fail closed and stop subsequent stages"
     "[OK] AHCI DMA failure containment: READY/PREPARING slots quarantined and EMPTY slots preserved"
     "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified"
     "[OK] AHCI quiescence token verified; requester DMA mappings fenced and 8 pinned pages retired"
