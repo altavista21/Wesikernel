@@ -411,7 +411,10 @@ pub fn self_check() -> Result<(), UserElfError> {
 
     invalid = image;
     invalid[68..72].copy_from_slice(&(ELF_PF_R | ELF_PF_W | ELF_PF_X).to_le_bytes());
-    if parse_program_header(&invalid, 64) != Err(UserElfError::WritableExecutableSegment) {
+    if !matches!(
+        parse_program_header(&invalid, 64),
+        Err(UserElfError::WritableExecutableSegment)
+    ) {
         return Err(UserElfError::WritableExecutableSegment);
     }
 
