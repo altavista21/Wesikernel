@@ -308,8 +308,8 @@ pub fn disable_endpoint_bus_mastering_before_drivers() -> Result<usize, PciConfi
                 ) {
                     continue;
                 }
-                let class = read_config(function_address, 0x08)
-                    .ok_or(PciConfigError::ReadFailed)?;
+                let class =
+                    read_config(function_address, 0x08).ok_or(PciConfigError::ReadFailed)?;
                 let is_pci_bridge = (class >> 24) as u8 == 0x06 && (class >> 16) as u8 == 0x04;
                 if is_pci_bridge {
                     continue;
