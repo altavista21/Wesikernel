@@ -23,6 +23,7 @@ const PAGE_MASK: u64 = PAGE_SIZE - 1;
 const AHCI_MMIO_VIRTUAL_BASE: u64 = 0xffff_fe00_0002_0000;
 
 static AHCI_MMIO_PHYSICAL_BASE: AtomicU64 = AtomicU64::new(0);
+static AHCI_CONTROLLER_BDF: AtomicU64 = AtomicU64::new(0);
 static AHCI_QEMU_TEST_CONTROLLER_BDF: AtomicU64 = AtomicU64::new(0);
 static AHCI_QEMU_TEST_QUIESCE_PENDING: AtomicBool = AtomicBool::new(false);
 
@@ -388,6 +389,58 @@ static AHCI_IO_LOCK: [AtomicBool; MAX_AHCI_PORTS] =
 static AHCI_BLOCK_DEVICE_REGISTERED: [AtomicBool; MAX_AHCI_PORTS] =
     [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
 const AHCI_COMMAND_TIMEOUT: usize = 10_000_000;
+
+fn quarantine_dma_slot(state: &AtomicU8, io_ready: &AtomicBool) {
+    io_ready.store(false, Ordering::Release);
+    if state.load(Ordering::Acquire) != AHCI_DMA_STATE_EMPTY {
+        state.store(AHCI_DMA_STATE_QUARANTINED, Ordering::Release);
+    }
+}
+
+/// Fail closed for every port on the single currently mapped AHCI controller.
+/// DMA frames are deliberately retained; disabling BME is best-effort and
+/// never treated as proof that outstanding transactions have drained.
+fn quarantine_controller_dma_after_recovery_failure() {
+    for index in 0..MAX_AHCI_PORTS {
+        quarantine_dma_slot(&AHCI_DMA_STATE[index], &AHCI_IO_READY[index]);
+    }
+
+    let packed = AHCI_CONTROLLER_BDF.load(Ordering::Acquire);
+    if packed == 0 {
+        return;
+    }
+    let requester = pci::PciAddress {
+        bus: (packed >> 16) as u8,
+        device: (packed >> 8) as u8,
+        function: packed as u8,
+    };
+    let _ = pci::disable_bus_mastering(requester);
+}
+
+/// Exercises the failure-state transition without touching live controller
+/// state. A quarantined or preparing slot must never become reusable.
+pub fn dma_recovery_quarantine_self_check() -> bool {
+    let ready_state = AtomicU8::new(AHCI_DMA_STATE_READY);
+    let ready_flag = AtomicBool::new(true);
+    quarantine_dma_slot(&ready_state, &ready_flag);
+    let ready_quarantined = ready_state.load(Ordering::Acquire) == AHCI_DMA_STATE_QUARANTINED
+        && !ready_flag.load(Ordering::Acquire);
+
+    let preparing_state = AtomicU8::new(AHCI_DMA_STATE_PREPARING);
+    let preparing_flag = AtomicBool::new(true);
+    quarantine_dma_slot(&preparing_state, &preparing_flag);
+    let preparing_quarantined =
+        preparing_state.load(Ordering::Acquire) == AHCI_DMA_STATE_QUARANTINED
+            && !preparing_flag.load(Ordering::Acquire);
+
+    let empty_state = AtomicU8::new(AHCI_DMA_STATE_EMPTY);
+    let empty_flag = AtomicBool::new(false);
+    quarantine_dma_slot(&empty_state, &empty_flag);
+    let empty_unchanged = empty_state.load(Ordering::Acquire) == AHCI_DMA_STATE_EMPTY
+        && !empty_flag.load(Ordering::Acquire);
+
+    ready_quarantined && preparing_quarantined && empty_unchanged
+}
 const AHCI_MAX_TRANSFER_BYTES: usize = AHCI_DMA_PAGE_SIZE as usize;
 
 #[repr(C)]
@@ -1209,6 +1262,10 @@ pub fn initialize_sata_device(
     }
 
     let _guard = acquire_io_lock(port_index);
+    let packed_controller = (u64::from(controller.pci_address.bus) << 16)
+        | (u64::from(controller.pci_address.device) << 8)
+        | u64::from(controller.pci_address.function);
+    AHCI_CONTROLLER_BDF.store(packed_controller, Ordering::Release);
     let port_base = port_register_base(port.port)?;
     let sata_status = read_mmio_register(window, port_base + 0x28)?;
     if sata_status & 0x0f != 3 || (sata_status >> 8) & 0x0f != 1 {
@@ -1354,12 +1411,16 @@ pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), 
     };
 
     AHCI_IO_READY[port_index].store(false, Ordering::Release);
-    match restart_idle_port_engine(&window, device.port) {
+    match recover_port_engine(&window, device.port) {
         Ok(()) => {
+            AHCI_DMA_STATE[port_index].store(AHCI_DMA_STATE_READY, Ordering::Release);
             AHCI_IO_READY[port_index].store(true, Ordering::Release);
             Ok(())
         }
-        Err(error) => Err(error),
+        Err(error) => {
+            quarantine_controller_dma_after_recovery_failure();
+            Err(error)
+        }
     }
 }
 
@@ -1428,11 +1489,14 @@ fn transfer_block(
         .is_err()
         {
             // Block new I/O while recovery proves that DMA has stopped.
-            AHCI_IO_READY[port_index].store(false, Ordering::Release);
+            quarantine_dma_slot(&AHCI_DMA_STATE[port_index], &AHCI_IO_READY[port_index]);
             if recover_port_engine(&window, port as u8).is_err() {
-                // Never reuse this port's DMA slot if the engine cannot be proven idle.
+                // A failed reset quarantines every port and keeps every DMA
+                // frame pinned. BME disable is best-effort, never a free fence.
+                quarantine_controller_dma_after_recovery_failure();
                 return Err(crate::block::BlockError::IoFailure);
             }
+            AHCI_DMA_STATE[port_index].store(AHCI_DMA_STATE_READY, Ordering::Release);
             AHCI_IO_READY[port_index].store(true, Ordering::Release);
             return Err(crate::block::BlockError::IoFailure);
         }
