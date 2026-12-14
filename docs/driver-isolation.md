@@ -68,9 +68,9 @@ The broker registers bounded PCI identity records, binds initialized AHCI block 
   - [ ] Non-empty RMRR mapping validated on physical firmware; current QEMU reports zero RMRR pages.
   - [ ] Complete requester inventory/domain assignment, including unresolved PCI functions and all applicable DRHD include-all coverage.
   - [x] Present-context activation with context-cache invalidation and safe publication ordering after global PCI quiescence.
-  - [x] Global VT-d translation enablement (TES) with bounded completion checks after global PCI quiescence. Multi-unit partial-activation rollback remains a separate recovery gap.
+  - [x] Global VT-d translation enablement (TES) with bounded completion checks after global PCI quiescence, plus best-effort rollback across all units after a partial TE acknowledgement failure. A unit that cannot confirm TES clear remains marked active/unknown; DMA and translation-table frames stay pinned and PCI bus mastering must remain disabled.
   - [x] Quiesce-token-gated AHCI DMA teardown: revalidate BME/CI/SACT/CR/FR, revoke the active requester context, clear each registered DMA leaf, complete domain IOTLB invalidation, then unpin/free the corresponding pages. Any failed proof, invalidation, or PMM operation leaves the affected port quarantined and its remaining frames allocated. QEMU exercises the integrated path; non-QEMU controller teardown and physical hardware failure cases remain unvalidated.
-  - [ ] Injected in-flight command timeout, stuck CI/SACT, reset failure, and rollback tests on hardware or a faithful AHCI device model; current QEMU validates idle engine stop/start and software quarantine transitions only.
+  - [ ] Injected in-flight command timeout, stuck CI/SACT, reset failure, and multi-unit VT-d rollback fault-injection tests on hardware or a faithful device model; current QEMU validates idle engine stop/start, software quarantine transitions, and normal VT-d activation only.
 
   The checked items above describe software implementation and QEMU coverage only; they do not prove hardware DMA isolation. PCI bus mastering remains disabled after TES activation. User DMA must remain denied until every unchecked safety gate is implemented and validated.
 
