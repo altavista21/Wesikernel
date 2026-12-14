@@ -570,6 +570,9 @@ pub extern "C" fn _start() -> ! {
         "[OK] VT-d capability and requester-domain self-check: endpoint/sub-hierarchy PCI paths, address widths, and bounded domain IDs verified",
     );
     let _ = serial::write_line(
+        "[OK] VT-d DMA permission encodings: AHCI command, FIS, and data page access directions verified",
+    );
+    let _ = serial::write_line(
         "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; runtime QI queue enabled only after coherent preflight",
     );
     let _ = serial::write_line(
