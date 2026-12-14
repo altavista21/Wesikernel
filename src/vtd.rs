@@ -4784,10 +4784,7 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
         core::sync::atomic::fence(Ordering::SeqCst);
         // Request QI and translation together so queued invalidation
         // remains enabled across the transition to translated DMA.
-        write_u32(
-            register_base + REGISTER_GLOBAL_COMMAND,
-            GCMD_TE | GCMD_QIE,
-        );
+        write_u32(register_base + REGISTER_GLOBAL_COMMAND, GCMD_TE | GCMD_QIE);
         let mut enabled = false;
         for _ in 0..ACTIVATION_TIMEOUT_ITERATIONS {
             let status = read_u32(register_base + REGISTER_GLOBAL_STATUS);
