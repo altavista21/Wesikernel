@@ -1004,50 +1004,142 @@ fn stop_port_engine_for_recovery(
     Ok(())
 }
 
-fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), AhciError> {
-    let port_base = port_register_base(port)?;
-    stop_port_engine_for_recovery(window, port_base)?;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AhciRecoveryStep {
+    StopEngines,
+    AssertComreset,
+    ReleaseComreset,
+    WaitLinkDetect,
+    WaitLinkActive,
+    DrainCommandIssue,
+    DrainSataActive,
+    ClearStatus,
+    StartFisReceive,
+    WaitFisReceive,
+    CheckTaskFileBeforeCommand,
+    StartCommandEngine,
+    WaitCommandEngine,
+    CheckTaskFileAfterCommand,
+}
 
-    // COMRESET is the recovery boundary for a command that did not retire
-    // normally. Never reuse its DMA buffers until the HBA clears both masks.
-    let sata_control = read_mmio_register(window, port_base + 0x2c)?;
-    write_mmio_register(window, port_base + 0x2c, (sata_control & !0x0f) | 1)?;
-    let reset_delay = crate::pit::delay_microseconds(1000);
-    write_mmio_register(window, port_base + 0x2c, sata_control & !0x0f)?;
-    reset_delay.map_err(|_| AhciError::ComresetPulseTimeout)?;
+const AHCI_RECOVERY_STEPS: [AhciRecoveryStep; 14] = [
+    AhciRecoveryStep::StopEngines,
+    AhciRecoveryStep::AssertComreset,
+    AhciRecoveryStep::ReleaseComreset,
+    AhciRecoveryStep::WaitLinkDetect,
+    AhciRecoveryStep::WaitLinkActive,
+    AhciRecoveryStep::DrainCommandIssue,
+    AhciRecoveryStep::DrainSataActive,
+    AhciRecoveryStep::ClearStatus,
+    AhciRecoveryStep::StartFisReceive,
+    AhciRecoveryStep::WaitFisReceive,
+    AhciRecoveryStep::CheckTaskFileBeforeCommand,
+    AhciRecoveryStep::StartCommandEngine,
+    AhciRecoveryStep::WaitCommandEngine,
+    AhciRecoveryStep::CheckTaskFileAfterCommand,
+];
 
-    wait_register(window, port_base + 0x28, 0x0f, 3)
-        .map_err(|_| AhciError::LinkDetectionTimeout)?;
-    wait_register(window, port_base + 0x28, 0x0f00, 0x0100)
-        .map_err(|_| AhciError::LinkActiveTimeout)?;
-    wait_register(window, port_base + 0x38, u32::MAX, 0).map_err(|_| AhciError::PortBusy)?;
-    wait_register(window, port_base + 0x34, u32::MAX, 0).map_err(|_| AhciError::PortBusy)?;
-
-    // PxIS and PxSERR are write-one-to-clear status registers. Re-enable
-    // FIS reception before trusting PxTFD: otherwise the task-file status
-    // may still contain the pre-COMRESET device state.
-    write_mmio_register(window, port_base + 0x10, u32::MAX)?;
-    write_mmio_register(window, port_base + 0x30, u32::MAX)?;
-
-    let command = read_mmio_register(window, port_base + 0x18)?;
-    write_mmio_register(window, port_base + 0x18, command | (1 << 4))?;
-    wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)
-        .map_err(|_| AhciError::StartFisReceiveTimeout)?;
-
-    let task_file = wait_task_file_ready(window, port_base + 0x20)?;
-    if task_file & 1 != 0 {
-        return Err(AhciError::DeviceError);
-    }
-
-    let command = read_mmio_register(window, port_base + 0x18)?;
-    write_mmio_register(window, port_base + 0x18, command | 1)?;
-    wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)
-        .map_err(|_| AhciError::StartCommandEngineTimeout)?;
-    let task_file = wait_task_file_ready(window, port_base + 0x20)?;
-    if task_file & 1 != 0 {
-        return Err(AhciError::DeviceError);
+fn execute_recovery_sequence(
+    mut execute_step: impl FnMut(AhciRecoveryStep) -> Result<(), AhciError>,
+) -> Result<(), AhciError> {
+    for step in AHCI_RECOVERY_STEPS {
+        execute_step(step)?;
     }
     Ok(())
+}
+
+/// Injects a failure at every recovery boundary and verifies fail-fast ordering.
+/// This validates the recovery coordinator, not physical COMRESET behavior.
+pub fn recovery_fault_injection_self_check() -> bool {
+    for failed_step in 0..AHCI_RECOVERY_STEPS.len() {
+        let mut calls = 0_usize;
+        let result = execute_recovery_sequence(|_| {
+            let current = calls;
+            calls += 1;
+            if current == failed_step {
+                Err(AhciError::Timeout)
+            } else {
+                Ok(())
+            }
+        });
+        if result != Err(AhciError::Timeout) || calls != failed_step + 1 {
+            return false;
+        }
+    }
+
+    let mut completed = 0_usize;
+    execute_recovery_sequence(|_| {
+        completed += 1;
+        Ok(())
+    })
+    .is_ok()
+        && completed == AHCI_RECOVERY_STEPS.len()
+}
+
+fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), AhciError> {
+    let port_base = port_register_base(port)?;
+    let mut sata_control = 0_u32;
+
+    execute_recovery_sequence(|step| match step {
+        AhciRecoveryStep::StopEngines => stop_port_engine_for_recovery(window, port_base),
+        AhciRecoveryStep::AssertComreset => {
+            sata_control = read_mmio_register(window, port_base + 0x2c)?;
+            write_mmio_register(window, port_base + 0x2c, (sata_control & !0x0f) | 1)
+        }
+        AhciRecoveryStep::ReleaseComreset => {
+            let delay = crate::pit::delay_microseconds(1000);
+            write_mmio_register(window, port_base + 0x2c, sata_control & !0x0f)?;
+            delay.map_err(|_| AhciError::ComresetPulseTimeout)
+        }
+        AhciRecoveryStep::WaitLinkDetect => wait_register(window, port_base + 0x28, 0x0f, 3)
+            .map_err(|_| AhciError::LinkDetectionTimeout),
+        AhciRecoveryStep::WaitLinkActive => {
+            wait_register(window, port_base + 0x28, 0x0f00, 0x0100)
+                .map_err(|_| AhciError::LinkActiveTimeout)
+        }
+        AhciRecoveryStep::DrainCommandIssue => {
+            wait_register(window, port_base + 0x38, u32::MAX, 0).map_err(|_| AhciError::PortBusy)
+        }
+        AhciRecoveryStep::DrainSataActive => {
+            wait_register(window, port_base + 0x34, u32::MAX, 0).map_err(|_| AhciError::PortBusy)
+        }
+        AhciRecoveryStep::ClearStatus => {
+            write_mmio_register(window, port_base + 0x10, u32::MAX)?;
+            write_mmio_register(window, port_base + 0x30, u32::MAX)
+        }
+        AhciRecoveryStep::StartFisReceive => {
+            let command = read_mmio_register(window, port_base + 0x18)?;
+            write_mmio_register(window, port_base + 0x18, command | (1 << 4))
+        }
+        AhciRecoveryStep::WaitFisReceive => {
+            wait_register(window, port_base + 0x18, 1 << 14, 1 << 14)
+                .map_err(|_| AhciError::StartFisReceiveTimeout)
+        }
+        AhciRecoveryStep::CheckTaskFileBeforeCommand => {
+            let task_file = wait_task_file_ready(window, port_base + 0x20)?;
+            if task_file & 1 != 0 {
+                Err(AhciError::DeviceError)
+            } else {
+                Ok(())
+            }
+        }
+        AhciRecoveryStep::StartCommandEngine => {
+            let command = read_mmio_register(window, port_base + 0x18)?;
+            write_mmio_register(window, port_base + 0x18, command | 1)
+        }
+        AhciRecoveryStep::WaitCommandEngine => {
+            wait_register(window, port_base + 0x18, 1 << 15, 1 << 15)
+                .map_err(|_| AhciError::StartCommandEngineTimeout)
+        }
+        AhciRecoveryStep::CheckTaskFileAfterCommand => {
+            let task_file = wait_task_file_ready(window, port_base + 0x20)?;
+            if task_file & 1 != 0 {
+                Err(AhciError::DeviceError)
+            } else {
+                Ok(())
+            }
+        }
+    })
 }
 
 fn execute_ata_command(
