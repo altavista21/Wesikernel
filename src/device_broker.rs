@@ -477,6 +477,18 @@ fn block_dispatch_self_check(owner: TaskId) -> Result<(), BrokerError> {
     Ok(())
 }
 
+/// Verifies the per-device request lock is acquired and released with RAII.
+fn block_request_lock_self_check() -> bool {
+    let lock = AtomicBool::new(false);
+    {
+        let _guard = BlockRequestGuard::acquire(&lock);
+        if !lock.load(Ordering::Acquire) {
+            return false;
+        }
+    }
+    !lock.load(Ordering::Acquire)
+}
+
 /// Exercises the broker's read-only grant, metadata filtering, rights check,
 /// and stale-handle rejection against the first enumerated PCI function.
 pub fn self_check(owner: TaskId) -> Result<(), BrokerError> {
