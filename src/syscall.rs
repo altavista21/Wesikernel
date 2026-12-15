@@ -810,17 +810,16 @@ pub extern "C" fn wesikernel_syscall_handler(
                 saved.rax = EFAULT;
                 return frame;
             }
-            let mut file =
-                match crate::vfs::open(
-                    &path[..path_length],
-                    crate::vfs::OpenFlags {
-                        read: true,
-                        write: true,
-                        create: true,
-                        truncate: false,
-                        append: false,
-                    },
-                ) {
+            let mut file = match crate::vfs::open(
+                &path[..path_length],
+                crate::vfs::OpenFlags {
+                    read: true,
+                    write: true,
+                    create: true,
+                    truncate: false,
+                    append: false,
+                },
+            ) {
                     Ok(value) => value,
                     Err(_) => {
                         saved.rax = EINVAL;
