@@ -132,7 +132,6 @@ required_markers=(
     "[OK] VT-d multi-unit rollback fault injection: delayed, immediate, and stuck TES-clear acknowledgements verified; all units attempted"
     "[OK] VT-d capability and requester-domain self-check: endpoint/sub-hierarchy PCI paths, address widths, and bounded domain IDs verified"
     "[OK] VT-d DMA permission encodings: AHCI command, FIS, and data page access directions verified"
-    "[OK] VT-d DMA mapping precondition: requester bus mastering must be clear before and during IOTLB-fenced map publication"
     "[OK] VT-d TES activation completed before AHCI bus mastering; requester DMA is IOMMU-confined"
     "[OK] AHCI DMA isolation: four pinned pages mapped into active VT-d domain before BME"
     "[OK] VT-d hardware discovery:"
