@@ -2161,8 +2161,9 @@ pub extern "C" fn _start() -> ! {
 }
 
 fn run_sawitos_shell() -> ! {
-    const STACK_PAGE: u64 = 0x007f_f000;
+    const STACK_BASE: u64 = 0x007c_0000;
     const STACK_TOP: u64 = 0x0080_0000;
+    const STACK_PAGES: u64 = 4;
     let mut address_space = match vmm::create_address_space() {
         Ok(value) => value,
         Err(error) => {
@@ -2185,16 +2186,24 @@ fn run_sawitos_shell() -> ! {
             halt_forever();
         }
     };
-    let stack_frame = allocate_ring3_test_frame("SawitOS shell stack");
-    if let Err(error) =
-        unsafe { address_space.map_page(STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA) }
-    {
-        let _ = writeln!(
-            serial::SerialWriter,
-            "ERROR: SawitOS shell stack mapping: {:?}",
-            error
-        );
-        halt_forever();
+    for page in 0..STACK_PAGES {
+        let virtual_address = STACK_BASE + page * 4096;
+        let stack_frame = allocate_ring3_test_frame("SawitOS shell stack");
+        if let Err(error) = unsafe {
+            address_space.map_page(
+                virtual_address,
+                stack_frame,
+                vmm::PageFlags::USER_DATA,
+            )
+        } {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: SawitOS shell stack mapping at {:#x}: {:?}",
+                virtual_address,
+                error
+            );
+            halt_forever();
+        }
     }
     let task = match unsafe {
         scheduler::spawn_user_in_address_space(loaded.entry, STACK_TOP, &address_space)
