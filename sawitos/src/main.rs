@@ -519,10 +519,73 @@ fn filesystem_self_check() -> bool {
     }
 
     let mut readback = [0_u8; 32];
-    match read_file("/fat32/MULTI.BIN", 0, &mut readback) {
-        Ok(read_count) => read_count == count && readback == original,
-        Err(_) => false,
+    if !matches!(read_file("/fat32/MULTI.BIN", 0, &mut readback), Ok(read_count) if read_count == count && readback == original) {
+        return false;
     }
+
+    let document_path = "/fat32/Quarterly Administration Report.txt";
+    let mut document = [0_u8; 2048];
+    for (index, byte) in document.iter_mut().enumerate() {
+        *byte = b'A' + (index % 26) as u8;
+    }
+    if replace_file(document_path, &document) != Ok(document.len()) {
+        return false;
+    }
+    let mut chunk = [0_u8; 512];
+    let mut offset = 0_usize;
+    while offset < document.len() {
+        let count = match read_file(document_path, offset as u64, &mut chunk) {
+            Ok(value) if value == chunk.len() => value,
+            _ => return false,
+        };
+        if chunk != document[offset..offset + count] {
+            return false;
+        }
+        offset += count;
+    }
+
+    const DIRECTORY_FILL_PATHS: [&str; 8] = [
+        "/fat32/Annual Report Number 01.txt",
+        "/fat32/Annual Report Number 02.txt",
+        "/fat32/Annual Report Number 03.txt",
+        "/fat32/Annual Report Number 04.txt",
+        "/fat32/Annual Report Number 05.txt",
+        "/fat32/Annual Report Number 06.txt",
+        "/fat32/Annual Report Number 07.txt",
+        "/fat32/Annual Report Number 08.txt",
+    ];
+    for path in DIRECTORY_FILL_PATHS {
+        if write_file(path, 0, b"x") != Ok(1) {
+            return false;
+        }
+    }
+    let mut last_file = [0_u8; 4];
+    if read_file(DIRECTORY_FILL_PATHS[7], 0, &mut last_file) != Ok(1)
+        || last_file[0] != b'x'
+    {
+        return false;
+    }
+
+    let mut csv = [0_u8; 1024];
+    let row = b"1,Example,Semarang\n";
+    let mut csv_length = 0_usize;
+    while csv_length + row.len() <= csv.len() {
+        csv[csv_length..csv_length + row.len()].copy_from_slice(row);
+        csv_length += row.len();
+    }
+    let csv_path = "/fat32/Administrative Data.csv";
+    if replace_file(csv_path, &csv[..csv_length]) != Ok(csv_length) {
+        return false;
+    }
+    print_csv(csv_path);
+    let mut csv_readback = [0_u8; 512];
+    if read_file(csv_path, 512, &mut csv_readback) != Ok(512)
+        || csv_readback != csv[512..1024]
+    {
+        return false;
+    }
+    print("[OK] SawitOS FAT32 LFN, directory growth, 2048-byte document, and multi-chunk CSV verified\r\n");
+    true
 }
 
 fn shell() -> ! {
@@ -582,6 +645,12 @@ pub extern "C" fn _start() -> ! {
         print("[OK] SawitOS VFS Ring 3 create/read/write/append self-check\r\n");
     } else {
         print("[WARN] SawitOS VFS self-check skipped or failed; filesystem unavailable\r\n");
+    }
+    let mut csv_probe = [0_u8; 1];
+    if read_file("/fat32/Data.csv", 0, &mut csv_probe).is_err() {
+        if replace_file("/fat32/Data.csv", b"id,nama,alamat\n").is_ok() {
+            print("[OK] SawitOS default CSV file created\r\n");
+        }
     }
     shell()
 }
