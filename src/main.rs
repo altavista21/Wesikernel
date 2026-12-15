@@ -21,6 +21,7 @@ mod ioapic;
 pub mod ipc;
 pub mod keyboard;
 pub mod memory;
+pub mod office;
 mod pat;
 pub mod pci;
 pub mod pic;
