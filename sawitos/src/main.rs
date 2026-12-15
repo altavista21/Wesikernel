@@ -1,16 +1,216 @@
 #![no_std]
 #![no_main]
+
 use core::arch::asm;
 use core::fmt::{self, Write};
-const EXIT:u64=6; const WRITE:u64=11; const READ:u64=12; const AGAIN:u64=(-11_i64) as u64;
-static mut DATA:[u8;8]=[0;8];
-#[inline] fn call(n:u64,a:u64,b:u64)->u64{let r:u64;unsafe{asm!("int 0x80",inlateout("rax") n=>r,in("rdi") a,in("rsi") b,lateout("rcx") _,lateout("r11") _,options(nostack));}r}
-struct Out; impl Write for Out{fn write_str(&mut self,s:&str)->fmt::Result{for c in s.as_bytes().chunks(256){if call(WRITE,c.as_ptr() as u64,c.len() as u64)!=c.len() as u64{return Err(fmt::Error);}}Ok(())}}
-fn say(s:&str){let _=Out.write_str(s);}
-fn key()->u8{let mut b=0;loop{let r=call(READ,&mut b as *mut u8 as u64,1);if r==1{return b;}if r!=AGAIN{return b'\n';}core::hint::spin_loop();}}
-fn number(s:&str)->Option<i64>{let x=s.as_bytes();if x.is_empty(){return None;}let(neg,d)=if x[0]==b'-'{(true,&x[1..])}else if x[0]==b'+'{(false,&x[1..])}else{(false,x)};if d.is_empty()||d.iter().any(|v|!v.is_ascii_digit()){return None;}let mut n=0i64;for v in d{n=n.checked_mul(10)?.checked_add(i64::from(*v-b'0'))?;}if neg{n.checked_neg()}else{Some(n)}}
-fn calc(a:&str,o:&str,b:&str)->Option<i64>{let x=number(a)?;let y=number(b)?;match o{"+"=>x.checked_add(y),"-"=>x.checked_sub(y),"*"=>x.checked_mul(y),"/" if y!=0&&!(x==i64::MIN&&y == -1)=>Some(x/y),_=>None}}
-fn run(s:&str)->bool{let mut w=s.split_ascii_whitespace();match w.next().unwrap_or(""){"help"=>say("Perintah SawitOS:\r\n help | about | echo teks | clear\r\n hitung 125 + 75\r\n surat | agenda | exit\r\n"),"about"=>say("SawitOS 0.1 | Sistem administrasi ringan | x86_64\r\n"),"echo"=>{say(s.strip_prefix("echo").unwrap_or("").trim_start());say("\r\n");},"clear"=>say("\x1b[2J\x1b[H"),"hitung"=>{let a=w.next();let o=w.next();let b=w.next();if let(Some(a),Some(o),Some(b))=(a,o,b){match calc(a,o,b){Some(v)=>{let _=writeln!(Out,"Hasil: {v}");},None=>say("Angka/operator tidak valid atau terjadi overflow.\r\n")}}else{say("Format: hitung 125 + 75\r\n")}},"surat"=>say("TEMPLATE SURAT RESMI\r\nNomor: ...\r\nLampiran: ...\r\nPerihal: ...\r\nYth. ...\r\nDengan hormat,\r\n[Isi surat]\r\nHormat kami,\r\n[Nama/Jabatan]\r\n"),"agenda"=>say("NOTULEN RAPAT\r\nHari/Tanggal: ...\r\nWaktu/Tempat: ...\r\nPimpinan: ...\r\nPeserta: ...\r\nAgenda: ...\r\nHasil: ...\r\nTindak lanjut/PIC/Tenggat: ...\r\n"),"exit"=>return false,_=>say("Perintah tidak dikenal. Ketik 'help'.\r\n")}true}
-fn shell()->!{say("\r\nSawitOS 0.1 | Terminal administrasi\r\nKetik help untuk bantuan.\r\n");let mut line=[0u8;128];loop{say("sawit> ");let mut n=0usize;loop{match key(){b'\r'|b'\n'=>{say("\r\n");break},8|127 if n>0=>{n-=1;say("\x08 \x08")},c@0x20..=0x7e if n<128=>{line[n]=c;n+=1;let one=[c];let _=Out.write_str(core::str::from_utf8(&one).unwrap_or(""))},_=>{}}}if !run(core::str::from_utf8(&line[..n]).unwrap_or("")){let _=call(EXIT,0,0);loop{core::hint::spin_loop();}}}}
-#[unsafe(no_mangle)] pub extern "C" fn _start()->!{let _=unsafe{core::ptr::read_volatile(core::ptr::addr_of!(DATA))};if calc("2","+","3")!=Some(5)||calc("9","/","0").is_some()||calc("9223372036854775807","+","1").is_some(){say("Self-check gagal.\r\n");let _=call(EXIT,1,0);loop{core::hint::spin_loop();}}say("[OK] SawitOS shell self-check: calculator bounds verified\r\n");shell()}
-#[panic_handler] fn panic(_: &core::panic::PanicInfo)->!{let _=call(EXIT,1,0);loop{core::hint::spin_loop();}}
+
+const SYS_EXIT: u64 = 6;
+const SYS_CONSOLE_WRITE: u64 = 11;
+const SYS_CONSOLE_READ: u64 = 12;
+const EAGAIN: u64 = (-11_i64) as u64;
+const LINE_CAPACITY: usize = 128;
+
+static DATA: [u8; 8] = [0; 8];
+
+#[inline]
+fn syscall(number: u64, first: u64, second: u64) -> u64 {
+    let result: u64;
+    // SAFETY: The kernel validates all pointers and bounds console operations.
+    unsafe {
+        asm!(
+            "int 0x80",
+            inlateout("rax") number => result,
+            in("rdi") first,
+            in("rsi") second,
+            lateout("rcx") _,
+            lateout("r11") _,
+            options(nostack)
+        );
+    }
+    result
+}
+
+struct Console;
+
+impl Write for Console {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        for chunk in text.as_bytes().chunks(256) {
+            let written = syscall(
+                SYS_CONSOLE_WRITE,
+                chunk.as_ptr() as u64,
+                chunk.len() as u64,
+            );
+            if written != chunk.len() as u64 {
+                return Err(fmt::Error);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn print(text: &str) {
+    let _ = Console.write_str(text);
+}
+
+fn read_byte() -> u8 {
+    let mut byte = 0_u8;
+    loop {
+        let result = syscall(SYS_CONSOLE_READ, &mut byte as *mut u8 as u64, 1);
+        if result == 1 {
+            return byte;
+        }
+        if result != EAGAIN {
+            return b'\n';
+        }
+        core::hint::spin_loop();
+    }
+}
+
+fn parse_integer(value: &str) -> Option<i64> {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let (negative, digits) = if bytes[0] == b'-' {
+        (true, &bytes[1..])
+    } else if bytes[0] == b'+' {
+        (false, &bytes[1..])
+    } else {
+        (false, bytes)
+    };
+    if digits.is_empty() || digits.iter().any(|byte| !byte.is_ascii_digit()) {
+        return None;
+    }
+    let mut number = 0_i64;
+    for digit in digits {
+        number = number
+            .checked_mul(10)?
+            .checked_add(i64::from(*digit - b'0'))?;
+    }
+    if negative {
+        number.checked_neg()
+    } else {
+        Some(number)
+    }
+}
+
+fn calculate(left: &str, operator: &str, right: &str) -> Option<i64> {
+    let a = parse_integer(left)?;
+    let b = parse_integer(right)?;
+    match operator {
+        "+" => a.checked_add(b),
+        "-" => a.checked_sub(b),
+        "*" => a.checked_mul(b),
+        "/" if b != 0 && !(a == i64::MIN && b == -1) => Some(a / b),
+        _ => None,
+    }
+}
+
+fn execute(line: &str) -> bool {
+    let input = line.trim();
+    if input.is_empty() {
+        return true;
+    }
+    let mut words = input.split_ascii_whitespace();
+    match words.next().unwrap_or("") {
+        "help" => print(
+            "Perintah SawitOS:\r\n  help       Bantuan\r\n  about      Info sistem\r\n  echo teks  Tampilkan teks\r\n  clear      Bersihkan layar\r\n  hitung A OP B  Kalkulator (+ - * /)\r\n  surat      Template surat resmi\r\n  agenda     Template notulen rapat\r\n  exit       Keluar\r\n",
+        ),
+        "about" => print(
+            "SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n",
+        ),
+        "echo" => {
+            print(input.strip_prefix("echo").unwrap_or("").trim_start());
+            print("\r\n");
+        }
+        "clear" => print("\x1b[2J\x1b[H"),
+        "hitung" => {
+            let left = words.next();
+            let operator = words.next();
+            let right = words.next();
+            if words.next().is_some() {
+                print("Format: hitung 125 + 75\r\n");
+            } else if let (Some(a), Some(op), Some(b)) = (left, operator, right) {
+                match calculate(a, op, b) {
+                    Some(result) => {
+                        let _ = writeln!(Console, "Hasil: {result}");
+                    }
+                    None => print("Perhitungan tidak valid atau hasil di luar batas angka.\r\n"),
+                }
+            } else {
+                print("Format: hitung 125 + 75\r\n");
+            }
+        }
+        "surat" => print(
+            "TEMPLATE SURAT RESMI\r\nNomor: ...\r\nLampiran: ...\r\nPerihal: ...\r\n\r\nYth. ...\r\nDi tempat\r\n\r\nDengan hormat,\r\n[Tulis isi surat di sini]\r\n\r\nHormat kami,\r\n[Nama dan jabatan]\r\n",
+        ),
+        "agenda" => print(
+            "TEMPLATE NOTULEN RAPAT\r\nHari/Tanggal: ...\r\nWaktu: ...\r\nTempat: ...\r\nPimpinan: ...\r\nPeserta: ...\r\n\r\nAgenda:\r\n1. ...\r\n\r\nHasil pembahasan:\r\n1. ...\r\n\r\nTindak lanjut | Penanggung jawab | Tenggat\r\n...\r\n",
+        ),
+        "exit" => return false,
+        _ => print("Perintah tidak dikenal. Ketik 'help' untuk bantuan.\r\n"),
+    }
+    true
+}
+
+fn shell() -> ! {
+    print("\r\nSawitOS 0.1\r\nTerminal administrasi sederhana\r\nKetik 'help' untuk melihat perintah.\r\n\r\n");
+    let mut line = [0_u8; LINE_CAPACITY];
+    loop {
+        print("sawit> ");
+        let mut length = 0_usize;
+        loop {
+            match read_byte() {
+                b'\r' | b'\n' => {
+                    print("\r\n");
+                    break;
+                }
+                8 | 127 if length > 0 => {
+                    length -= 1;
+                    print("\x08 \x08");
+                }
+                byte @ 0x20..=0x7e if length < LINE_CAPACITY => {
+                    line[length] = byte;
+                    length += 1;
+                    let one = [byte];
+                    let _ = Console.write_str(core::str::from_utf8(&one).unwrap_or(""));
+                }
+                _ => {}
+            }
+        }
+        let input = core::str::from_utf8(&line[..length]).unwrap_or("");
+        if !execute(input) {
+            let _ = syscall(SYS_EXIT, 0, 0);
+            loop {
+                core::hint::spin_loop();
+            }
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    // Keep one small writable segment so the image exercises the ELF loader's
+    // separate RX and RW mappings.
+    let _ = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(DATA)) };
+    if calculate("2", "+", "3") != Some(5)
+        || calculate("9", "/", "0").is_some()
+        || calculate("9223372036854775807", "+", "1").is_some()
+    {
+        print("SawitOS shell self-check gagal.\r\n");
+        let _ = syscall(SYS_EXIT, 1, 0);
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+    print("[OK] SawitOS shell self-check: calculator bounds verified\r\n");
+    shell()
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    let _ = syscall(SYS_EXIT, 1, 0);
+    loop {
+        core::hint::spin_loop();
+    }
+}
