@@ -2237,11 +2237,7 @@ fn run_sawitos_shell() -> ! {
     }
     for page in 0..STACK_PAGES {
         let virtual_address = STACK_BASE + page * 4096;
-        unmap_ring3_test_page(
-            &address_space,
-            virtual_address,
-            stack_frames[page as usize],
-        );
+        unmap_ring3_test_page(&address_space, virtual_address, stack_frames[page as usize]);
     }
     if unsafe { address_space.destroy() }.is_err() {
         let _ = serial::write_line("ERROR: SawitOS shell address-space cleanup failed");
