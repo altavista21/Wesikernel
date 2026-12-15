@@ -11,6 +11,8 @@ const SYS_FS_READ: u64 = 13;
 const SYS_FS_WRITE: u64 = 14;
 const SYS_FS_TRUNCATE: u64 = 15;
 const SYS_FS_APPEND: u64 = 16;
+const SYS_FS_READDIR: u64 = 17;
+const SYS_FS_STAT: u64 = 18;
 const EAGAIN: u64 = (-11_i64) as u64;
 const LINE_CAPACITY: usize = 128;
 const MAX_DOCUMENT_BYTES: usize = 4096;
@@ -62,6 +64,124 @@ fn read_file(path: &str, offset: u64, output: &mut [u8]) -> Result<usize, u64> {
     } else {
         Ok(result as usize)
     }
+}
+
+fn read_directory(path: &str, index: usize, name: &mut [u8]) -> Result<usize, u64> {
+    if path.is_empty() || path.len() > 256 || name.is_empty() || name.len() > 128 {
+        return Err((-22_i64) as u64);
+    }
+    let result = syscall5(
+        SYS_FS_READDIR,
+        path.as_ptr() as u64,
+        path.len() as u64,
+        index as u64,
+        name.as_mut_ptr() as u64,
+        name.len() as u64,
+    );
+    if (result as i64) < 0 {
+        Err(result)
+    } else if result > name.len() as u64 {
+        Err((-5_i64) as u64)
+    } else {
+        Ok(result as usize)
+    }
+}
+
+fn file_metadata(path: &str) -> Result<(bool, u64), u64> {
+    if path.is_empty() || path.len() > 256 {
+        return Err((-22_i64) as u64);
+    }
+    let result = syscall(SYS_FS_STAT, path.as_ptr() as u64, path.len() as u64);
+    if (result as i64) < 0 {
+        Err(result)
+    } else {
+        Ok((result & (1_u64 << 63) != 0, result & !(1_u64 << 63)))
+    }
+}
+
+fn list_directory(path: &str) {
+    if path.is_empty() {
+        print("Format: files /fat32 atau files /fat32/folder\\r\\n");
+        return;
+    }
+    match file_metadata(path) {
+        Ok((true, _)) => {}
+        Ok((false, _)) => {
+            print("Lokasi tersebut bukan folder.\\r\\n");
+            return;
+        }
+        Err(_) => {
+            print("Folder tidak ditemukan atau tidak dapat dibaca.\\r\\n");
+            return;
+        }
+    }
+    print("\\r\\nPENGELOLA FILE SAWITOS\\r\\nLokasi: ");
+    print(path);
+    print("\\r\\n----------------------------------------\\r\\n");
+    print("JENIS       UKURAN       NAMA\\r\\n");
+    let mut index = 0_usize;
+    let mut shown = 0_usize;
+    let mut name = [0_u8; 128];
+    loop {
+        let count = match read_directory(path, index, &mut name) {
+            Ok(value) => value,
+            Err(_) => {
+                print("Gagal membaca isi folder.\\r\\n");
+                return;
+            }
+        };
+        if count == 0 {
+            break;
+        }
+        index += 1;
+        if count > name.len() {
+            print("Nama entri tidak valid.\\r\\n");
+            return;
+        }
+        let entry_name = match core::str::from_utf8(&name[..count]) {
+            Ok(value) => value,
+            Err(_) => {
+                print("Nama file tidak didukung (bukan ASCII/UTF-8).\\r\\n");
+                continue;
+            }
+        };
+        let mut full_path = [0_u8; 256];
+        let separator = if path.ends_with('/') { 0 } else { 1 };
+        let needed = path.len() + separator + count;
+        if needed > full_path.len() {
+            print("Path terlalu panjang, entri dilewati.\\r\\n");
+            continue;
+        }
+        full_path[..path.len()].copy_from_slice(path.as_bytes());
+        let mut cursor = path.len();
+        if separator != 0 {
+            full_path[cursor] = b'/';
+            cursor += 1;
+        }
+        full_path[cursor..cursor + count].copy_from_slice(&name[..count]);
+        let child_path = match core::str::from_utf8(&full_path[..needed]) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        match file_metadata(child_path) {
+            Ok((true, _)) => {
+                let _ = writeln!(Console, "FOLDER      -            {entry_name}/");
+            }
+            Ok((false, size)) => {
+                let _ = writeln!(Console, "FILE        {size:>8} B    {entry_name}");
+            }
+            Err(_) => {
+                let _ = writeln!(Console, "UNKNOWN     -            {entry_name}");
+            }
+        }
+        shown += 1;
+    }
+    if shown == 0 {
+        print("(Folder kosong)\\r\\n");
+    } else {
+        let _ = writeln!(Console, "----------------------------------------\\r\\n{shown} item");
+    }
+    print("Gunakan: files PATH untuk membuka folder; edit PATH untuk mengubah file.\\r\\n");
 }
 
 fn write_file(path: &str, offset: u64, input: &[u8]) -> Result<usize, u64> {
@@ -573,6 +693,7 @@ fn execute(line: &str) -> bool {
         }
         "csv" => print_csv(path_and_rest(input, "csv").0),
         "browser" => browse_local_html(path_and_rest(input, "browser").0),
+        "files" => list_directory(path_and_rest(input, "files").0),
         "csv-buat" => {
             let (path, header) = path_and_rest(input, "csv-buat");
             if path.is_empty() || header.is_empty() || header.len() + 1 > 512 {
