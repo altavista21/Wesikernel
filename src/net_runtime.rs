@@ -333,7 +333,6 @@ pub fn resolve_dns(name: &[u8], poll_budget: usize) -> Option<net::DnsAnswer> {
     None
 }
 
-
 /// One bounded TCP connection owned by the kernel network runtime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TcpConnection {
@@ -343,11 +342,7 @@ pub struct TcpConnection {
     pub control: net::TcpControlBlock,
 }
 
-fn transmit_tcp(
-    connection: &TcpConnection,
-    flags: u8,
-    payload: &[u8],
-) -> bool {
+fn transmit_tcp(connection: &TcpConnection, flags: u8, payload: &[u8]) -> bool {
     let Some(local_mac) = ne2000::mac_address() else {
         return false;
     };
@@ -402,13 +397,12 @@ pub fn tcp_connect(
         return None;
     }
     let (_, mask, router, _) = local_network_config()?;
-    let next_hop = if pack_ipv4(remote_ip) & pack_ipv4(mask)
-        == pack_ipv4(local_ip) & pack_ipv4(mask)
-    {
-        remote_ip
-    } else {
-        router
-    };
+    let next_hop =
+        if pack_ipv4(remote_ip) & pack_ipv4(mask) == pack_ipv4(local_ip) & pack_ipv4(mask) {
+            remote_ip
+        } else {
+            router
+        };
     let remote_mac = resolve_arp(next_hop, poll_budget / 3)?;
     let mut connection = TcpConnection {
         local_ip,
