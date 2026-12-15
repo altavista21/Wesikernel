@@ -163,7 +163,7 @@ fn wait_transmitter_ready() -> bool {
 }
 
 #[allow(dead_code)]
-fn receive_byte() -> Option<u8> {
+pub fn receive_byte() -> Option<u8> {
     for _ in 0..UART_TIMEOUT {
         // SAFETY: Reading the COM1 line-status register is a valid UART I/O operation.
         let status = unsafe { inb(LINE_STATUS) };
