@@ -200,7 +200,10 @@ fn execute(line: &str) -> bool {
         }
         "tulis" => {
             let path = words.next().unwrap_or("");
-            let content_start = input.find(path).map(|index| index + path.len()).unwrap_or(input.len());
+            let content_start = input
+                .find(path)
+                .map(|index| index + path.len())
+                .unwrap_or(input.len());
             let content = input[content_start..].trim_start();
             if content.is_empty() {
                 print("Format: tulis /fat32/FILE.TXT teks baru\r\n");
