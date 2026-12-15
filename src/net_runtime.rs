@@ -1,7 +1,7 @@
 //! Bounded DHCPv4 client over the NE2000 PIO Ethernet driver.
 use crate::{ne2000, net};
 
-const FRAME_CAPACITY: usize = 600;
+const FRAME_CAPACITY: usize = 1518;
 const DHCP_XID_PREFIX: u32 = 0x5341_5700;
 
 fn transaction_id(mac: [u8; 6]) -> u32 {
@@ -331,4 +331,254 @@ pub fn resolve_dns(name: &[u8], poll_budget: usize) -> Option<net::DnsAnswer> {
         }
     }
     None
+}
+
+
+/// One bounded TCP connection owned by the kernel network runtime.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TcpConnection {
+    pub local_ip: [u8; 4],
+    pub remote_ip: [u8; 4],
+    pub remote_mac: [u8; 6],
+    pub control: net::TcpControlBlock,
+}
+
+fn transmit_tcp(
+    connection: &TcpConnection,
+    flags: u8,
+    payload: &[u8],
+) -> bool {
+    let Some(local_mac) = ne2000::mac_address() else {
+        return false;
+    };
+    let mut frame = [0_u8; FRAME_CAPACITY];
+    frame[..6].copy_from_slice(&connection.remote_mac);
+    frame[6..12].copy_from_slice(&local_mac);
+    frame[12..14].copy_from_slice(&0x0800_u16.to_be_bytes());
+    let tcp_len = match net::write_tcp_segment(
+        connection.local_ip,
+        connection.remote_ip,
+        connection.control.local_port,
+        connection.control.remote_port,
+        connection.control.send_next,
+        connection.control.receive_next,
+        flags,
+        4096,
+        payload,
+        &mut frame[34..],
+    ) {
+        Ok(length) => length,
+        Err(_) => return false,
+    };
+    if net::write_ipv4_header(
+        connection.local_ip,
+        connection.remote_ip,
+        6,
+        connection.control.send_next as u16,
+        64,
+        tcp_len,
+        &mut frame[14..34],
+    )
+    .is_err()
+    {
+        return false;
+    }
+    ne2000::transmit(&frame[..34 + tcp_len]).is_ok()
+}
+
+/// Opens one IPv4 TCP connection using a bounded SYN/SYN-ACK exchange.
+/// Retransmission and congestion control are intentionally not implied by this
+/// first single-connection implementation.
+pub fn tcp_connect(
+    remote_ip: [u8; 4],
+    remote_port: u16,
+    local_port: u16,
+    initial_sequence: u32,
+    poll_budget: usize,
+) -> Option<TcpConnection> {
+    let local_ip = configured_ipv4()?;
+    let local_mac = ne2000::mac_address()?;
+    if remote_ip == [0; 4] || remote_port == 0 || local_port == 0 {
+        return None;
+    }
+    let (_, mask, router, _) = local_network_config()?;
+    let next_hop = if pack_ipv4(remote_ip) & pack_ipv4(mask)
+        == pack_ipv4(local_ip) & pack_ipv4(mask)
+    {
+        remote_ip
+    } else {
+        router
+    };
+    let remote_mac = resolve_arp(next_hop, poll_budget / 3)?;
+    let mut connection = TcpConnection {
+        local_ip,
+        remote_ip,
+        remote_mac,
+        control: net::TcpControlBlock::new(),
+    };
+    connection
+        .control
+        .begin(local_port, remote_port, initial_sequence)
+        .ok()?;
+    if !transmit_tcp(&connection, 0x02, &[]) {
+        return None;
+    }
+    connection.control.mark_sent(0, true, false);
+
+    let mut received = [0_u8; FRAME_CAPACITY];
+    for _ in 0..poll_budget {
+        let length = match ne2000::receive(&mut received) {
+            Ok(Some(length)) => length,
+            Ok(None) | Err(_) => continue,
+        };
+        let ethernet = match net::EthernetFrame::parse(&received[..length]) {
+            Ok(packet) if packet.ether_type == 0x0800 && packet.destination == local_mac => packet,
+            _ => continue,
+        };
+        let ipv4 = match net::Ipv4Packet::parse(ethernet.payload) {
+            Ok(packet)
+                if packet.protocol == 6
+                    && packet.source == remote_ip
+                    && packet.destination == local_ip =>
+            {
+                packet
+            }
+            _ => continue,
+        };
+        if net::tcp_checksum(ipv4.source, ipv4.destination, ipv4.payload) != 0 {
+            continue;
+        }
+        let (source_port, destination_port, sequence, acknowledgement, flags, payload) =
+            match net::parse_tcp_segment(ipv4.payload) {
+                Ok(segment) => segment,
+                Err(_) => continue,
+            };
+        if source_port != remote_port || destination_port != local_port {
+            continue;
+        }
+        let window = u16::from_be_bytes([ipv4.payload[14], ipv4.payload[15]]);
+        if connection
+            .control
+            .accept(
+                source_port,
+                destination_port,
+                sequence,
+                acknowledgement,
+                flags,
+                window,
+                payload.len(),
+            )
+            .is_ok()
+            && connection.control.state == net::TcpState::Established
+        {
+            if !transmit_tcp(&connection, 0x10, &[]) {
+                return None;
+            }
+            return Some(connection);
+        }
+    }
+    None
+}
+
+/// Sends one bounded TCP segment. The caller may split larger HTTP messages.
+pub fn tcp_send(connection: &mut TcpConnection, payload: &[u8]) -> bool {
+    if connection.control.state != net::TcpState::Established
+        || payload.len() > 1400
+        || payload.len() > usize::from(connection.control.remote_window)
+    {
+        return false;
+    }
+    if !transmit_tcp(connection, 0x18, payload) {
+        return false;
+    }
+    connection.control.mark_sent(payload.len(), false, false);
+    true
+}
+
+/// Receives one in-order TCP payload and acknowledges it.
+/// Returns None on timeout or invalid connection state.
+pub fn tcp_receive(
+    connection: &mut TcpConnection,
+    output: &mut [u8],
+    poll_budget: usize,
+) -> Option<usize> {
+    if connection.control.state != net::TcpState::Established
+        && connection.control.state != net::TcpState::CloseWait
+    {
+        return None;
+    }
+    let local_mac = ne2000::mac_address()?;
+    let mut received = [0_u8; FRAME_CAPACITY];
+    for _ in 0..poll_budget {
+        let length = match ne2000::receive(&mut received) {
+            Ok(Some(length)) => length,
+            Ok(None) | Err(_) => continue,
+        };
+        let ethernet = match net::EthernetFrame::parse(&received[..length]) {
+            Ok(packet) if packet.ether_type == 0x0800 && packet.destination == local_mac => packet,
+            _ => continue,
+        };
+        let ipv4 = match net::Ipv4Packet::parse(ethernet.payload) {
+            Ok(packet)
+                if packet.protocol == 6
+                    && packet.source == connection.remote_ip
+                    && packet.destination == connection.local_ip =>
+            {
+                packet
+            }
+            _ => continue,
+        };
+        if net::tcp_checksum(ipv4.source, ipv4.destination, ipv4.payload) != 0 {
+            continue;
+        }
+        let (source_port, destination_port, sequence, acknowledgement, flags, payload) =
+            match net::parse_tcp_segment(ipv4.payload) {
+                Ok(segment) => segment,
+                Err(_) => continue,
+            };
+        let window = u16::from_be_bytes([ipv4.payload[14], ipv4.payload[15]]);
+        let accepted = connection.control.accept(
+            source_port,
+            destination_port,
+            sequence,
+            acknowledgement,
+            flags,
+            window,
+            payload.len(),
+        );
+        if accepted.is_err() {
+            continue;
+        }
+        if payload.len() > output.len() {
+            let _ = transmit_tcp(connection, 0x10, &[]);
+            return None;
+        }
+        if !payload.is_empty() {
+            output[..payload.len()].copy_from_slice(payload);
+            if !transmit_tcp(connection, 0x10, &[]) {
+                return None;
+            }
+            return Some(payload.len());
+        }
+        if flags & 0x01 != 0 {
+            let _ = transmit_tcp(connection, 0x10, &[]);
+            return Some(0);
+        }
+    }
+    None
+}
+
+/// Initiates an orderly TCP close with FIN/ACK.
+pub fn tcp_close(connection: &mut TcpConnection) -> bool {
+    if connection.control.state != net::TcpState::Established
+        && connection.control.state != net::TcpState::CloseWait
+    {
+        return false;
+    }
+    if !transmit_tcp(connection, 0x11, &[]) {
+        return false;
+    }
+    connection.control.mark_sent(0, false, true);
+    connection.control.state = net::TcpState::FinWait;
+    true
 }

@@ -802,6 +802,19 @@ mod tests {
     }
 
     #[test]
+    fn tcp_segment_checksum_covers_ipv4_pseudo_header() {
+        let source = [192, 0, 2, 10];
+        let destination = [198, 51, 100, 20];
+        let mut segment = [0_u8; 64];
+        let length = write_tcp_segment(
+            source, destination, 49152, 443, 10, 20, 0x02, 4096, &[], &mut segment,
+        ).unwrap();
+        assert_eq!(tcp_checksum(source, destination, &segment[..length]), 0);
+        segment[4] ^= 1;
+        assert_ne!(tcp_checksum(source, destination, &segment[..length]), 0);
+    }
+
+    #[test]
     fn tcp_control_block_completes_syn_handshake() {
         let mut tcp = TcpControlBlock::new();
         assert_eq!(tcp.begin(49152, 443, 1000), Ok(()));
