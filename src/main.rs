@@ -1007,6 +1007,25 @@ pub extern "C" fn _start() -> ! {
     let mut bus_master_enabled_count = 0_usize;
     let mut bus_master_domain_count = 0_usize;
     let pci_summary = pci::scan(|device| {
+        match ne2000::probe(&device) {
+            Ok(true) => {
+                if let Some(mac) = ne2000::mac_address() {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "[OK] NE2000 Ethernet PIO driver active at {:02x}:{:02x}.{} IO={:#06x} MAC={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}; PCI bus mastering remains disabled",
+                        device.address.bus,
+                        device.address.device,
+                        device.address.function,
+                        pci::read_bar(&device, 0).map(|bar| bar.base).unwrap_or(0),
+                        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+                    );
+                }
+            }
+            Err(error) => {
+                let _ = writeln!(serial::SerialWriter, "[WARN] NE2000 probe failed: {:?}", error);
+            }
+            Ok(false) => {}
+        }
         if device.command & (1 << 2) != 0 {
             bus_master_enabled_count += 1;
             match vtd::domain_for_pci_requester(device.address) {
