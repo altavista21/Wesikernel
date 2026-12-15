@@ -3749,18 +3749,18 @@ fn run_ring3_exception_isolation_test() {
         let _ = serial::write_line("ERROR: Ring 3 crash test has no bound block device");
         halt_forever();
     });
-    let fault_capability =
-        match device_broker::grant_block_access(fault_task, block_device, false) {
-            Ok(value) => value,
-            Err(error) => {
-                let _ = writeln!(
-                    serial::SerialWriter,
-                    "ERROR: Ring 3 fault lifecycle block capability grant: {:?}",
-                    error
-                );
-                halt_forever();
-            }
-        };
+    let fault_capability = match device_broker::grant_block_access(fault_task, block_device, false)
+    {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: Ring 3 fault lifecycle block capability grant: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    };
 
     match scheduler::run() {
         Ok(2) => {}
