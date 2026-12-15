@@ -32,8 +32,7 @@ pub mod syscall;
 mod timer;
 pub mod user_elf;
 
-const AHCI_RING3_DRIVER_ELF: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/ahci-driver.elf"));
+const AHCI_RING3_DRIVER_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ahci-driver.elf"));
 mod usercopy;
 mod usermode;
 pub mod vfs;
@@ -2095,21 +2094,28 @@ pub extern "C" fn _start() -> ! {
 }
 
 
-
 fn run_ring3_ahci_driver_launch_test() {
     const DRIVER_STACK_PAGE: u64 = 0x007f_f000;
     const DRIVER_STACK_TOP: u64 = 0x0080_0000;
     let mut address_space = match vmm::create_address_space() {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: AHCI Ring 3 address space: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: AHCI Ring 3 address space: {:?}",
+                error
+            );
             halt_forever();
         }
     };
     let loaded = match unsafe { user_elf::load(AHCI_RING3_DRIVER_ELF, &address_space) } {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: AHCI Ring 3 ELF load: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: AHCI Ring 3 ELF load: {:?}",
+                error
+            );
             halt_forever();
         }
     };
@@ -2118,7 +2124,11 @@ fn run_ring3_ahci_driver_launch_test() {
         address_space.map_page(DRIVER_STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA)
     };
     if let Err(error) = map_result {
-        let _ = writeln!(serial::SerialWriter, "ERROR: AHCI Ring 3 stack mapping: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: AHCI Ring 3 stack mapping: {:?}",
+            error
+        );
         halt_forever();
     }
     let task_id = match unsafe {
@@ -2126,12 +2136,20 @@ fn run_ring3_ahci_driver_launch_test() {
     } {
         Ok(value) => value,
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: AHCI Ring 3 task launch: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: AHCI Ring 3 task launch: {:?}",
+                error
+            );
             halt_forever();
         }
     };
     if let Err(error) = scheduler::run() {
-        let _ = writeln!(serial::SerialWriter, "ERROR: AHCI Ring 3 scheduler run: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: AHCI Ring 3 scheduler run: {:?}",
+            error
+        );
         halt_forever();
     }
     if !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed) {
