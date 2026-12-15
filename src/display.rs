@@ -231,7 +231,7 @@ fn draw_desktop() {
     draw_text(width.saturating_sub(76), height.saturating_sub(27), "SIAP", 0x00b9d7c5);
 
     CURSOR_X.store(16, Ordering::Release);
-    CURSOR_Y.store(TOP_PANEL_HEIGHT + 18, Ordering::Release);
+    CURSOR_Y.store(52, Ordering::Release);
     if WINDOW_OPEN.load(Ordering::Acquire) != 0
         && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0
     {
