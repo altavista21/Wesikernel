@@ -6,7 +6,7 @@ Dokumen ini berisi catatan implementasi untuk pengembang. Panduan instalasi, spe
 
 - Desktop framebuffer bergaya XFCE dengan panel atas/bawah, menu aplikasi, dan ikon desktop dua kolom.
 - Menu aplikasi dengan pintasan Terminal, Surat, Notulen, Data CSV, dan Pengelola Berkas.
-- File manager framebuffer dapat menelusuri FAT32, masuk folder, naik ke folder induk, dan membuka file teks melalui editor.
+- File manager framebuffer dapat menelusuri FAT32, masuk folder, naik ke folder induk, berpindah halaman daftar, dan membuka file teks melalui editor.
 - Shell Ring 3 menyediakan `files PATH` dengan syscall FS_READDIR (17) dan FS_STAT (18).
 - Input keyboard PS/2 dan polling paket mouse PS/2 tiga byte.
 - Peluncuran aplikasi dari menu atau ikon desktop.
