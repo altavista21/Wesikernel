@@ -420,8 +420,6 @@ pub unsafe fn load(
     })
 }
 
-
-
 /// Unmaps and releases every frame owned by a successfully loaded ELF image.
 ///
 /// # Safety
@@ -489,7 +487,9 @@ pub unsafe fn unload(
                 .map_err(|_| UserElfError::AddressSpace)?;
             crate::pmm::free_frame(physical).map_err(|_| UserElfError::AddressSpace)?;
             released = released.checked_add(1).ok_or(UserElfError::ImageTooLarge)?;
-            page = page.checked_add(PAGE_SIZE).ok_or(UserElfError::InvalidHeader)?;
+            page = page
+                .checked_add(PAGE_SIZE)
+                .ok_or(UserElfError::InvalidHeader)?;
         }
     }
 
