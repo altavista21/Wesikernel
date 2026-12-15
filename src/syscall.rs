@@ -820,12 +820,12 @@ pub extern "C" fn wesikernel_syscall_handler(
                     append: false,
                 },
             ) {
-                    Ok(value) => value,
-                    Err(_) => {
-                        saved.rax = EINVAL;
-                        return frame;
-                    }
-                };
+                Ok(value) => value,
+                Err(_) => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
             let write_result = file.write(saved.rdx, &input[..length]);
             let close_result = file.close();
             match (write_result, close_result) {
