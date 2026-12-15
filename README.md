@@ -2,165 +2,165 @@
 
 **A Custom Rust-Based Operating System Kernel**
 
-Wesikernel adalah proyek pengembangan kernel sistem operasi mandiri berbasis Rust untuk arsitektur x86_64. Proyek ini dibangun dari fondasi kernel sendiri dengan fokus pada pengelolaan sumber daya, performa, keamanan memori, multiprocessing, dan kontrol perangkat keras.
+Wesikernel is an independently developed operating system kernel written in Rust for the x86_64 architecture. It is built on a custom kernel foundation, with a focus on resource management, performance, memory safety, multiprocessing, and hardware control.
 
-Wesikernel menggunakan pendekatan freestanding Rust (`no_std`) dan Limine sebagai bootloader. Proyek ini merupakan fondasi teknis bagi pengembangan sistem operasi yang lebih lengkap di masa mendatang, termasuk rencana Sawit OS.
+Wesikernel uses freestanding Rust (`no_std`) and Limine as its bootloader. It is the technical foundation for a more complete operating system in the future, including the planned SawitOS project.
 
-> **Status:** aktif dikembangkan dan belum ditujukan untuk penggunaan produksi. Keberhasilan build atau boot tidak berarti seluruh fitur kernel sudah lengkap atau siap digunakan sehari-hari.
+> **Status:** Under active development and not intended for production use. A successful build or boot does not mean that every kernel feature is complete or ready for everyday use.
 
-## Daftar Isi
+## Table of Contents
 
-- [Tujuan Proyek](#tujuan-proyek)
-- [Kelebihan dan Fitur](#kelebihan-dan-fitur)
-- [Arsitektur](#arsitektur)
-- [Persyaratan](#persyaratan)
-- [Cara Menggunakan](#cara-menggunakan)
-- [Menjalankan di VirtualBox](#menjalankan-di-virtualbox)
-- [Struktur Repository](#struktur-repository)
-- [Status dan Batasan](#status-dan-batasan)
-- [Kontribusi](#kontribusi)
+- [Project Goals](#project-goals)
+- [Key Features](#key-features)
+- [Architecture](#architecture)
+- [Requirements](#requirements)
+- [Getting Started](#getting-started)
+- [Running in VirtualBox](#running-in-virtualbox)
+- [Repository Structure](#repository-structure)
+- [Status and Limitations](#status-and-limitations)
+- [Contributing](#contributing)
 
-## Tujuan Proyek
+## Project Goals
 
-Wesikernel dikembangkan untuk:
+Wesikernel aims to:
 
-1. Membangun kernel mandiri dengan kontrol langsung terhadap sumber daya perangkat keras.
-2. Menyediakan fondasi pengelolaan memori dan proses yang terstruktur.
-3. Mendukung sistem multicore dan penjadwalan tugas.
-4. Mengembangkan komunikasi antartugas dan kontrol akses berbasis capability.
-5. Membatasi dampak kegagalan komponen melalui isolasi driver.
-6. Menjadi fondasi bagi sistem operasi native yang dapat dikembangkan secara bertahap.
+1. Build an independent kernel with direct control over hardware resources.
+2. Provide a structured foundation for memory and process management.
+3. Support multicore systems and task scheduling.
+4. Develop inter-task communication and capability-based access control.
+5. Limit the impact of component failures through driver isolation.
+6. Serve as the foundation for a native operating system that can grow incrementally.
 
-## Kelebihan dan Fitur
+## Key Features
 
-### 1. Rust freestanding
+### 1. Freestanding Rust
 
-- Ditulis menggunakan Rust dengan `#![no_std]` dan `#![no_main]`.
-- Tidak bergantung pada runtime sistem operasi host.
-- Menggunakan profil release dengan optimasi ukuran dan LTO.
-- Memanfaatkan pemeriksaan tipe dan keamanan memori Rust, dengan tetap membutuhkan audit untuk kode `unsafe` dan interaksi perangkat keras.
+- Written in Rust using `#![no_std]` and `#![no_main]`.
+- Does not depend on a host operating system runtime.
+- Uses a release profile with size optimizations and link-time optimization (LTO).
+- Benefits from Rust's type checking and memory-safety guarantees, while still requiring careful auditing of `unsafe` code and hardware interactions.
 
-### 2. Manajemen memori
+### 2. Memory Management
 
 - Physical Memory Manager (PMM).
 - Virtual Memory Manager (VMM).
-- Paging x86_64.
-- Dukungan proteksi halaman dan NX.
+- x86_64 paging.
+- Page protection and NX support.
 
-### 3. Pemrosesan multicore
+### 3. Multiprocessing
 
-- Dukungan Symmetric Multiprocessing (SMP).
-- Inisialisasi CPU tambahan.
+- Symmetric Multiprocessing (SMP) support.
+- Secondary CPU initialization.
 - Per-CPU run queues.
-- Scheduler, cooperative yield, dan context switching.
+- Scheduler, cooperative yielding, and context switching.
 
-### 4. Komunikasi dan kontrol akses
+### 4. Communication and Access Control
 
 - Inter-Process Communication (IPC).
-- Capability table dengan pemeriksaan owner dan rights.
+- Capability table with owner and permission checks.
 - Generation-checked handles.
 - Capability revocation.
-- Validasi syscall dan akses buffer user mode.
+- System call validation and user-mode buffer access checks.
 
-### 5. Fondasi isolasi driver
+### 5. Driver Isolation Foundation
 
-Wesikernel mengembangkan pemisahan antara kernel (Ring 0) dan proses user mode (Ring 3), termasuk endpoint IPC dan device broker. Target desainnya adalah agar driver yang tidak tepercaya tidak memperoleh akses langsung dan tanpa batas ke memori kernel atau perangkat keras.
+Wesikernel is developing separation between the kernel (Ring 0) and user-mode processes (Ring 3), including IPC endpoints and a device broker. The design goal is to prevent untrusted drivers from receiving unrestricted direct access to kernel memory or hardware.
 
-### 6. Dukungan perangkat keras
+### 6. Hardware Support
 
-- Penemuan perangkat PCI.
-- ACPI dan interrupt controller.
-- Driver penyimpanan AHCI/SATA.
+- PCI device discovery.
+- ACPI and interrupt controllers.
+- AHCI/SATA storage driver.
 - Block device layer.
-- Fondasi Intel VT-d / IOMMU dan kebijakan DMA fail-closed.
+- Intel VT-d / IOMMU foundations and fail-closed DMA policies.
 
-Fitur-fitur tersebut berada pada tingkat kematangan yang berbeda. Lihat [Status dan Batasan](#status-dan-batasan).
+These features are at different levels of maturity. See [Status and Limitations](#status-and-limitations).
 
-## Arsitektur
+## Architecture
 
-| Area | Implementasi / teknologi |
+| Area | Implementation / Technology |
 |---|---|
-| Arsitektur CPU | x86_64 |
-| Bahasa | Rust |
-| Model runtime | Freestanding, `no_std` |
+| CPU architecture | x86_64 |
+| Language | Rust |
+| Runtime model | Freestanding, `no_std` |
 | Bootloader | Limine |
-| Memori | PMM, VMM, paging |
+| Memory | PMM, VMM, paging |
 | Multiprocessing | SMP |
-| Penjadwalan | Kernel scheduler |
-| Komunikasi | IPC |
-| Kontrol akses | Capability system |
-| Penyimpanan | AHCI/SATA dan block layer |
-| Proteksi DMA | Fondasi Intel VT-d |
-| Pengujian boot | QEMU |
-| Build | Cargo |
+| Scheduling | Kernel scheduler |
+| Communication | IPC |
+| Access control | Capability system |
+| Storage | AHCI/SATA and block layer |
+| DMA protection | Intel VT-d foundation |
+| Boot testing | QEMU |
+| Build system | Cargo |
 
-## Persyaratan
+## Requirements
 
-Petunjuk berikut ditujukan untuk lingkungan pengembangan Linux 64-bit.
+The following instructions are intended for a 64-bit Linux development environment.
 
-Perangkat dan tool yang diperlukan:
+Required tools:
 
-- Rust toolchain dan Cargo.
-- Target Rust `x86_64-unknown-none`.
+- Rust toolchain and Cargo.
+- Rust target `x86_64-unknown-none`.
 - Git.
-- QEMU untuk pengujian boot.
-- Xorriso dan utilitas build untuk membuat ISO.
-- Limine binary release yang sesuai dengan konfigurasi proyek.
+- QEMU for boot testing.
+- Xorriso and build utilities for creating the ISO image.
+- The Limine binary release required by the project configuration.
 
-### Instalasi tool pada Ubuntu/Debian
+### Install tools on Ubuntu/Debian
 
 ```bash
 sudo apt update
 sudo apt install -y build-essential binutils qemu-system-x86 xorriso git
 ```
 
-Pasang target Rust:
+Install the Rust target:
 
 ```bash
 rustup target add x86_64-unknown-none
 ```
 
-## Cara Menggunakan
+## Getting Started
 
-### 1. Clone repository
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/altavista21/Wesikernel.git
 cd Wesikernel
 ```
 
-### 2. Periksa format kode
+### 2. Check code formatting
 
 ```bash
 cargo fmt --all -- --check
 ```
 
-### 3. Build kernel
+### 3. Build the kernel
 
 ```bash
 cargo build --locked --release
 ```
 
-File kernel hasil build:
+The resulting kernel binary is located at:
 
 ```text
 target/x86_64-unknown-none/release/wesikernel
 ```
 
-### 4. Siapkan Limine
+### 4. Prepare Limine
 
-Unduh Limine binary release yang versinya dipatok pada workflow build repository. Ekstrak arsipnya ke sebuah direktori. Direktori tersebut harus berisi file boot Limine yang dibutuhkan oleh skrip build, termasuk:
+Download the Limine binary release pinned by the repository's build workflow and extract the archive into a directory. The directory must contain the Limine boot files required by the build script, including:
 
 - `limine-bios.sys`
 - `limine-bios-cd.bin`
 - `limine-uefi-cd.bin`
 - `BOOTX64.EFI`
 
-Workflow CI repository saat ini menggunakan Limine binary release **v12.11.3** dan memverifikasi checksum arsip sebelum digunakan.
+The repository's current CI workflow uses Limine binary release **v12.11.3** and verifies the archive checksum before use.
 
-### 5. Buat ISO bootable
+### 5. Create a bootable ISO
 
-Jalankan dari root repository:
+Run this command from the repository root:
 
 ```bash
 bash scripts/build-iso.sh \
@@ -169,17 +169,17 @@ bash scripts/build-iso.sh \
   dist/wesikernel.iso
 ```
 
-Ganti `/path/to/limine-binary` dengan lokasi direktori Limine hasil ekstraksi.
+Replace `/path/to/limine-binary` with the path to the extracted Limine directory.
 
-Jika berhasil, file ISO tersedia di:
+If the command succeeds, the ISO image will be available at:
 
 ```text
 dist/wesikernel.iso
 ```
 
-Skrip menyiapkan media boot BIOS dan UEFI x86_64. Keberhasilan pembuatan ISO belum membuktikan kompatibilitas dengan seluruh komputer fisik.
+The script prepares BIOS and UEFI boot media for x86_64. Successfully creating the ISO does not guarantee compatibility with every physical computer.
 
-### 6. Jalankan pengujian boot QEMU
+### 6. Run the QEMU boot test
 
 ```bash
 bash scripts/run-qemu-smoke.sh \
@@ -187,25 +187,25 @@ bash scripts/run-qemu-smoke.sh \
   /path/to/limine-binary
 ```
 
-Skrip ini membangun media uji sementara, menjalankan QEMU, memeriksa keluaran serial terhadap sejumlah marker boot dan self-check, lalu gagal jika marker wajib tidak ditemukan atau kernel melaporkan error/panic.
+This script creates temporary test media, launches QEMU, checks serial output for required boot and self-check markers, and fails if required markers are missing or the kernel reports an error or panic.
 
-Pengujian QEMU merupakan pemeriksaan otomatis pada konfigurasi virtual yang ditentukan skrip. Hasilnya bukan pengganti pengujian perangkat keras fisik atau audit keamanan menyeluruh.
+QEMU testing covers the virtual hardware configuration defined by the test script. It does not replace physical hardware testing or a comprehensive security audit.
 
-## Menjalankan di VirtualBox
+## Running in VirtualBox
 
-1. Build ISO mengikuti petunjuk di atas.
-2. Buka Oracle VM VirtualBox dan buat virtual machine baru.
-3. Pilih konfigurasi sistem operasi 64-bit yang sesuai.
-4. Alokasikan RAM dan buat virtual disk virtual untuk mesin uji.
-5. Buka **Settings → Storage**, lalu pasang `dist/wesikernel.iso` sebagai optical disk.
-6. Aktifkan EFI di pengaturan System jika ingin mencoba jalur UEFI.
-7. Jalankan virtual machine dari ISO.
+1. Build the ISO using the instructions above.
+2. Open Oracle VM VirtualBox and create a new virtual machine.
+3. Select an appropriate 64-bit operating system profile.
+4. Allocate memory and create a virtual disk for the test machine.
+5. Open **Settings → Storage** and attach `dist/wesikernel.iso` as an optical disk.
+6. Enable EFI in the System settings if you want to test the UEFI boot path.
+7. Start the virtual machine from the ISO.
 
-Mulailah dengan konfigurasi sederhana. Hasil boot dapat berbeda menurut konfigurasi firmware virtual, perangkat virtual, dan dukungan fitur CPU. Jangan gunakan disk atau data penting untuk eksperimen kernel.
+Start with a simple configuration. Boot results may vary depending on the virtual firmware, virtual devices, and exposed CPU features. Do not use important disks or data for kernel experiments.
 
-## Struktur Repository
+## Repository Structure
 
-Struktur utama repository:
+The main repository layout:
 
 ```text
 Wesikernel/
@@ -241,59 +241,59 @@ Wesikernel/
 └── linker.ld
 ```
 
-Daftar di atas menampilkan komponen utama, bukan seluruh file dalam repository.
+This is a list of major components, not an exhaustive list of every file in the repository.
 
-## Status dan Batasan
+## Status and Limitations
 
-Wesikernel masih merupakan proyek kernel yang sedang dibangun. Berdasarkan implementasi dan dokumentasi teknis saat ini:
+Wesikernel is still under development. Based on the current implementation and technical documentation:
 
-| Komponen | Kondisi |
+| Component | Status |
 |---|---|
-| Boot melalui Limine | Implementasi tersedia |
-| PMM dan VMM | Implementasi tersedia |
-| SMP dan scheduler | Implementasi serta self-check tersedia |
-| IPC dan capability | Implementasi serta pengujian QEMU tersedia |
-| Ring 3 lifecycle dan endpoint IPC | Implementasi bertahap serta pengujian tersedia |
-| Device broker dan block read | Jalur awal serta pengujian tersedia |
-| AHCI/SATA | Implementasi dan pengujian pada QEMU tersedia |
-| Intel VT-d | QI runtime, context-cache/IOTLB invalidation, publication context, dan aktivasi TES setelah seluruh PCI bus mastering terverifikasi nonaktif |
-| DMA mapping granular | Mapping 4 KiB per-domain, izin baca/tulis, PMM pinning, invalidasi IOTLB runtime, dan uji unmap tersedia |
-| Domain requester AHCI | QEMU: PCI 00:1f.2 dipetakan ke unit 0, DID 5; context dipublikasikan saat aktivasi global |
-| Quiesce AHCI | QEMU memverifikasi port idle, command/FIS engine berhenti, dan PCI bus mastering dinonaktifkan |
-| DMA perangkat melalui VT-d | TES aktif setelah quiescence pada konfigurasi QEMU; bus mastering tetap nonaktif sehingga tidak ada DMA perangkat yang diaktifkan kembali |
-| Filesystem interface (VFS + FAT32) | QEMU: mount, path validation, directory listing, read, bounded in-place write, dan permission/error checks tersedia; create/truncate/append belum didukung |
-| Failure isolation (software baseline) | QEMU: Ring 3 fault isolation, capability revocation, DMA quarantine, dan fail-closed retirement checks tersedia; fault DMA fisik dan audit perangkat nyata masih pending |
-| Driver user mode penuh | Belum selesai; layanan block Ring 3 masih memakai broker dan driver AHCI Ring 0 |
-| Validasi perangkat keras | Belum selesai; RMRR firmware, in-flight DMA failure, timeout/reset controller, dan cakupan VT-d perlu diuji pada perangkat fisik |
+| Limine boot | Implemented |
+| PMM and VMM | Implemented |
+| SMP and scheduler | Implementation and self-checks available |
+| IPC and capabilities | Implementation and QEMU tests available |
+| Ring 3 lifecycle and IPC endpoints | Incremental implementation and tests available |
+| Device broker and block reads | Initial path and tests available |
+| AHCI/SATA | Implementation and QEMU tests available |
+| Intel VT-d | Runtime QI, context-cache/IOTLB invalidation, context publication, and TES activation after all PCI bus mastering has been verified disabled |
+| Granular DMA mapping | Per-domain 4 KiB mappings, read/write permissions, PMM pinning, runtime IOTLB invalidation, and unmap tests available |
+| AHCI requester domain | QEMU: PCI 00:1f.2 is mapped to unit 0, DID 5; context is published during global activation |
+| AHCI quiescence | QEMU verifies idle ports, stopped command/FIS engines, and disabled PCI bus mastering |
+| Device DMA through VT-d | TES is enabled after quiescence in the QEMU configuration; bus mastering remains disabled, so device DMA is not re-enabled |
+| Filesystem interface (VFS + FAT32) | QEMU: mount, path validation, directory listing, reads, bounded in-place writes, and permission/error checks are available; create/truncate/append are not supported yet |
+| Failure isolation (software baseline) | QEMU: Ring 3 fault isolation, capability revocation, DMA quarantine, and fail-closed retirement checks are available; physical DMA faults and real-device audits are still pending |
+| Full user-mode driver | Not complete; the Ring 3 block service still relies on the broker and the AHCI driver remains in Ring 0 |
+| Physical hardware validation | Not complete; firmware RMRR, in-flight DMA failures, controller timeouts/resets, and VT-d coverage must be tested on physical hardware |
 
-Driver AHCI saat ini masih merupakan driver tepercaya di Ring 0. Aktivasi TES setelah seluruh PCI bus mastering dinonaktifkan membuktikan jalur aktivasi translation pada konfigurasi uji, bukan kesiapan untuk mengizinkan DMA perangkat. RMRR enforcement, cakupan requester pada firmware fisik, pemulihan kegagalan, dan validasi IOMMU pada perangkat nyata masih menjadi gerbang sebelum bus mastering boleh diaktifkan kembali. User DMA tetap ditolak.
+The AHCI driver is still a trusted Ring 0 driver. Enabling TES after all PCI bus mastering has been disabled demonstrates the translation-activation path in the test configuration; it does not establish readiness to allow device DMA. RMRR enforcement, requester coverage on physical firmware, failure recovery, and real-device IOMMU validation remain prerequisites before bus mastering can be re-enabled. User DMA remains denied.
 
-Wesikernel belum menyediakan lingkungan desktop, aplikasi pengguna, atau kompatibilitas umum dengan aplikasi Linux/Windows. Proyek ini berfokus pada pengembangan kernel dan belum direkomendasikan untuk penggunaan produksi.
+Wesikernel does not yet provide a desktop environment, end-user applications, or general compatibility with Linux or Windows applications. The project focuses on kernel development and is not recommended for production use.
 
-## Kontribusi
+## Contributing
 
-Kontribusi dan diskusi teknis dapat berfokus pada:
+Contributions and technical discussions can focus on:
 
 - Rust systems programming.
-- Arsitektur kernel dan operating system.
+- Kernel and operating system architecture.
 - Memory management.
-- SMP dan scheduling.
-- IPC dan capability security.
-- Driver perangkat keras.
-- IOMMU dan DMA isolation.
-- Pengujian boot dan ketahanan kernel.
+- SMP and scheduling.
+- IPC and capability security.
+- Hardware drivers.
+- IOMMU and DMA isolation.
+- Boot testing and kernel reliability.
 
-Setiap perubahan sebaiknya disertai pemeriksaan format, build, dan pengujian yang relevan. Perubahan pada jalur memori, interrupt, DMA, atau driver perlu ditinjau secara khusus karena dapat memengaruhi stabilitas dan keamanan kernel.
+Every change should include formatting checks, a build, and relevant tests. Changes to memory, interrupt, DMA, or driver code require particular care because they can affect kernel stability and security.
 
-## Dokumentasi
+## Documentation
 
 - [Driver Isolation Design](docs/driver-isolation.md)
 - [Kernel Readiness v1.0](docs/kernel-readiness.md)
-- [Repository GitHub](https://github.com/altavista21/Wesikernel)
+- [GitHub Repository](https://github.com/altavista21/Wesikernel)
 
-## Lisensi
+## License
 
-Lihat file `LICENSE` pada repository untuk mengetahui ketentuan lisensi proyek.
+See the `LICENSE` file in the repository for the project's license terms.
 
 ---
 
