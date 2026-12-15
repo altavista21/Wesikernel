@@ -175,9 +175,9 @@ fn execute(line: &str) -> bool {
         "help" => print(
             "Perintah SawitOS:\r\n  help       Bantuan\r\n  about      Info sistem\r\n  echo teks  Tampilkan teks\r\n  clear      Bersihkan layar\r\n  hitung A OP B  Kalkulator (+ - * /)\r\n  baca PATH  Baca file (maks. 512 byte)\r\n  tulis PATH TEKS  Timpa isi file yang sudah ada\r\n  surat      Template surat resmi\r\n  agenda     Template notulen rapat\r\n  exit       Keluar\r\n",
         ),
-        "about" => print(
-            "SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n",
-        ),
+        "about" => {
+            print("SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n")
+        }
         "echo" => {
             print(input.strip_prefix("echo").unwrap_or("").trim_start());
             print("\r\n");
@@ -195,7 +195,9 @@ fn execute(line: &str) -> bool {
                     }
                     Err(_) => print("Isi file bukan teks UTF-8 yang valid.\r\n"),
                 },
-                Err(_) => print("Gagal membaca file. Periksa path dan pastikan filesystem terpasang.\r\n"),
+                Err(_) => {
+                    print("Gagal membaca file. Periksa path dan pastikan filesystem terpasang.\r\n")
+                }
             }
         }
         "tulis" => {
@@ -209,9 +211,13 @@ fn execute(line: &str) -> bool {
                 print("Format: tulis /fat32/FILE.TXT teks baru\r\n");
             } else {
                 match write_file(path, 0, content.as_bytes()) {
-                    Ok(count) if count == content.len() => print("Isi file berhasil ditimpa pada posisi awal.\r\n"),
+                    Ok(count) if count == content.len() => {
+                        print("Isi file berhasil ditimpa pada posisi awal.\r\n")
+                    }
                     Ok(_) => print("Penulisan parsial. File tidak diperbesar.\r\n"),
-                    Err(_) => print("Gagal menulis. File harus sudah ada dan ruang tulis harus mencukupi.\r\n"),
+                    Err(_) => print(
+                        "Gagal menulis. File harus sudah ada dan ruang tulis harus mencukupi.\r\n",
+                    ),
                 }
             }
         }
@@ -246,7 +252,9 @@ fn execute(line: &str) -> bool {
 }
 
 fn shell() -> ! {
-    print("\r\nSawitOS 0.1\r\nTerminal administrasi sederhana\r\nKetik 'help' untuk melihat perintah.\r\n\r\n");
+    print(
+        "\r\nSawitOS 0.1\r\nTerminal administrasi sederhana\r\nKetik 'help' untuk melihat perintah.\r\n\r\n",
+    );
     let mut line = [0_u8; LINE_CAPACITY];
     loop {
         print("sawit> ");
