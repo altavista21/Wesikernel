@@ -427,6 +427,22 @@ fn filesystem_self_check() -> bool {
     if count != original.len() || write_file("/fat32/MULTI.BIN", 0, &original) != Ok(count) {
         return false;
     }
+
+    if truncate_file("/fat32/USER.TXT").is_err()
+        || write_file("/fat32/USER.TXT", 0, b"ring3").is_err()
+        || append_file("/fat32/USER.TXT", b"-append").is_err()
+    {
+        return false;
+    }
+    let mut user_file = [0_u8; 32];
+    let user_count = match read_file("/fat32/USER.TXT", 0, &mut user_file) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    if &user_file[..user_count] != b"ring3-append" {
+        return false;
+    }
+
     let mut readback = [0_u8; 32];
     match read_file("/fat32/MULTI.BIN", 0, &mut readback) {
         Ok(read_count) => read_count == count && readback == original,
@@ -488,7 +504,7 @@ pub extern "C" fn _start() -> ! {
     }
     print("[OK] SawitOS shell self-check: calculator bounds verified\r\n");
     if filesystem_self_check() {
-        print("[OK] SawitOS VFS Ring 3 read/write self-check\r\n");
+        print("[OK] SawitOS VFS Ring 3 create/read/write/append self-check\r\n");
     } else {
         print("[WARN] SawitOS VFS self-check skipped or failed; filesystem unavailable\r\n");
     }
