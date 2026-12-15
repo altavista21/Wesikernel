@@ -2,8 +2,7 @@
 //!
 //! Supports MBR FAT32 partitions and superfloppy FAT32 volumes, short 8.3
 //! names, validated ASCII long filenames, nested directories, directory
-//! enumeration, random-access reads, and bounded in-place writes to existing files.
-//! File creation, truncation, append, and file-size changes are not supported yet.
+//! enumeration, random-access reads, file creation, truncation, and extending writes.
 
 use core::hint::spin_loop;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -49,6 +48,7 @@ struct Geometry {
     total_sectors: u32,
     fat_start: u64,
     fat_sectors: u32,
+    fat_count: u8,
     data_start: u64,
     sectors_per_cluster: u8,
     root_cluster: u32,
@@ -62,6 +62,7 @@ pub struct Fat32Volume {
     total_sectors: AtomicU32,
     fat_start: AtomicU64,
     fat_sectors: AtomicU32,
+    fat_count: AtomicU8,
     data_start: AtomicU64,
     sectors_per_cluster: AtomicU8,
     root_cluster: AtomicU32,
@@ -78,6 +79,7 @@ impl Fat32Volume {
             total_sectors: AtomicU32::new(0),
             fat_start: AtomicU64::new(0),
             fat_sectors: AtomicU32::new(0),
+            fat_count: AtomicU8::new(0),
             data_start: AtomicU64::new(0),
             sectors_per_cluster: AtomicU8::new(0),
             root_cluster: AtomicU32::new(0),
@@ -95,6 +97,7 @@ impl Fat32Volume {
             total_sectors: self.total_sectors.load(Ordering::Relaxed),
             fat_start: self.fat_start.load(Ordering::Relaxed),
             fat_sectors: self.fat_sectors.load(Ordering::Relaxed),
+            fat_count: self.fat_count.load(Ordering::Relaxed),
             data_start: self.data_start.load(Ordering::Relaxed),
             sectors_per_cluster: self.sectors_per_cluster.load(Ordering::Relaxed),
             root_cluster: self.root_cluster.load(Ordering::Relaxed),
@@ -161,6 +164,7 @@ pub fn mount(
     volume
         .fat_sectors
         .store(geometry.fat_sectors, Ordering::Relaxed);
+    volume.fat_count.store(geometry.fat_count, Ordering::Relaxed);
     volume
         .data_start
         .store(geometry.data_start, Ordering::Relaxed);
@@ -301,6 +305,7 @@ fn initialize_geometry(
             total_sectors: total32,
             fat_start: partition_lba + u64::from(reserved_sectors),
             fat_sectors: fat32_size,
+            fat_count: fat_count as u8,
             data_start: partition_lba + u64::from(data_offset),
             sectors_per_cluster,
             root_cluster,
@@ -418,6 +423,8 @@ struct DirectoryEntry {
     attributes: u8,
     first_cluster: u32,
     size: u32,
+    entry_lba: u64,
+    entry_offset: usize,
 }
 
 fn lfn_checksum(short_name: &[u8]) -> u8 {
@@ -531,6 +538,8 @@ fn find_entry(
                         attributes: entry[11],
                         first_cluster: ((high << 16) | low) & 0x0fff_ffff,
                         size: u32::from_le_bytes([entry[28], entry[29], entry[30], entry[31]]),
+                        entry_lba: first_lba + sector_index,
+                        entry_offset: offset,
                     });
                 }
             }
@@ -556,6 +565,8 @@ fn resolve_path(
             attributes: 0x10,
             first_cluster: current_cluster,
             size: 0,
+            entry_lba: 0,
+            entry_offset: 0,
         });
     }
 
@@ -619,10 +630,14 @@ fn map_error(error: Fat32Error) -> VfsError {
 }
 
 fn vfs_open(context: usize, path: &[u8], flags: OpenFlags) -> Result<u64, VfsError> {
-    if flags.create || flags.truncate || flags.append {
-        return Err(VfsError::PermissionDenied);
-    }
     let volume = volume_from_context(context).map_err(map_error)?;
+    let (device, geometry) = volume.geometry().map_err(map_error)?;
+    if flags.create && resolve_path(device, &geometry, path).is_err() {
+        create_file(volume, device, &geometry, path)?;
+    }
+    if flags.truncate {
+        truncate_file(volume, device, &geometry, path)?;
+    }
     let (device, geometry) = volume.geometry().map_err(map_error)?;
     if flags.write
         && block::info(device as usize)
@@ -707,20 +722,42 @@ fn vfs_read(
     Ok(copied)
 }
 
-fn vfs_write(context: usize, handle: u64, offset: u64, buffer: &[u8]) -> Result<usize, VfsError> {
-    let volume = volume_from_context(context).map_err(map_error)?;
-    let (device, geometry) = volume.geometry().map_err(map_error)?;
-    let first_cluster = (handle >> 32) as u32;
-    let file_size = handle as u32;
-    if buffer.is_empty() || offset >= u64::from(file_size) {
+fn vfs_write(
+    context: usize,
+    path: &[u8],
+    _handle: u64,
+    offset: u64,
+    buffer: &[u8],
+) -> Result<usize, VfsError> {
+    if buffer.is_empty() {
         return Ok(0);
     }
-    if first_cluster < 2 {
+    let volume = volume_from_context(context).map_err(map_error)?;
+    let (device, geometry) = volume.geometry().map_err(map_error)?;
+    let _guard = WriteGuard::acquire(&volume.write_lock);
+    let mut entry = resolve_path(device, &geometry, path).map_err(map_error)?;
+    if entry.attributes & 0x10 != 0 || entry.entry_lba == 0 {
+        return Err(VfsError::PermissionDenied);
+    }
+    let end = offset.checked_add(buffer.len() as u64).ok_or(VfsError::Io)?;
+    if end > 64 * 1024 * 1024 || end > u64::from(u32::MAX) {
         return Err(VfsError::Io);
     }
-
-    let _guard = WriteGuard::acquire(&volume.write_lock);
-    let remaining = (u64::from(file_size) - offset).min(buffer.len() as u64) as usize;
+    if offset > u64::from(entry.size) {
+        let gap = (offset - u64::from(entry.size)) as usize;
+        write_file_range(device, &geometry, &mut entry.first_cluster, u64::from(entry.size), &ZERO_BUFFER[..gap.min(ZERO_BUFFER.len())]).map_err(map_error)?;
+        let mut zeroed = gap.min(ZERO_BUFFER.len());
+        while zeroed < gap {
+            let count = (gap - zeroed).min(ZERO_BUFFER.len());
+            write_file_range(device, &geometry, &mut entry.first_cluster, u64::from(entry.size) + zeroed as u64, &ZERO_BUFFER[..count]).map_err(map_error)?;
+            zeroed += count;
+        }
+    }
+    let written = write_file_range(device, &geometry, &mut entry.first_cluster, offset, buffer).map_err(map_error)?;
+    let new_size = entry.size.max(u32::try_from(end).map_err(|_| VfsError::Io)?);
+    update_directory_entry(device, entry, entry.first_cluster, new_size).map_err(map_error)?;
+    Ok(written)
+}
     let cluster_bytes = u64::from(geometry.sectors_per_cluster) * SECTOR_SIZE as u64;
     let mut cluster_index = offset / cluster_bytes;
     let mut cluster = first_cluster;
