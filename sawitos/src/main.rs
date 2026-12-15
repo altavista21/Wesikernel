@@ -84,16 +84,11 @@ fn write_file(path: &str, offset: u64, input: &[u8]) -> Result<usize, u64> {
     }
 }
 
-
 fn truncate_file(path: &str) -> Result<(), u64> {
     if path.is_empty() || path.len() > 256 {
         return Err((-22_i64) as u64);
     }
-    let result = syscall(
-        SYS_FS_TRUNCATE,
-        path.as_ptr() as u64,
-        path.len() as u64,
-    );
+    let result = syscall(SYS_FS_TRUNCATE, path.as_ptr() as u64, path.len() as u64);
     if (result as i64) < 0 {
         Err(result)
     } else {
@@ -168,8 +163,7 @@ fn edit_document(path: &str) {
             print("Batas dokumen 512 byte tercapai. Menyimpan isi yang sudah masuk.\r\n");
             break;
         }
-        content[content_length..content_length + line_length]
-            .copy_from_slice(&line[..line_length]);
+        content[content_length..content_length + line_length].copy_from_slice(&line[..line_length]);
         content_length += line_length;
         content[content_length] = b'\n';
         content_length += 1;
@@ -356,7 +350,9 @@ fn execute(line: &str) -> bool {
             const TEMPLATE: &str = "TEMPLATE NOTULEN RAPAT\r\nHari/Tanggal: \r\nWaktu: \r\nTempat: \r\nPimpinan: \r\nPeserta: \r\n\r\nAgenda:\r\n1. \r\n\r\nHasil pembahasan:\r\n1. \r\n\r\nTindak lanjut | Penanggung jawab | Tenggat\r\n";
             if let Some(path) = words.next() {
                 match replace_file(path, TEMPLATE.as_bytes()) {
-                    Ok(_) => print("Template notulen dibuat. Gunakan 'edit PATH' untuk mengisi.\r\n"),
+                    Ok(_) => {
+                        print("Template notulen dibuat. Gunakan 'edit PATH' untuk mengisi.\r\n")
+                    }
                     Err(_) => print("Gagal menyimpan template notulen.\r\n"),
                 }
             } else {
@@ -401,7 +397,7 @@ fn execute(line: &str) -> bool {
                     _ => print("Gagal menambahkan baris CSV.\r\n"),
                 }
             }
-        },
+        }
         "exit" => return false,
         _ => print("Perintah tidak dikenal. Ketik 'help' untuk bantuan.\r\n"),
     }
