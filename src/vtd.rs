@@ -646,8 +646,8 @@ fn pci_command_allows_dma_mapping(command: u16) -> bool {
 }
 
 fn requester_bus_mastering_disabled(requester: crate::pci::PciAddress) -> Result<bool, VtdError> {
-    let command = crate::pci::read_config(requester, 0x04)
-        .ok_or(VtdError::DmaDomainUnavailable)? as u16;
+    let command =
+        crate::pci::read_config(requester, 0x04).ok_or(VtdError::DmaDomainUnavailable)? as u16;
     Ok(pci_command_allows_dma_mapping(command))
 }
 
