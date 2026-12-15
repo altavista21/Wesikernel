@@ -519,7 +519,10 @@ fn filesystem_self_check() -> bool {
     }
 
     let mut readback = [0_u8; 32];
-    if !matches!(read_file("/fat32/MULTI.BIN", 0, &mut readback), Ok(read_count) if read_count == count && readback == original) {
+    if !matches!(
+        read_file("/fat32/MULTI.BIN", 0, &mut readback),
+        Ok(read_count) if read_count == count && readback == original
+    ) {
         return false;
     }
 
@@ -538,7 +541,7 @@ fn filesystem_self_check() -> bool {
             Ok(value) if value == chunk.len() => value,
             _ => return false,
         };
-        if chunk != document[offset..offset + count] {
+        if chunk[..] != document[offset..offset + count] {
             return false;
         }
         offset += count;
@@ -581,7 +584,7 @@ fn filesystem_self_check() -> bool {
     print_csv(csv_path);
     let mut csv_readback = [0_u8; 512];
     if read_file(csv_path, 512, &mut csv_readback) != Ok(512)
-        || csv_readback != csv[512..1024]
+        || csv_readback[..] != csv[512..1024]
     {
         return false;
     }
