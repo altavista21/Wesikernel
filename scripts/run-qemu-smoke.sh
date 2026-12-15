@@ -178,6 +178,8 @@ required_markers=(
     "[OK] Ring 3 timer preemption: two isolated user tasks were time-sliced, resumed, and completed"
     "[OK] Ring 3 block driver service: simultaneous BSP/AP clients completed capability-checked reads through the serialized kernel AHCI broker"
     "[OK] SMP scheduler shutdown: all AP workers stopped after user services completed"
+    "[OK] SawitOS shell: Ring 3 process launched; COM1 console ready"
+    "[OK] SawitOS shell self-check: calculator bounds verified"
     "[OK] FAT32 QEMU integration: mount, short/LFN lookup, directory enumeration, nested read, in-place write/readback, EOF bounds, and create rejection verified"
     "[OK] AHCI command engine:"
     "[OK] AHCI IDENTIFY DEVICE:"
