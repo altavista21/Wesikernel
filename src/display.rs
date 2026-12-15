@@ -202,18 +202,23 @@ fn draw_desktop() {
     fill_rect(14, 46, width - 28, height - TASKBAR_HEIGHT - 58, 0x00f4f6f8);
     fill_rect(20, 52, width - 40, 2, 0x00d6dee3);
 
-    let tile_y = 88;
     let colors = [0x003b82a0, 0x006a8f62, 0x008b735b, 0x006d7390];
     let labels = ["TERMINAL", "SURAT", "NOTULEN", "DATA CSV"];
     for index in 0..4 {
-        let x = 28 + index as u64 * 104;
+        let (x, tile_y, tile_size) = tile_bounds(index as u64);
         let color = colors[index];
-        fill_rect(x, tile_y, 68, 68, color);
-        fill_rect(x + 12, tile_y + 12, 44, 44, 0x00ffffff);
-        fill_rect(x + 18, tile_y + 20, 30, 4, color);
-        fill_rect(x + 18, tile_y + 29, 24, 4, color);
-        fill_rect(x + 18, tile_y + 38, 27, 4, color);
-        draw_text(x - 2, tile_y + 74, labels[index], 0x00ffffff);
+        fill_rect(x, tile_y, tile_size, tile_size, color);
+        fill_rect(
+            x + 10,
+            tile_y + 10,
+            tile_size - 20,
+            tile_size - 20,
+            0x00ffffff,
+        );
+        fill_rect(x + 16, tile_y + 18, tile_size - 32, 4, color);
+        fill_rect(x + 16, tile_y + 27, tile_size - 36, 4, color);
+        fill_rect(x + 16, tile_y + 36, tile_size - 34, 4, color);
+        draw_text(x.saturating_sub(2), tile_y + tile_size + 6, labels[index], 0x00ffffff);
     }
     fill_rect(20, height - 34, 26, 22, 0x003b82a0);
     draw_text(58, height - 29, "SAWITOS", 0x00ffffff);
@@ -229,6 +234,15 @@ fn draw_desktop() {
     if POINTER_DRAWN.load(Ordering::Acquire) != 0 {
         toggle_pointer(POINTER_X.load(Ordering::Relaxed), POINTER_Y.load(Ordering::Relaxed));
     }
+}
+
+fn tile_bounds(index: u64) -> (u64, u64, u64) {
+    let compact = WIDTH.load(Ordering::Acquire) < 480;
+    let size = if compact { 56 } else { 68 };
+    let spacing = if compact { 74 } else { 104 };
+    let start = if compact { 14 } else { 28 };
+    let y = if HEIGHT.load(Ordering::Acquire) < 320 { 76 } else { 88 };
+    (start + index * spacing, y, size)
 }
 
 fn draw_text(x: u64, y: u64, text: &str, color: u32) {
@@ -385,10 +399,13 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         }
     }
 
-    let tile_y = 88;
-    if y >= tile_y && y < tile_y + 68 {
-        let index = x.saturating_sub(28) / 104;
-        if index < 4 && x >= 28 + index * 104 && x < 96 + index * 104 {
+    for index in 0..4 {
+        let (tile_x, tile_y, tile_size) = tile_bounds(index);
+        if x >= tile_x
+            && x < tile_x + tile_size
+            && y >= tile_y
+            && y < tile_y + tile_size + 18
+        {
             launch_app(index as u8);
             return;
         }
