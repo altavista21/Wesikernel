@@ -67,6 +67,21 @@ static PITCH: AtomicU64 = AtomicU64::new(0);
 static CURSOR_X: AtomicU64 = AtomicU64::new(16);
 static CURSOR_Y: AtomicU64 = AtomicU64::new(52);
 static ESCAPE_STATE: AtomicU64 = AtomicU64::new(0);
+static WINDOW_X: AtomicU64 = AtomicU64::new(72);
+static WINDOW_Y: AtomicU64 = AtomicU64::new(72);
+static WINDOW_OPEN: AtomicU64 = AtomicU64::new(0);
+static WINDOW_MINIMIZED: AtomicU64 = AtomicU64::new(0);
+static WINDOW_DRAGGING: AtomicU64 = AtomicU64::new(0);
+static DRAG_OFFSET_X: AtomicU64 = AtomicU64::new(0);
+static DRAG_OFFSET_Y: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_APP: AtomicU64 = AtomicU64::new(0);
+static POINTER_X: AtomicU64 = AtomicU64::new(20);
+static POINTER_Y: AtomicU64 = AtomicU64::new(80);
+static POINTER_DRAWN: AtomicU64 = AtomicU64::new(0);
+static LAST_BUTTONS: AtomicU64 = AtomicU64::new(0);
+static MOUSE_PACKET: [core::sync::atomic::AtomicU8; 3] =
+    [const { core::sync::atomic::AtomicU8::new(0) }; 3];
+static MOUSE_PACKET_INDEX: AtomicU64 = AtomicU64::new(0);
 
 /// Initializes the framebuffer and paints the SawitOS desktop.
 pub fn initialize() -> bool {
@@ -187,23 +202,210 @@ fn draw_desktop() {
     fill_rect(14, 46, width - 28, height - TASKBAR_HEIGHT - 58, 0x00f4f6f8);
     fill_rect(20, 52, width - 40, 2, 0x00d6dee3);
 
-    let tile_y = 92;
-    for (index, color) in [0x003b82a0, 0x006a8f62, 0x008b735b]
-        .iter()
-        .copied()
-        .enumerate()
-    {
-        let x = 36 + index as u64 * 104;
-        fill_rect(x, tile_y, 64, 64, color);
-        fill_rect(x + 12, tile_y + 12, 40, 40, 0x00ffffff);
-        fill_rect(x + 18, tile_y + 20, 28, 4, color);
-        fill_rect(x + 18, tile_y + 29, 22, 4, color);
-        fill_rect(x + 18, tile_y + 38, 25, 4, color);
+    let tile_y = 88;
+    let colors = [0x003b82a0, 0x006a8f62, 0x008b735b, 0x006d7390];
+    let labels = ["TERMINAL", "SURAT", "NOTULEN", "DATA CSV"];
+    for index in 0..4 {
+        let x = 28 + index as u64 * 104;
+        let color = colors[index];
+        fill_rect(x, tile_y, 68, 68, color);
+        fill_rect(x + 12, tile_y + 12, 44, 44, 0x00ffffff);
+        fill_rect(x + 18, tile_y + 20, 30, 4, color);
+        fill_rect(x + 18, tile_y + 29, 24, 4, color);
+        fill_rect(x + 18, tile_y + 38, 27, 4, color);
+        draw_text(x - 2, tile_y + 74, labels[index], 0x00ffffff);
     }
     fill_rect(20, height - 34, 26, 22, 0x003b82a0);
-    fill_rect(54, height - 29, 110, 12, 0x00374b58);
+    draw_text(58, height - 29, "SAWITOS", 0x00ffffff);
+    fill_rect(148, height - 29, 120, 12, 0x00374b58);
+    draw_text(154, height - 29, "APLIKASI", 0x00ffffff);
     CURSOR_X.store(16, Ordering::Release);
     CURSOR_Y.store(52, Ordering::Release);
+    if WINDOW_OPEN.load(Ordering::Acquire) != 0
+        && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0
+    {
+        draw_window();
+    }
+}
+
+fn draw_text(x: u64, y: u64, text: &str, color: u32) {
+    let mut cursor = x;
+    for byte in text.bytes() {
+        if byte.is_ascii() {
+            let rows = glyph(byte.to_ascii_uppercase());
+            for (row, bits) in rows.iter().copied().enumerate() {
+                for column in 0..5 {
+                    if bits & (1 << (4 - column)) != 0 {
+                        pixel(cursor + column, y + row as u64, color);
+                    }
+                }
+            }
+        }
+        cursor += 7;
+    }
+}
+
+fn draw_window() {
+    let x = WINDOW_X.load(Ordering::Acquire);
+    let y = WINDOW_Y.load(Ordering::Acquire);
+    let width = WIDTH.load(Ordering::Acquire);
+    let height = HEIGHT.load(Ordering::Acquire);
+    let window_width = width.saturating_sub(48).min(420).max(260);
+    let window_height = height.saturating_sub(120).min(280).max(160);
+    let x = x.min(width.saturating_sub(window_width + 8));
+    let y = y.min(height.saturating_sub(window_height + TASKBAR_HEIGHT + 8));
+    WINDOW_X.store(x, Ordering::Release);
+    WINDOW_Y.store(y, Ordering::Release);
+    fill_rect(x, y, window_width, window_height, 0x001a303d);
+    fill_rect(x + 2, y + 2, window_width - 4, window_height - 4, 0x00f4f6f8);
+    fill_rect(x + 2, y + 2, window_width - 4, 26, 0x00374b58);
+    let title = match ACTIVE_APP.load(Ordering::Acquire) {
+        1 => "SURAT RESMI",
+        2 => "NOTULEN RAPAT",
+        3 => "DATA CSV",
+        _ => "TERMINAL",
+    };
+    draw_text(x + 12, y + 11, title, 0x00ffffff);
+    fill_rect(x + window_width - 42, y + 7, 12, 12, 0x006a8f62);
+    fill_rect(x + window_width - 22, y + 7, 12, 12, 0x00c45b54);
+    draw_text(x + 14, y + 42, "SAWITOS DESKTOP", 0x001a303d);
+    match ACTIVE_APP.load(Ordering::Acquire) {
+        1 => draw_text(x + 14, y + 62, "Template surat resmi tersimpan di FAT32.", 0x001a303d),
+        2 => draw_text(x + 14, y + 62, "Template notulen tersimpan di FAT32.", 0x001a303d),
+        3 => draw_text(x + 14, y + 62, "Tabel CSV dibuka melalui terminal.", 0x001a303d),
+        _ => draw_text(x + 14, y + 62, "Terminal administrasi SawitOS.", 0x001a303d),
+    }
+    draw_text(x + 14, y + 82, "Gunakan keyboard untuk mengisi dan mengedit.", 0x001a303d);
+}
+
+fn toggle_pointer(x: u64, y: u64) {
+    for row in 0..9 {
+        for column in 0..7 {
+            if column == 0 || row == 0 || column == row / 2 {
+                let px = x + column;
+                let py = y + row;
+                if px < WIDTH.load(Ordering::Acquire) && py < HEIGHT.load(Ordering::Acquire) {
+                    let base = BASE.load(Ordering::Acquire);
+                    let offset = py * PITCH.load(Ordering::Acquire) + px * 4;
+                    // SAFETY: Coordinates are checked against the validated framebuffer.
+                    unsafe {
+                        let target = (base + offset) as *mut u32;
+                        let previous = ptr::read_volatile(target);
+                        ptr::write_volatile(target, previous ^ 0x00ffffff);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Consumes one byte from a standard three-byte PS/2 mouse packet.
+pub fn mouse_byte(byte: u8) {
+    let index = MOUSE_PACKET_INDEX.load(Ordering::Relaxed);
+    if index == 0 && byte & 0x08 == 0 {
+        return;
+    }
+    MOUSE_PACKET[index as usize].store(byte, Ordering::Relaxed);
+    let next = (index + 1) % 3;
+    MOUSE_PACKET_INDEX.store(next, Ordering::Release);
+    if next == 0 {
+        let flags = MOUSE_PACKET[0].load(Ordering::Relaxed);
+        if flags & 0xc0 != 0 {
+            return;
+        }
+        let dx = MOUSE_PACKET[1].load(Ordering::Relaxed) as i8;
+        let dy = -(MOUSE_PACKET[2].load(Ordering::Relaxed) as i8);
+        mouse_event(dx, dy, flags & 0x07);
+    }
+}
+
+/// Updates the pointer and dispatches desktop clicks, window dragging, and controls.
+pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
+    let width = WIDTH.load(Ordering::Acquire);
+    let height = HEIGHT.load(Ordering::Acquire);
+    if width == 0 || height == 0 {
+        return;
+    }
+    let old_x = POINTER_X.load(Ordering::Relaxed);
+    let old_y = POINTER_Y.load(Ordering::Relaxed);
+    if POINTER_DRAWN.swap(0, Ordering::AcqRel) != 0 {
+        toggle_pointer(old_x, old_y);
+    }
+    let x = (old_x as i64 + i64::from(dx)).clamp(0, width.saturating_sub(8) as i64) as u64;
+    let y = (old_y as i64 + i64::from(dy)).clamp(0, height.saturating_sub(10) as i64) as u64;
+    POINTER_X.store(x, Ordering::Release);
+    POINTER_Y.store(y, Ordering::Release);
+    toggle_pointer(x, y);
+    POINTER_DRAWN.store(1, Ordering::Release);
+
+    let previous = LAST_BUTTONS.swap(u64::from(buttons), Ordering::AcqRel) as u8;
+    if WINDOW_DRAGGING.load(Ordering::Acquire) != 0 && buttons & 1 != 0 {
+        WINDOW_X.store(x.saturating_sub(DRAG_OFFSET_X.load(Ordering::Relaxed)), Ordering::Release);
+        WINDOW_Y.store(y.saturating_sub(DRAG_OFFSET_Y.load(Ordering::Relaxed)), Ordering::Release);
+        draw_desktop();
+        return;
+    }
+    if buttons & 1 == 0 {
+        WINDOW_DRAGGING.store(0, Ordering::Release);
+    }
+    if buttons & 1 == 0 || previous & 1 != 0 {
+        return;
+    }
+
+    if WINDOW_OPEN.load(Ordering::Acquire) != 0 && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0 {
+        let wx = WINDOW_X.load(Ordering::Acquire);
+        let wy = WINDOW_Y.load(Ordering::Acquire);
+        let ww = width.saturating_sub(48).min(420).max(260);
+        if x >= wx && x < wx + ww && y >= wy && y < wy + 30 {
+            if x >= wx + ww - 26 {
+                WINDOW_OPEN.store(0, Ordering::Release);
+                WINDOW_DRAGGING.store(0, Ordering::Release);
+                draw_desktop();
+                return;
+            }
+            if x >= wx + ww - 48 {
+                WINDOW_MINIMIZED.store(1, Ordering::Release);
+                WINDOW_DRAGGING.store(0, Ordering::Release);
+                draw_desktop();
+                return;
+            }
+            DRAG_OFFSET_X.store(x - wx, Ordering::Release);
+            DRAG_OFFSET_Y.store(y - wy, Ordering::Release);
+            WINDOW_DRAGGING.store(1, Ordering::Release);
+            return;
+        }
+    }
+
+    let tile_y = 88;
+    if y >= tile_y && y < tile_y + 68 {
+        let index = x.saturating_sub(28) / 104;
+        if index < 4 && x >= 28 + index * 104 && x < 96 + index * 104 {
+            launch_app(index as u8);
+            return;
+        }
+    }
+    if y >= height.saturating_sub(TASKBAR_HEIGHT) && x < 280 {
+        let app = if x < 48 { 0 } else { ACTIVE_APP.load(Ordering::Acquire) };
+        WINDOW_OPEN.store(1, Ordering::Release);
+        WINDOW_MINIMIZED.store(0, Ordering::Release);
+        ACTIVE_APP.store(app, Ordering::Release);
+        draw_desktop();
+    }
+}
+
+fn launch_app(app: u8) {
+    ACTIVE_APP.store(u64::from(app), Ordering::Release);
+    WINDOW_OPEN.store(1, Ordering::Release);
+    WINDOW_MINIMIZED.store(0, Ordering::Release);
+    WINDOW_DRAGGING.store(0, Ordering::Release);
+    draw_desktop();
+    let command: &[u8] = match app {
+        1 => b"surat /fat32/Surat.txt\n",
+        2 => b"agenda /fat32/Notulen.txt\n",
+        3 => b"csv /fat32/Data.csv\n",
+        _ => b"clear\n",
+    };
+    let _ = crate::keyboard::queue_text(command);
 }
 
 fn clear_terminal() {
