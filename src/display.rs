@@ -926,7 +926,7 @@ pub fn kidang_key(byte: u8) -> bool {
     if KIDANG_INPUT_FOCUSED.load(Ordering::Acquire) == 0 {
         return false;
     }
-    if byte == b'\n' || byte == b'\\r' {
+    if byte == b'\n' {
         let _ = submit_kidang_address();
         return true;
     }
