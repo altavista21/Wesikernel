@@ -5,7 +5,8 @@ Dokumen ini berisi catatan implementasi untuk pengembang. Panduan instalasi, spe
 ## Implementasi bootstrap
 
 - Desktop framebuffer bergaya XFCE dengan panel atas/bawah, menu aplikasi, dan ikon desktop dua kolom.
-- Menu aplikasi dengan empat pintasan: Terminal, Surat, Notulen, dan Data CSV.
+- Menu aplikasi dengan pintasan Terminal, Surat, Notulen, Data CSV, dan Pengelola Berkas.
+- File browser Ring 3 memakai syscall FS_READDIR (17) dan FS_STAT (18) untuk menelusuri direktori FAT32 dan membaca metadata file.
 - Input keyboard PS/2 dan polling paket mouse PS/2 tiga byte.
 - Peluncuran aplikasi dari menu atau ikon desktop.
 - Pengelolaan satu jendela aktif: drag, minimize, restore, dan close.
@@ -31,6 +32,7 @@ Dokumen ini berisi catatan implementasi untuk pengembang. Panduan instalasi, spe
 | `csv-buat PATH HEADER` | Buat CSV |
 | `csv-tambah PATH BARIS` | Tambah baris CSV | 
 | `browser PATH` | Baca dan tampilkan HTML lokal dalam bentuk teks |
+| `files PATH` | Daftar file dan subfolder pada direktori FAT32 |
 | `hitung A OP B` | Kalkulator |
 | `clear` | Bersihkan terminal |
 | `exit` | Keluar dari shell |
@@ -59,6 +61,7 @@ Skrip smoke test mencakup operasi filesystem Ring 3, nama panjang ASCII, pertumb
 
 - Nama panjang baru mendukung ASCII, belum UTF-16 Unicode penuh.
 - File dibuat di direktori yang sudah ada; perintah `mkdir` belum tersedia.
+- File manager masih berupa penjelajah direktori berbasis teks; hapus, rename, move, dan pembuatan folder belum tersedia.
 - Editor membatasi dokumen hingga 4.096 byte dan input baris hingga 128 byte.
 - Satu syscall filesystem mentransfer maksimal 512 byte; file lebih besar memakai operasi offset berulang.
 - Mini Browser baru mendukung HTML lokal sebagai teks sederhana; CSS, JavaScript, gambar, tautan interaktif, HTTP/HTTPS, DNS, dan TLS belum tersedia. 
