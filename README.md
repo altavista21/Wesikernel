@@ -22,7 +22,7 @@ SawitOS adalah lingkungan sistem operasi eksperimental yang dibangun di atas ker
 
 - Desktop framebuffer bergaya XFCE: panel atas, panel bawah, menu aplikasi, ikon desktop dua kolom, dan indikator aplikasi aktif.
 - Menu aplikasi dapat dibuka dari tombol **Menu** di panel bawah; aplikasi juga dapat dibuka langsung dari ikon desktop.
-- File manager awal untuk melihat isi folder FAT32, membedakan folder dan file, serta melihat ukuran file.
+- File manager grafis untuk menelusuri folder FAT32 dengan mouse, membedakan folder/file, dan membuka file teks di editor.
 - Input keyboard dan mouse PS/2 melalui polling.
 - Pengelolaan satu jendela aktif dengan kontrol pindah, minimize, restore, dan close. Ini belum merupakan window manager multi-jendela penuh.
 - Shell administrasi berjalan sebagai proses Ring 3.
@@ -178,7 +178,7 @@ Jendela yang aktif dapat dipindahkan dengan mouse. Tombol pada bilah jendela dig
 
 ### Pengelola file
 
-Klik ikon **Berkas** di desktop atau pilih **Pengelola Berkas** dari menu aplikasi. File manager menampilkan daftar isi folder FAT32, jenis item, dan ukuran file.
+Klik ikon **Berkas** di desktop atau pilih **Pengelola Berkas** dari menu aplikasi. File manager grafis menampilkan isi folder FAT32. Klik folder untuk masuk, klik **UP** untuk kembali ke folder induk, dan klik file teks untuk membukanya di editor.
 
 Perintah yang tersedia:
 
@@ -260,7 +260,7 @@ Untuk saat ini, jangan menyimpan satu-satunya salinan dokumen penting di SawitOS
 
 - Belum tersedia installer grafis untuk instalasi permanen ke SSD/HDD.
 - Desktop bergaya XFCE ini masih satu jendela aktif, belum mendukung beberapa jendela aplikasi yang hidup bersamaan.
-- File manager saat ini masih berupa penjelajah folder berbasis teks. Pembuatan folder, penghapusan, pemindahan, dan penggantian nama file belum tersedia melalui antarmuka.
+- File manager sudah memiliki penjelajahan folder grafis dan pembukaan file teks. Pembuatan folder, penghapusan, pemindahan, penggantian nama, dan pratinjau file nonteks belum tersedia.
 - Editor teks memiliki batas 4 KiB per dokumen dan batas input 128 byte per baris.
 - Nama file panjang baru mendukung ASCII, belum Unicode penuh.
 - CSV merupakan tampilan tabel terminal, bukan aplikasi spreadsheet dengan formula.
