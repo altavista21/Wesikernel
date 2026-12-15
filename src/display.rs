@@ -4,7 +4,7 @@
 //! taskbar, application tiles, and a text console rendered into the framebuffer.
 
 use core::ptr;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 const FRAMEBUFFER_REQUEST_ID: [u64; 4] = [
     0xc7b1_dd30_df4c_8b88,
@@ -76,6 +76,8 @@ static WINDOW_DRAGGING: AtomicU64 = AtomicU64::new(0);
 static DRAG_OFFSET_X: AtomicU64 = AtomicU64::new(0);
 static DRAG_OFFSET_Y: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_APP: AtomicU64 = AtomicU64::new(0);
+static FILE_MANAGER_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+static FILE_MANAGER_PATH_LEN: AtomicU64 = AtomicU64::new(0);
 static POINTER_X: AtomicU64 = AtomicU64::new(20);
 static POINTER_Y: AtomicU64 = AtomicU64::new(80);
 static POINTER_DRAWN: AtomicU64 = AtomicU64::new(0);
@@ -245,6 +247,154 @@ fn draw_desktop() {
     }
 }
 
+fn set_file_manager_path(path: &[u8]) {
+    if path.is_empty() || path.len() > 256 || path[0] != b'/' {
+        return;
+    }
+    for (index, byte) in path.iter().copied().enumerate() {
+        FILE_MANAGER_PATH[index].store(byte, Ordering::Relaxed);
+    }
+    FILE_MANAGER_PATH_LEN.store(path.len() as u64, Ordering::Release);
+}
+
+fn get_file_manager_path(output: &mut [u8; 256]) -> usize {
+    let length = (FILE_MANAGER_PATH_LEN.load(Ordering::Acquire) as usize).min(output.len());
+    for (index, byte) in output[..length].iter_mut().enumerate() {
+        *byte = FILE_MANAGER_PATH[index].load(Ordering::Relaxed);
+    }
+    length
+}
+
+fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
+    let mut path = [0_u8; 256];
+    let path_length = get_file_manager_path(&mut path);
+    let path_text = core::str::from_utf8(&path[..path_length]).unwrap_or("/fat32");
+    draw_text(x + 12, y + 42, "LOKASI:", 0x001a303d);
+    draw_text(x + 64, y + 42, path_text, 0x001a303d);
+    fill_rect(x + 8, y + 54, window_width - 16, 1, 0x00c8d2d5);
+    fill_rect(x + 8, y + 58, window_width - 16, 14, 0x00e2e9eb);
+    draw_text(x + 14, y + 62, "UP   TYPE   NAMA", 0x00223640);
+
+    let mut index = 0_usize;
+    let mut row = 0_usize;
+    let mut name = [0_u8; 128];
+    let max_rows = ((window_height.saturating_sub(88)) / 14).min(8) as usize;
+    while row < max_rows {
+        let count = match crate::vfs::read_dir(path_text.as_bytes(), index, &mut name) {
+            Ok(value) => value,
+            Err(_) => {
+                draw_text(x + 14, y + 82, "GAGAL MEMBACA FOLDER", 0x00a33b35);
+                return;
+            }
+        };
+        if count == 0 {
+            break;
+        }
+        index += 1;
+        let entry_name = match core::str::from_utf8(&name[..count]) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        let mut child = [0_u8; 256];
+        let separator = usize::from(!path_text.ends_with('/'));
+        let child_length = path_length + separator + count;
+        if child_length > child.len() {
+            continue;
+        }
+        child[..path_length].copy_from_slice(&path[..path_length]);
+        let mut cursor = path_length;
+        if separator != 0 {
+            child[cursor] = b'/';
+            cursor += 1;
+        }
+        child[cursor..cursor + count].copy_from_slice(&name[..count]);
+        let metadata = crate::vfs::stat(&child[..child_length]);
+        let (kind, color) = match metadata {
+            Ok(value) if value.node_type == crate::vfs::NodeType::Directory => ("DIR ", 0x003b6572),
+            Ok(_) => ("FILE", 0x00223640),
+            Err(_) => ("----", 0x00805050),
+        };
+        let row_y = y + 78 + row as u64 * 14;
+        if row % 2 == 0 {
+            fill_rect(x + 8, row_y - 2, window_width - 16, 13, 0x00edf1f2);
+        }
+        draw_text(x + 14, row_y, kind, color);
+        draw_text(x + 58, row_y, entry_name, 0x001a303d);
+        row += 1;
+    }
+    if row == 0 {
+        draw_text(x + 14, y + 82, "FOLDER KOSONG", 0x00556870);
+    }
+    draw_text(x + 12, y + window_height - 18, "KLIK FOLDER UNTUK MEMBUKA", 0x00556870);
+}
+
+fn file_manager_click(pointer_x: u64, pointer_y: u64, window_x: u64, window_y: u64, window_width: u64, window_height: u64) -> bool {
+    if pointer_x < window_x + 8 || pointer_x >= window_x + window_width - 8
+        || pointer_y < window_y + 58 || pointer_y >= window_y + window_height - 22
+    {
+        return false;
+    }
+    let mut path = [0_u8; 256];
+    let path_length = get_file_manager_path(&mut path);
+    let path_text = match core::str::from_utf8(&path[..path_length]) {
+        Ok(value) => value,
+        Err(_) => return true,
+    };
+    let row = pointer_y.saturating_sub(window_y + 78) / 14;
+    if pointer_y < window_y + 76 {
+        if path_text.len() > 6 {
+            let mut parent_length = path_text.len();
+            while parent_length > 6 && path_text.as_bytes()[parent_length - 1] != b'/' {
+                parent_length -= 1;
+            }
+            if parent_length > 6 {
+                parent_length -= 1;
+            }
+            set_file_manager_path(&path[..parent_length]);
+            draw_desktop();
+        }
+        return true;
+    }
+    let mut name = [0_u8; 128];
+    let count = match crate::vfs::read_dir(path_text.as_bytes(), row as usize, &mut name) {
+        Ok(value) if value != 0 => value,
+        _ => return true,
+    };
+    let mut child = [0_u8; 256];
+    let separator = usize::from(!path_text.ends_with('/'));
+    let child_length = path_length + separator + count;
+    if child_length > child.len() {
+        return true;
+    }
+    child[..path_length].copy_from_slice(&path[..path_length]);
+    let mut cursor = path_length;
+    if separator != 0 {
+        child[cursor] = b'/';
+        cursor += 1;
+    }
+    child[cursor..cursor + count].copy_from_slice(&name[..count]);
+    match crate::vfs::stat(&child[..child_length]) {
+        Ok(metadata) if metadata.node_type == crate::vfs::NodeType::Directory => {
+            set_file_manager_path(&child[..child_length]);
+            draw_desktop();
+        }
+        Ok(_) => {
+            let mut command = [0_u8; 270];
+            let prefix = b"edit \"";
+            let mut length = prefix.len();
+            command[..length].copy_from_slice(prefix);
+            command[length..length + child_length].copy_from_slice(&child[..child_length]);
+            length += child_length;
+            command[length] = b'"';
+            command[length + 1] = b'\n';
+            length += 2;
+            let _ = crate::keyboard::queue_text(&command[..length]);
+        }
+        Err(_) => {}
+    }
+    true
+}
+
 fn active_app_title() -> &'static str {
     match ACTIVE_APP.load(Ordering::Acquire) {
         1 => "SURAT",
@@ -341,6 +491,12 @@ fn draw_window() {
     draw_text(x + 12, y + 11, title, 0x00ffffff);
     fill_rect(x + window_width - 42, y + 7, 12, 12, 0x006a8f62);
     fill_rect(x + window_width - 22, y + 7, 12, 12, 0x00c45b54);
+    if ACTIVE_APP.load(Ordering::Acquire) == 4 {
+        draw_file_manager(x, y, window_width, window_height);
+        CURSOR_X.store(x + 14, Ordering::Release);
+        CURSOR_Y.store(y + 108, Ordering::Release);
+        return;
+    }
     draw_text(x + 14, y + 42, "SAWITOS DESKTOP", 0x001a303d);
     match ACTIVE_APP.load(Ordering::Acquire) {
         1 => draw_text(x + 14, y + 62, "Template surat resmi tersimpan di FAT32.", 0x001a303d),
@@ -454,6 +610,11 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         let wx = WINDOW_X.load(Ordering::Acquire);
         let wy = WINDOW_Y.load(Ordering::Acquire);
         let ww = width.saturating_sub(48).min(420).max(260);
+        if ACTIVE_APP.load(Ordering::Acquire) == 4
+            && file_manager_click(x, y, wx, wy, ww, height.saturating_sub(wy + TASKBAR_HEIGHT + 8).min(220).max(160))
+        {
+            return;
+        }
         if x >= wx && x < wx + ww && y >= wy && y < wy + 30 {
             if x >= wx + ww - 26 {
                 WINDOW_OPEN.store(0, Ordering::Release);
@@ -498,6 +659,9 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
 }
 
 fn launch_app(app: u8) {
+    if app == 4 {
+        set_file_manager_path(b"/fat32");
+    }
     MENU_OPEN.store(0, Ordering::Release);
     ACTIVE_APP.store(u64::from(app), Ordering::Release);
     WINDOW_OPEN.store(1, Ordering::Release);
