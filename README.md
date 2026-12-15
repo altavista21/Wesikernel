@@ -1,302 +1,266 @@
-# Wesikernel
+# SawitOS
 
-**A Custom Rust-Based Operating System Kernel**
+**Sistem operasi x86_64 ringan untuk pekerjaan administrasi.**
 
-Wesikernel is an independently developed operating system kernel written in Rust for the x86_64 architecture. It is built on a custom kernel foundation, with a focus on resource management, performance, memory safety, multiprocessing, and hardware control.
+SawitOS adalah lingkungan sistem operasi eksperimental yang dibangun di atas kernel Wesikernel. Fokus awalnya adalah pekerjaan administrasi sederhana: membuat surat, menulis notulen, dan membaca atau mengelola data CSV melalui desktop serta terminal.
 
-Wesikernel uses freestanding Rust (`no_std`) and Limine as its bootloader. It is the technical foundation for a more complete operating system in the future, including the planned SawitOS project.
+> **Status proyek:** SawitOS masih berupa bootstrap/prototipe. Panduan ini menjelaskan cara membangun dan mencoba ISO yang tersedia di branch `sawitos-bootstrap`. Belum ada installer grafis untuk memasang SawitOS secara permanen ke SSD/HDD, dan kompatibilitas komputer fisik belum divalidasi secara menyeluruh.
 
-> **Status:** Under active development and not intended for production use. A successful build or boot does not mean that every kernel feature is complete or ready for everyday use.
+## Daftar isi
 
-## Table of Contents
+- [Fitur saat ini](#fitur-saat-ini)
+- [Spesifikasi komputer](#spesifikasi-komputer)
+- [Cara mencoba tanpa instalasi permanen](#cara-mencoba-tanpa-instalasi-permanen)
+- [Membuat ISO dari source code](#membuat-iso-dari-source-code)
+- [Menjalankan di mesin virtual](#menjalankan-di-mesin-virtual)
+- [Cara menggunakan SawitOS](#cara-menggunakan-sawitos)
+- [Penyimpanan file](#penyimpanan-file)
+- [Batasan saat ini](#batasan-saat-ini)
+- [Dokumentasi kernel](#dokumentasi-kernel)
 
-- [Project Goals](#project-goals)
-- [Key Features](#key-features)
-- [Architecture](#architecture)
-- [Requirements](#requirements)
-- [Getting Started](#getting-started)
-- [Running in VirtualBox](#running-in-virtualbox)
-- [Repository Structure](#repository-structure)
-- [Status and Limitations](#status-and-limitations)
-- [Contributing](#contributing)
+## Fitur saat ini
 
-## Project Goals
+- Desktop framebuffer sederhana dengan ikon **Terminal**, **Surat**, **Notulen**, dan **Data CSV**.
+- Input keyboard dan mouse PS/2 melalui polling.
+- Satu jendela aplikasi aktif dengan kontrol pindah, minimize, restore, dan close.
+- Shell administrasi berjalan sebagai proses Ring 3.
+- Filesystem FAT32 dengan pembuatan file, baca/tulis, append, dan perluasan cluster direktori.
+- Nama file panjang berbasis ASCII, termasuk nama yang mengandung spasi.
+- Editor teks berbasis baris dengan batas dokumen 4 KiB.
+- Pembacaan CSV bertahap, termasuk file yang lebih besar dari 512 byte.
 
-Wesikernel aims to:
+## Spesifikasi komputer
 
-1. Build an independent kernel with direct control over hardware resources.
-2. Provide a structured foundation for memory and process management.
-3. Support multicore systems and task scheduling.
-4. Develop inter-task communication and capability-based access control.
-5. Limit the impact of component failures through driver isolation.
-6. Serve as the foundation for a native operating system that can grow incrementally.
+SawitOS menargetkan komputer **x86_64 (64-bit)**. Komputer 32-bit dan perangkat ARM tidak didukung oleh build ini.
 
-## Key Features
+### Acuan pengujian dan rekomendasi
 
-### 1. Freestanding Rust
-
-- Written in Rust using `#![no_std]` and `#![no_main]`.
-- Does not depend on a host operating system runtime.
-- Uses a release profile with size optimizations and link-time optimization (LTO).
-- Benefits from Rust's type checking and memory-safety guarantees, while still requiring careful auditing of `unsafe` code and hardware interactions.
-
-### 2. Memory Management
-
-- Physical Memory Manager (PMM).
-- Virtual Memory Manager (VMM).
-- x86_64 paging.
-- Page protection and NX support.
-
-### 3. Multiprocessing
-
-- Symmetric Multiprocessing (SMP) support.
-- Secondary CPU initialization.
-- Per-CPU run queues.
-- Scheduler, cooperative yielding, and context switching.
-
-### 4. Communication and Access Control
-
-- Inter-Process Communication (IPC).
-- Capability table with owner and permission checks.
-- Generation-checked handles.
-- Capability revocation.
-- System call validation and user-mode buffer access checks.
-
-### 5. Driver Isolation Foundation
-
-Wesikernel is developing separation between the kernel (Ring 0) and user-mode processes (Ring 3), including IPC endpoints and a device broker. The design goal is to prevent untrusted drivers from receiving unrestricted direct access to kernel memory or hardware.
-
-### 6. Hardware Support
-
-- PCI device discovery.
-- ACPI and interrupt controllers.
-- AHCI/SATA storage driver.
-- Block device layer.
-- Intel VT-d / IOMMU foundations and fail-closed DMA policies.
-
-These features are at different levels of maturity. See [Status and Limitations](#status-and-limitations).
-
-## Architecture
-
-| Area | Implementation / Technology |
+| Komponen | Acuan / rekomendasi |
 |---|---|
-| CPU architecture | x86_64 |
-| Language | Rust |
-| Runtime model | Freestanding, `no_std` |
-| Bootloader | Limine |
-| Memory | PMM, VMM, paging |
-| Multiprocessing | SMP |
-| Scheduling | Kernel scheduler |
-| Communication | IPC |
-| Access control | Capability system |
-| Storage | AHCI/SATA and block layer |
-| DMA protection | Intel VT-d foundation |
-| Boot testing | QEMU |
-| Build system | Cargo |
+| Prosesor | x86_64 64-bit |
+| RAM untuk konfigurasi uji QEMU | 512 MB, sesuai konfigurasi smoke test proyek |
+| RAM yang disarankan untuk VM | 1 GB atau lebih |
+| CPU virtual untuk pengujian lengkap | 4 vCPU, sesuai konfigurasi smoke test |
+| Firmware boot | BIOS atau UEFI 64-bit |
+| Tampilan | Perangkat grafis yang menyediakan framebuffer melalui bootloader |
+| Keyboard | Keyboard PS/2 atau dukungan emulasi PS/2 dari firmware/VM |
+| Mouse | Mouse PS/2; dukungan mouse USB belum divalidasi |
+| Penyimpanan | FAT32; SATA/AHCI menjadi sasaran pengujian kernel |
+| Media boot | ISO bootable atau USB yang ditulis dari ISO |
 
-## Requirements
+**Penting:** 512 MB RAM dan 4 vCPU adalah konfigurasi yang dipakai skrip pengujian QEMU, bukan hasil pengukuran batas minimum komputer fisik. Untuk percobaan di VirtualBox/QEMU, gunakan 4 vCPU dan RAM 1 GB agar tersedia ruang lebih lega. Kompatibilitas GPU, firmware, keyboard/mouse, dan pengendali SATA pada komputer fisik belum dijamin.
 
-The following instructions are intended for a 64-bit Linux development environment.
+## Cara mencoba tanpa instalasi permanen
 
-Required tools:
+Cara paling aman untuk mencoba SawitOS saat ini adalah menjalankannya sebagai mesin virtual. Cara ini tidak mengubah partisi atau sistem operasi utama komputer.
 
-- Rust toolchain and Cargo.
-- Rust target `x86_64-unknown-none`.
-- Git.
-- QEMU for boot testing.
-- Xorriso and build utilities for creating the ISO image.
-- The Limine binary release required by the project configuration.
+Jika sudah memiliki file ISO SawitOS:
 
-### Install tools on Ubuntu/Debian
+1. Buka VirtualBox atau QEMU.
+2. Buat mesin virtual dengan arsitektur x86_64.
+3. Atur 4 vCPU dan RAM 1 GB.
+4. Pasang file ISO sebagai optical drive.
+5. Pilih firmware BIOS atau UEFI 64-bit.
+6. Jalankan mesin virtual dari ISO.
+
+Untuk mencoba pada komputer fisik:
+
+1. Siapkan USB kosong minimal 4 GB. Seluruh isi USB akan terhapus.
+2. Tulis file ISO ke USB menggunakan balenaEtcher atau Rufus dalam mode penulisan image.
+3. Restart komputer dan buka Boot Menu.
+4. Pilih USB sebagai perangkat boot.
+5. Jika firmware menolak image, periksa pengaturan UEFI/Secure Boot. Build pengembangan ini belum dipublikasikan sebagai image Secure Boot bertanda tangan.
+6. Pilih jalur boot USB yang sesuai dengan firmware komputer.
+
+**Ini adalah proses boot untuk mencoba, bukan instalasi permanen.** SawitOS belum menyediakan wizard instalasi, pembagian partisi, atau pemasangan bootloader ke SSD/HDD. Jangan memilih disk utama komputer sebagai target eksperimen.
+
+## Membuat ISO dari source code
+
+Bagian ini untuk pengembang yang ingin membangun ISO sendiri. Gunakan Linux 64-bit, misalnya Ubuntu atau Debian.
+
+### 1. Pasang perangkat build
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential binutils qemu-system-x86 xorriso git
+sudo apt install -y build-essential binutils qemu-system-x86 xorriso git dosfstools mtools
 ```
 
-Install the Rust target:
+Pasang Rust melalui rustup, lalu tambahkan target kernel:
 
 ```bash
 rustup target add x86_64-unknown-none
 ```
 
-## Getting Started
-
-### 1. Clone the repository
+### 2. Ambil branch SawitOS
 
 ```bash
-git clone https://github.com/altavista21/Wesikernel.git
+git clone --branch sawitos-bootstrap https://github.com/altavista21/Wesikernel.git
 cd Wesikernel
 ```
 
-### 2. Check code formatting
+### 3. Siapkan Limine
 
-```bash
-cargo fmt --all -- --check
-```
-
-### 3. Build the kernel
-
-```bash
-cargo build --locked --release
-```
-
-The resulting kernel binary is located at:
-
-```text
-target/x86_64-unknown-none/release/wesikernel
-```
-
-### 4. Prepare Limine
-
-Download the Limine binary release pinned by the repository's build workflow and extract the archive into a directory. The directory must contain the Limine boot files required by the build script, including:
+Gunakan paket binary Limine **v12.11.3** yang dipatok pada konfigurasi build proyek. Ekstrak paket tersebut, lalu pastikan direktori hasil ekstraksi berisi file berikut:
 
 - `limine-bios.sys`
 - `limine-bios-cd.bin`
 - `limine-uefi-cd.bin`
 - `BOOTX64.EFI`
 
-The repository's current CI workflow uses Limine binary release **v12.11.3** and verifies the archive checksum before use.
+### 4. Periksa format dan build kernel
 
-### 5. Create a bootable ISO
+```bash
+cargo fmt --all -- --check
+cargo build --locked --release
+```
 
-Run this command from the repository root:
+### 5. Buat ISO BIOS/UEFI
+
+Ganti `/path/ke/limine-binary` dengan lokasi direktori Limine yang sudah diekstrak.
 
 ```bash
 bash scripts/build-iso.sh \
   target/x86_64-unknown-none/release/wesikernel \
-  /path/to/limine-binary \
-  dist/wesikernel.iso
+  /path/ke/limine-binary \
+  dist/sawitos.iso
 ```
 
-Replace `/path/to/limine-binary` with the path to the extracted Limine directory.
-
-If the command succeeds, the ISO image will be available at:
+Jika berhasil, file ISO berada di:
 
 ```text
-dist/wesikernel.iso
+dist/sawitos.iso
 ```
 
-The script prepares BIOS and UEFI boot media for x86_64. Successfully creating the ISO does not guarantee compatibility with every physical computer.
+ISO ini memakai kernel Wesikernel dengan shell SawitOS yang tertanam. Nama file output boleh `sawitos.iso`, tetapi image tersebut belum merupakan installer SawitOS mandiri.
 
-### 6. Run the QEMU boot test
+### 6. Jalankan pengujian QEMU
 
 ```bash
 bash scripts/run-qemu-smoke.sh \
   target/x86_64-unknown-none/release/wesikernel \
-  /path/to/limine-binary
+  /path/ke/limine-binary
 ```
 
-This script creates temporary test media, launches QEMU, checks serial output for required boot and self-check markers, and fails if required markers are missing or the kernel reports an error or panic.
+Skrip ini menjalankan pengujian boot dan subsistem menggunakan perangkat virtual. Lulus QEMU bukan bukti bahwa semua perangkat komputer fisik sudah kompatibel.
 
-QEMU testing covers the virtual hardware configuration defined by the test script. It does not replace physical hardware testing or a comprehensive security audit.
+## Menjalankan di mesin virtual
 
-## Running in VirtualBox
+Konfigurasi awal yang disarankan:
 
-1. Build the ISO using the instructions above.
-2. Open Oracle VM VirtualBox and create a new virtual machine.
-3. Select an appropriate 64-bit operating system profile.
-4. Allocate memory and create a virtual disk for the test machine.
-5. Open **Settings → Storage** and attach `dist/wesikernel.iso` as an optical disk.
-6. Enable EFI in the System settings if you want to test the UEFI boot path.
-7. Start the virtual machine from the ISO.
+| Pengaturan | Nilai |
+|---|---|
+| Tipe sistem | Other / x86_64 |
+| CPU | 4 core |
+| RAM | 1 GB |
+| Media boot | `dist/sawitos.iso` |
+| Firmware | BIOS terlebih dahulu; UEFI dapat dicoba |
+| Tampilan | Aktifkan adapter grafis virtual |
+| Mouse | PS/2 / pointing device standar VM |
 
-Start with a simple configuration. Boot results may vary depending on the virtual firmware, virtual devices, and exposed CPU features. Do not use important disks or data for kernel experiments.
+Jika layar tidak muncul, coba firmware BIOS/UEFI yang lain dan pastikan adapter grafis virtual menyediakan framebuffer. Jangan menganggap kegagalan boot VM sebagai bukti bahwa ISO rusak sebelum memeriksa konfigurasi firmware dan perangkat virtual.
 
-## Repository Structure
+## Cara menggunakan SawitOS
 
-The main repository layout:
+Setelah shell SawitOS aktif, gunakan keyboard untuk mengetik perintah. Desktop juga menyediakan ikon aplikasi yang dapat dibuka dengan klik mouse.
+
+### Ikon desktop
+
+| Ikon | Fungsi |
+|---|---|
+| Terminal | Membuka tampilan terminal |
+| Surat | Membuat template surat |
+| Notulen | Membuat template notulen rapat |
+| Data CSV | Membuka file data administrasi |
+
+Jendela yang aktif dapat dipindahkan dengan mouse. Tombol pada bilah jendela digunakan untuk minimize, restore, dan close. Desktop saat ini hanya mengelola satu jendela aktif.
+
+### Perintah terminal
+
+| Perintah | Fungsi |
+|---|---|
+| `help` | Menampilkan daftar perintah |
+| `about` | Menampilkan informasi sistem |
+| `clear` | Membersihkan tampilan terminal |
+| `exit` | Keluar dari shell |
+| `baca PATH` | Membaca isi awal file |
+| `tulis PATH TEKS` | Membuat atau mengganti isi file |
+| `edit PATH` | Membuka editor teks |
+| `surat PATH` | Membuat template surat |
+| `agenda PATH` | Membuat template notulen |
+| `csv PATH` | Menampilkan isi CSV |
+| `csv-buat PATH HEADER` | Membuat file CSV dengan header |
+| `csv-tambah PATH BARIS` | Menambahkan satu baris CSV |
+| `hitung A OP B` | Menghitung operasi +, -, *, atau / |
+
+### Contoh penggunaan
+
+Membuat surat:
 
 ```text
-Wesikernel/
-├── .cargo/
-├── .github/
-│   └── workflows/
-├── docs/
-│   └── driver-isolation.md
-├── scripts/
-│   ├── build-iso.sh
-│   ├── check-kernel-elf.sh
-│   └── run-qemu-smoke.sh
-├── src/
-│   ├── acpi.rs
-│   ├── ahci.rs
-│   ├── apic.rs
-│   ├── block.rs
-│   ├── capability.rs
-│   ├── device_broker.rs
-│   ├── dma_policy.rs
-│   ├── driver.rs
-│   ├── driver_protocol.rs
-│   ├── ipc.rs
-│   ├── memory.rs
-│   ├── pmm.rs
-│   ├── scheduler.rs
-│   ├── smp.rs
-│   ├── syscall.rs
-│   ├── vmm.rs
-│   └── vtd.rs
-├── Cargo.toml
-├── limine.conf
-└── linker.ld
+surat "/fat32/Surat Dinas.txt"
 ```
 
-This is a list of major components, not an exhaustive list of every file in the repository.
+Membuat notulen rapat:
 
-## Status and Limitations
+```text
+agenda "/fat32/Notulen Rapat.txt"
+```
 
-Wesikernel is still under development. Based on the current implementation and technical documentation:
+Mengedit dokumen:
 
-| Component | Status |
-|---|---|
-| Limine boot | Implemented |
-| PMM and VMM | Implemented |
-| SMP and scheduler | Implementation and self-checks available |
-| IPC and capabilities | Implementation and QEMU tests available |
-| Ring 3 lifecycle and IPC endpoints | Incremental implementation and tests available |
-| Device broker and block reads | Initial path and tests available |
-| AHCI/SATA | Implementation and QEMU tests available |
-| Intel VT-d | Runtime QI, context-cache/IOTLB invalidation, context publication, and TES activation after all PCI bus mastering has been verified disabled |
-| Granular DMA mapping | Per-domain 4 KiB mappings, read/write permissions, PMM pinning, runtime IOTLB invalidation, and unmap tests available |
-| AHCI requester domain | QEMU: PCI 00:1f.2 is mapped to unit 0, DID 5; context is published during global activation |
-| AHCI quiescence | QEMU verifies idle ports, stopped command/FIS engines, and disabled PCI bus mastering |
-| Device DMA through VT-d | TES is enabled after quiescence in the QEMU configuration; bus mastering remains disabled, so device DMA is not re-enabled |
-| Filesystem interface (VFS + FAT32) | FAT32 short names and ASCII long filenames, generated 8.3 aliases, automatic directory-cluster growth, create/truncate/append, and cluster-extending writes; QEMU self-checks added for long names and directory growth |
-| SawitOS Ring 3 shell | Shell, PS/2 keyboard and mouse polling, framebuffer launcher, single-window move/minimize/close controls, quoted long paths, 4 KiB text editor, and chunked CSV viewing |
-| Failure isolation (software baseline) | QEMU: Ring 3 fault isolation, capability revocation, DMA quarantine, and fail-closed retirement checks are available; physical DMA faults and real-device audits are still pending |
-| Full user-mode driver | Not complete; the Ring 3 block service still relies on the broker and the AHCI driver remains in Ring 0 |
-| Physical hardware validation | Not complete; firmware RMRR, in-flight DMA failures, controller timeouts/resets, and VT-d coverage must be tested on physical hardware |
+```text
+edit "/fat32/Surat Dinas.txt"
+```
 
-The AHCI driver is still a trusted Ring 0 driver. Enabling TES after all PCI bus mastering has been disabled demonstrates the translation-activation path in the test configuration; it does not establish readiness to allow device DMA. RMRR enforcement, requester coverage on physical firmware, failure recovery, and real-device IOMMU validation remain prerequisites before bus mastering can be re-enabled. User DMA remains denied.
+Membuat tabel CSV:
 
-The SawitOS bootstrap now includes a framebuffer desktop launcher with Terminal, Surat, Notulen, and Data CSV icons. A polled PS/2 mouse can open an app from its icon, move the active window, minimize it, or close it. The window manager is intentionally single-window for now. The Ring 3 shell supports quoted ASCII long filenames, FAT32 directory-chain growth, a 4 KiB line-based text editor, and CSV output streamed in 512-byte filesystem operations with framebuffer scrolling. It is not a multi-window desktop, graphical spreadsheet, or general Linux/Windows application environment. The recent feature changes still require a fresh CI/QEMU run before they can be treated as validated.
+```text
+csv-buat "/fat32/Data Administrasi.csv" id,nama,alamat
+csv-tambah "/fat32/Data Administrasi.csv" 1,Budi,Semarang
+csv "/fat32/Data Administrasi.csv"
+```
 
-## Contributing
+Membaca file:
 
-Contributions and technical discussions can focus on:
+```text
+baca "/fat32/Data Administrasi.csv"
+```
 
-- Rust systems programming.
-- Kernel and operating system architecture.
-- Memory management.
-- SMP and scheduling.
-- IPC and capability security.
-- Hardware drivers.
-- IOMMU and DMA isolation.
-- Boot testing and kernel reliability.
+Gunakan tanda kutip pada path yang mengandung spasi. Nama file panjang yang dibuat oleh backend saat ini hanya mendukung karakter ASCII.
 
-Every change should include formatting checks, a build, and relevant tests. Changes to memory, interrupt, DMA, or driver code require particular care because they can affect kernel stability and security.
+## Penyimpanan file
 
-## Documentation
+Filesystem SawitOS menggunakan FAT32. Contoh path yang dipakai shell adalah `/fat32/`.
 
-- [Driver Isolation Design](docs/driver-isolation.md)
-- [Kernel Readiness v1.0](docs/kernel-readiness.md)
-- [GitHub Repository](https://github.com/altavista21/Wesikernel)
+- File dapat dibuat, dibaca, ditulis ulang, dan ditambahkan isinya.
+- Penulisan file dapat melewati batas satu transfer 512 byte melalui beberapa operasi.
+- Editor teks membatasi satu dokumen hingga 4.096 byte.
+- CSV dibaca bertahap sehingga tampilan tidak berhenti pada 512 byte pertama.
+- Direktori yang sudah ada dapat bertambah cluster saat ruang entri habis.
 
-## License
+Untuk saat ini, jangan menyimpan satu-satunya salinan dokumen penting di SawitOS. Dukungan penyimpanan dan persistensi pada perangkat fisik belum divalidasi.
 
-See the `LICENSE` file in the repository for the project's license terms.
+## Batasan saat ini
+
+- Belum tersedia installer grafis untuk instalasi permanen ke SSD/HDD.
+- Desktop masih satu jendela aktif, bukan desktop multi-window penuh.
+- Editor teks memiliki batas 4 KiB per dokumen dan batas input 128 byte per baris.
+- Nama file panjang baru mendukung ASCII, belum Unicode penuh.
+- CSV merupakan tampilan tabel terminal, bukan aplikasi spreadsheet dengan formula.
+- Pembuatan direktori baru melalui perintah `mkdir` belum tersedia.
+- Input mouse menggunakan PS/2; dukungan USB belum divalidasi.
+- Driver AHCI masih menggunakan jalur broker kernel, belum menjadi driver Ring 3 mandiri.
+- Pengujian QEMU tidak menggantikan pengujian pada komputer fisik.
+
+## Dokumentasi kernel
+
+SawitOS dibangun di atas Wesikernel. Dokumentasi teknis kernel dipisahkan dari panduan pengguna:
+
+- [Wesikernel: arsitektur dan status teknis](WESIKERNEL.md)
+- [Catatan teknis komponen SawitOS](sawitos/README.md)
+- [Repositori GitHub](https://github.com/altavista21/Wesikernel)
 
 ---
 
-**Wesikernel**  
-*Building an independent kernel, one layer at a time.*
+**SawitOS**  
+*Lingkungan administrasi ringan yang sedang dibangun, lapis demi lapis.*
