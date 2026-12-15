@@ -62,7 +62,7 @@ fn unlock() {
 /// Opens an application window or raises its existing window.
 /// Returns the stable slot index, or None when all slots are occupied.
 pub fn open(app: u8, x: u64, y: u64) -> Option<usize> {
-    if app > 5 {
+    if app > 6 {
         return None;
     }
     lock();
