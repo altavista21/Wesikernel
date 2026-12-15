@@ -2,7 +2,7 @@ name: Build Wesikernel
 
 on:
   push:
-    branches: [main]
+    branches: [main, sawitos-bootstrap]
     paths:
       - "src/**"
       - "drivers/**"
