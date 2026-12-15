@@ -1196,6 +1196,7 @@ pub extern "C" fn wesikernel_syscall_handler(
                 saved.rax = EFAULT;
                 return frame;
             }
+            crate::display::show_browser_page(&url[..url_length], &page[..page_length]);
             saved.rax = page_length as u64;
         }
         SYSCALL_DRIVER_BLOCK_REQUEST => {

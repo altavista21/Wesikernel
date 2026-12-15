@@ -84,6 +84,10 @@ static FILE_MANAGER_PAGE_OFFSET: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_SELECTED: [AtomicU8; 255] = [const { AtomicU8::new(0) }; 255];
 static FILE_MANAGER_SELECTED_LEN: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_DELETE_ARMED: AtomicU64 = AtomicU64::new(0);
+static KIDANG_URL: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+static KIDANG_URL_LEN: AtomicU64 = AtomicU64::new(0);
+static KIDANG_PAGE: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
+static KIDANG_PAGE_LEN: AtomicU64 = AtomicU64::new(0);
 static POINTER_X: AtomicU64 = AtomicU64::new(20);
 static POINTER_Y: AtomicU64 = AtomicU64::new(80);
 static POINTER_DRAWN: AtomicU64 = AtomicU64::new(0);
@@ -860,6 +864,29 @@ fn draw_text(x: u64, y: u64, text: &str, color: u32) {
     }
 }
 
+
+/// Publishes a fetched Kidang page into its desktop window.
+pub fn show_browser_page(url: &[u8], page: &[u8]) {
+    let url_len = url.len().min(256);
+    let page_len = page.len().min(4096);
+    for (index, byte) in url[..url_len].iter().copied().enumerate() {
+        KIDANG_URL[index].store(byte, Ordering::Relaxed);
+    }
+    for (index, byte) in page[..page_len].iter().copied().enumerate() {
+        KIDANG_PAGE[index].store(byte, Ordering::Relaxed);
+    }
+    KIDANG_URL_LEN.store(url_len as u64, Ordering::Release);
+    KIDANG_PAGE_LEN.store(page_len as u64, Ordering::Release);
+    let (window_width, window_height) = window_dimensions();
+    let _ = crate::window_manager::open(
+        6,
+        56.min(WIDTH.load(Ordering::Acquire).saturating_sub(window_width + 8)),
+        72.min(HEIGHT.load(Ordering::Acquire).saturating_sub(window_height + TASKBAR_HEIGHT + 8)),
+    );
+    sync_active_window();
+    draw_desktop();
+}
+
 fn draw_window_tasks(width: u64, height: u64) {
     use crate::window_manager::{self, MAX_WINDOWS};
     let available = width.saturating_sub(208);
@@ -995,6 +1022,7 @@ fn draw_window() {
         3 => "DATA CSV",
         4 => "PENGELOLA BERKAS",
         5 => "PENGATURAN TAMPILAN",
+        6 => "KIDANG BROWSER",
         _ => "TERMINAL",
     };
     draw_text(x + 12, y + 11, title, 0x00ffffff);
@@ -1031,18 +1059,42 @@ fn draw_window() {
     if ACTIVE_APP.load(Ordering::Acquire) == 6 {
         draw_text(x + 14, y + 42, "KIDANG BROWSER", 0x001a303d);
         fill_rect(x + 12, y + 60, window_width - 24, 27, 0x00dce5e8);
-        draw_text(x + 20, y + 70, "https://", 0x001a303d);
-        fill_rect(x + window_width - 82, y + 60, 68, 27, 0x003b6572);
-        draw_text(x + window_width - 69, y + 70, "BUKA", 0x00ffffff);
+        let url_len = (KIDANG_URL_LEN.load(Ordering::Acquire) as usize).min(256);
+        let mut url = [0_u8; 256];
+        for (index, byte) in url[..url_len].iter_mut().enumerate() {
+            *byte = KIDANG_URL[index].load(Ordering::Relaxed);
+        }
+        if let Ok(address) = core::str::from_utf8(&url[..url_len]) {
+            let visible = address.get(..address.len().min(((window_width - 40) / 8) as usize)).unwrap_or(address);
+            draw_text(x + 20, y + 70, visible, 0x001a303d);
+        } else {
+            draw_text(x + 20, y + 70, "Alamat belum dimuat", 0x00556870);
+        }
         fill_rect(x + 12, y + 96, window_width - 24, 1, 0x00c8d2d5);
-        draw_text(x + 14, y + 112, "SELAMAT DATANG DI KIDANG", 0x001a303d);
-        draw_text(x + 14, y + 132, "BROWSER BAWAAN SAWITOS", 0x00556870);
-        draw_text(
-            x + 14,
-            y + 158,
-            "MENUNGGU AKTIVASI DRIVER JARINGAN",
-            0x00834b32,
-        );
+        let page_len = (KIDANG_PAGE_LEN.load(Ordering::Acquire) as usize).min(4096);
+        let mut page = [0_u8; 4096];
+        for (index, byte) in page[..page_len].iter_mut().enumerate() {
+            *byte = KIDANG_PAGE[index].load(Ordering::Relaxed);
+        }
+        let max_columns = ((window_width - 28) / 8).max(1) as usize;
+        let max_rows = ((window_height - 116) / 12).max(1).min(8) as usize;
+        let mut start = 0_usize;
+        let mut row = 0_usize;
+        while start < page_len && row < max_rows {
+            let mut end = start;
+            while end < page_len && end - start < max_columns && page[end] != b'\\n' {
+                end += 1;
+            }
+            if let Ok(line) = core::str::from_utf8(&page[start..end]) {
+                draw_text(x + 14, y + 108 + row as u64 * 12, line, 0x001a303d);
+            }
+            start = if end < page_len && page[end] == b'\\n' { end + 1 } else { end };
+            row += 1;
+        }
+        if page_len == 0 {
+            draw_text(x + 14, y + 116, "Ketik browser http://alamat di terminal.", 0x00556870);
+            draw_text(x + 14, y + 134, "HTTPS menunggu TLS tervalidasi.", 0x00834b32);
+        }
         return;
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 4 {
