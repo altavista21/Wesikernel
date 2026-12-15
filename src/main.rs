@@ -247,8 +247,8 @@ fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'s
         truncate: false,
         append: false,
     };
-    let mut created = vfs::open(b"/fat32/SAWIT.TXT", create_flags)
-        .map_err(|_| "FAT32 create file failed")?;
+    let mut created =
+        vfs::open(b"/fat32/SAWIT.TXT", create_flags).map_err(|_| "FAT32 create file failed")?;
     let mut payload = [0_u8; 700];
     for (index, byte) in payload.iter_mut().enumerate() {
         *byte = (index as u8).wrapping_mul(29).wrapping_add(7);
@@ -259,9 +259,10 @@ fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'s
     if written != payload.len() {
         return Err("FAT32 extending write was short");
     }
-    created.close().map_err(|_| "FAT32 created file close failed")?;
-    let metadata = vfs::stat(b"/fat32/SAWIT.TXT")
-        .map_err(|_| "FAT32 created file stat failed")?;
+    created
+        .close()
+        .map_err(|_| "FAT32 created file close failed")?;
+    let metadata = vfs::stat(b"/fat32/SAWIT.TXT").map_err(|_| "FAT32 created file stat failed")?;
     if metadata.size != payload.len() as u64 {
         return Err("FAT32 created file size mismatch");
     }
@@ -271,7 +272,9 @@ fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'s
     let count = verify
         .read(0, &mut readback)
         .map_err(|_| "FAT32 created file read failed")?;
-    verify.close().map_err(|_| "FAT32 created file close failed")?;
+    verify
+        .close()
+        .map_err(|_| "FAT32 created file close failed")?;
     if count != payload.len() || readback != payload {
         return Err("FAT32 created file data mismatch");
     }
@@ -283,12 +286,15 @@ fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'s
         truncate: true,
         append: false,
     };
-    let mut truncated = vfs::open(b"/fat32/SAWIT.TXT", truncate_flags)
-        .map_err(|_| "FAT32 truncate open failed")?;
-    truncated.close().map_err(|_| "FAT32 truncate close failed")?;
+    let mut truncated =
+        vfs::open(b"/fat32/SAWIT.TXT", truncate_flags).map_err(|_| "FAT32 truncate open failed")?;
+    truncated
+        .close()
+        .map_err(|_| "FAT32 truncate close failed")?;
     if vfs::stat(b"/fat32/SAWIT.TXT")
         .map_err(|_| "FAT32 truncated file stat failed")?
-        .size != 0
+        .size
+        != 0
     {
         return Err("FAT32 truncate did not clear file size");
     }
