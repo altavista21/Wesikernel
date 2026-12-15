@@ -486,6 +486,20 @@ fn calculate(left: &str, operator: &str, right: &str) -> Option<i64> {
     }
 }
 
+fn two_paths<'a>(input: &'a str, command: &str) -> Option<(&'a str, &'a str)> {
+    let (source, rest) = path_and_rest(input, command);
+    if source.is_empty() || rest.is_empty() { return None; }
+    if let Some(quoted) = rest.strip_prefix('"') {
+        let end = quoted.find('"')?;
+        if !quoted[end + 1..].trim().is_empty() { return None; }
+        return Some((source, &quoted[..end]));
+    }
+    let mut parts = rest.split_ascii_whitespace();
+    let destination = parts.next()?;
+    if parts.next().is_some() { return None; }
+    Some((source, destination))
+}
+
 fn path_and_rest<'a>(input: &'a str, command: &str) -> (&'a str, &'a str) {
     let rest = input.strip_prefix(command).unwrap_or("").trim_start();
     if let Some(quoted) = rest.strip_prefix('"') {
@@ -734,15 +748,14 @@ fn execute(line: &str) -> bool {
             }
         }
         "mv" | "ren" => {
-            let command = words.next().unwrap_or("");
-            let destination = words.next().unwrap_or("");
-            if command.is_empty() || destination.is_empty() || words.next().is_some() {
-                print("Format: mv /fat32/sumber /fat32/tujuan\r\n");
-            } else {
-                match move_path(command, destination) {
+            let command = input.split_ascii_whitespace().next().unwrap_or("");
+            if let Some((source, destination)) = two_paths(input, command) {
+                match move_path(source, destination) {
                     Ok(()) => print("File/folder berhasil dipindahkan atau diubah namanya.\r\n"),
                     Err(_) => print("Gagal memindahkan. Periksa sumber, tujuan, dan filesystem.\r\n"),
                 }
+            } else {
+                print("Format: mv \"/fat32/sumber lama.txt\" \"/fat32/folder/tujuan baru.txt\"\r\n");
             }
         }
         "csv-buat" => {
