@@ -183,7 +183,7 @@ pub fn decode_chunked(input: &[u8], output: &mut [u8]) -> Result<usize, HttpErro
             .ok_or(HttpError::InvalidResponse)?;
         cursor = line_end + 2;
         if size == 0 {
-            if input.get(cursor..cursor + 2) == Some(b"\r\n") {
+            if input.get(cursor..cursor + 2).is_some_and(|bytes| bytes == b"\r\n") {
                 return Ok(written);
             }
             let trailer_end = find_bytes(&input[cursor..], b"\r\n\r\n")
@@ -192,7 +192,10 @@ pub fn decode_chunked(input: &[u8], output: &mut [u8]) -> Result<usize, HttpErro
         }
         let end = cursor.checked_add(size).ok_or(HttpError::BodyTooLarge)?;
         let framed_end = end.checked_add(2).ok_or(HttpError::BodyTooLarge)?;
-        if framed_end > input.len() || input[end..framed_end] != *b"\r\n" {
+        if !input
+            .get(end..framed_end)
+            .is_some_and(|framing| framing == b"\r\n")
+        {
             return Err(HttpError::InvalidResponse);
         }
         let output_end = written.checked_add(size).filter(|value| *value <= output.len())
