@@ -189,14 +189,29 @@ fn verify_fat32_write(path: &[u8]) -> Result<(), &'static str> {
     if final_count != LENGTH || readback != original {
         return Err("FAT32 write test did not restore original data");
     }
-    if file
+    let extended = file
         .write(16_384, &pattern)
-        .map_err(|_| "FAT32 EOF write check failed")?
-        != 0
-    {
-        return Err("FAT32 write beyond EOF was not bounded");
+        .map_err(|_| "FAT32 extending write failed")?;
+    if extended != LENGTH {
+        return Err("FAT32 extending write was short");
     }
     file.close().map_err(|_| "FAT32 writable close failed")?;
+    let metadata = vfs::stat(path).map_err(|_| "FAT32 extended stat failed")?;
+    if metadata.size != 16_384 + LENGTH as u64 {
+        return Err("FAT32 extended file size mismatch");
+    }
+    let mut extended_file =
+        vfs::open(path, vfs::OpenFlags::READ_ONLY).map_err(|_| "FAT32 extended reopen failed")?;
+    readback.fill(0);
+    let extended_count = extended_file
+        .read(16_384, &mut readback)
+        .map_err(|_| "FAT32 extended readback failed")?;
+    extended_file
+        .close()
+        .map_err(|_| "FAT32 extended close failed")?;
+    if extended_count != LENGTH || readback != pattern {
+        return Err("FAT32 extended data mismatch");
+    }
     Ok(())
 }
 
