@@ -1082,13 +1082,13 @@ fn draw_window() {
         let mut row = 0_usize;
         while start < page_len && row < max_rows {
             let mut end = start;
-            while end < page_len && end - start < max_columns && page[end] != b'\\n' {
+            while end < page_len && end - start < max_columns && page[end] != b'\n' {
                 end += 1;
             }
             if let Ok(line) = core::str::from_utf8(&page[start..end]) {
                 draw_text(x + 14, y + 108 + row as u64 * 12, line, 0x001a303d);
             }
-            start = if end < page_len && page[end] == b'\\n' { end + 1 } else { end };
+            start = if end < page_len && page[end] == b'\n' { end + 1 } else { end };
             row += 1;
         }
         if page_len == 0 {
