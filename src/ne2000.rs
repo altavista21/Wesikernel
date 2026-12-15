@@ -2,7 +2,7 @@
 //! Uses the chipset's remote-DMA PIO engine, so PCI bus mastering stays disabled.
 
 use core::arch::asm;
-use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering};
 
 use crate::pci::{self, BarKind, PciDevice};
 
@@ -77,25 +77,33 @@ impl Drop for Guard {
 unsafe fn inb(port: u16) -> u8 {
     let value: u8;
     // SAFETY: Caller supplies a valid legacy NE2000 I/O register port.
-    unsafe { asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack, preserves_flags));
+    }
     value
 }
 #[inline]
 unsafe fn outb(port: u16, value: u8) {
     // SAFETY: Caller supplies a valid legacy NE2000 I/O register port.
-    unsafe { asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
+    }
 }
 #[inline]
 unsafe fn inw(port: u16) -> u16 {
     let value: u16;
     // SAFETY: Caller supplies the NE2000 data port.
-    unsafe { asm!("in ax, dx", in("dx") port, out("ax") value, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        asm!("in ax, dx", in("dx") port, out("ax") value, options(nomem, nostack, preserves_flags));
+    }
     value
 }
 #[inline]
 unsafe fn outw(port: u16, value: u16) {
     // SAFETY: Caller supplies the NE2000 data port.
-    unsafe { asm!("out dx, ax", in("dx") port, in("ax") value, options(nomem, nostack, preserves_flags)); }
+    unsafe {
+        asm!("out dx, ax", in("dx") port, in("ax") value, options(nomem, nostack, preserves_flags));
+    }
 }
 
 fn port(register: u16) -> u16 {
@@ -252,7 +260,9 @@ pub fn mac_address() -> Option<[u8; 6]> {
     if !INITIALIZED.load(Ordering::Acquire) {
         return None;
     }
-    Some(core::array::from_fn(|index| MAC[index].load(Ordering::Acquire)))
+    Some(core::array::from_fn(|index| {
+        MAC[index].load(Ordering::Acquire)
+    }))
 }
 
 /// Transmits one Ethernet frame using the NE2000 remote-DMA engine.
@@ -326,7 +336,14 @@ pub fn receive(output: &mut [u8]) -> Result<Option<usize>, Ne2000Error> {
         || next_page >= RX_STOP_PAGE
         || !(64..=MAX_FRAME + 4).contains(&packet_length)
     {
-        write_register(BNRY, if current == RX_START_PAGE + 1 { RX_STOP_PAGE - 1 } else { current - 1 });
+        write_register(
+            BNRY,
+            if current == RX_START_PAGE + 1 {
+                RX_STOP_PAGE - 1
+            } else {
+                current - 1
+            },
+        );
         CURRENT_PAGE.store(current, Ordering::Release);
         return Err(Ne2000Error::InvalidFrame);
     }
@@ -343,10 +360,16 @@ pub fn receive(output: &mut [u8]) -> Result<Option<usize>, Ne2000Error> {
         remote_read(address, &mut output[copied..copied + count])?;
         copied += count;
         page = page.wrapping_add(1);
-        if page >= RX_STOP_PAGE { page = RX_START_PAGE; }
+        if page >= RX_STOP_PAGE {
+            page = RX_START_PAGE;
+        }
         offset = 0;
     }
-    let new_boundary = if next_page == RX_START_PAGE { RX_STOP_PAGE - 1 } else { next_page - 1 };
+    let new_boundary = if next_page == RX_START_PAGE {
+        RX_STOP_PAGE - 1
+    } else {
+        next_page - 1
+    };
     write_register(BNRY, new_boundary);
     CURRENT_PAGE.store(next_page, Ordering::Release);
     Ok(Some(frame_length))

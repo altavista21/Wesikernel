@@ -22,8 +22,8 @@ mod ioapic;
 pub mod ipc;
 pub mod keyboard;
 pub mod memory;
-pub mod net;
 pub mod ne2000;
+pub mod net;
 pub mod office;
 mod pat;
 pub mod pci;
@@ -1017,12 +1017,21 @@ pub extern "C" fn _start() -> ! {
                         device.address.device,
                         device.address.function,
                         pci::read_bar(&device, 0).map(|bar| bar.base).unwrap_or(0),
-                        mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+                        mac[0],
+                        mac[1],
+                        mac[2],
+                        mac[3],
+                        mac[4],
+                        mac[5]
                     );
                 }
             }
             Err(error) => {
-                let _ = writeln!(serial::SerialWriter, "[WARN] NE2000 probe failed: {:?}", error);
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "[WARN] NE2000 probe failed: {:?}",
+                    error
+                );
             }
             Ok(false) => {}
         }
