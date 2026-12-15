@@ -2190,11 +2190,7 @@ fn run_sawitos_shell() -> ! {
         let virtual_address = STACK_BASE + page * 4096;
         let stack_frame = allocate_ring3_test_frame("SawitOS shell stack");
         if let Err(error) = unsafe {
-            address_space.map_page(
-                virtual_address,
-                stack_frame,
-                vmm::PageFlags::USER_DATA,
-            )
+            address_space.map_page(virtual_address, stack_frame, vmm::PageFlags::USER_DATA)
         } {
             let _ = writeln!(
                 serial::SerialWriter,
