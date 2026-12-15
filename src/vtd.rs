@@ -3446,18 +3446,32 @@ const MAX_RMRR_IDENTITY_PAGES: u64 = 262_144;
 /// failures leave the model unchanged. Existing identical leaves are idempotent.
 fn stage_rmrr_identity_model(
     entries: &mut [u64],
+    model_base: u64,
     base: u64,
     end_exclusive: u64,
     fail_preflight_at: Option<usize>,
 ) -> Result<usize, VtdError> {
-    if base == 0 || base & PAGE_MASK != 0 || end_exclusive <= base || end_exclusive & PAGE_MASK != 0
+    if model_base == 0
+        || model_base & PAGE_MASK != 0
+        || base < model_base
+        || base & PAGE_MASK != 0
+        || end_exclusive <= base
+        || end_exclusive & PAGE_MASK != 0
     {
         return Err(VtdError::TableAddressWidth);
     }
-    let pages = (end_exclusive - base) / PAGE_SIZE;
-    if pages == 0 || pages > entries.len() as u64 || pages > MAX_RMRR_IDENTITY_PAGES {
+    let model_end = model_base
+        .checked_add(entries.len() as u64 * PAGE_SIZE)
+        .ok_or(VtdError::TableAddressWidth)?;
+    if end_exclusive > model_end {
         return Err(VtdError::TableAllocation);
     }
+    let pages = (end_exclusive - base) / PAGE_SIZE;
+    if pages == 0 || pages > MAX_RMRR_IDENTITY_PAGES {
+        return Err(VtdError::TableAllocation);
+    }
+    let first_index = usize::try_from((base - model_base) / PAGE_SIZE)
+        .map_err(|_| VtdError::TableAllocation)?;
 
     let mut new_pages = 0_usize;
     for index in 0..pages as usize {
@@ -3465,8 +3479,9 @@ fn stage_rmrr_identity_model(
             return Err(VtdError::TableAllocation);
         }
         let physical = base + index as u64 * PAGE_SIZE;
+        let slot = first_index + index;
         let expected = physical | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE;
-        match entries[index] {
+        match entries[slot] {
             0 => new_pages += 1,
             existing if existing == expected => {}
             _ => return Err(VtdError::DmaMappingExists),
@@ -3475,8 +3490,9 @@ fn stage_rmrr_identity_model(
 
     for index in 0..pages as usize {
         let physical = base + index as u64 * PAGE_SIZE;
-        if entries[index] == 0 {
-            entries[index] = physical | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE;
+        let slot = first_index + index;
+        if entries[slot] == 0 {
+            entries[slot] = physical | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE;
         }
     }
     Ok(new_pages)
@@ -4977,23 +4993,28 @@ pub fn self_check() -> bool {
     // conflicting firmware ranges, and an injected preflight failure. A failed
     // preflight must leave every page untouched.
     let mut rmrr_model = [0_u64; 4];
-    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_3000, None) != Ok(3)
+    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_0000, 0x20_3000, None)
+        != Ok(3)
         || rmrr_model[0] != (0x20_0000 | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
         || rmrr_model[1] != (0x20_1000 | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
         || rmrr_model[2] != (0x20_2000 | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
-        || stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_3000, None) != Ok(0)
+        || stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_1000, 0x20_4000, None)
+            != Ok(1)
+        || rmrr_model[3] != (0x20_3000 | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
     {
         return false;
     }
     let preserved_rmrr_model = rmrr_model;
-    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_4000, Some(3)).is_ok()
+    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_0000, 0x20_4000, Some(2))
+        .is_ok()
         || rmrr_model != preserved_rmrr_model
     {
         return false;
     }
     rmrr_model[3] = 0xdead_0000 | SECOND_LEVEL_READ;
     let conflicting_rmrr_model = rmrr_model;
-    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_4000, None).is_ok()
+    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_0000, 0x20_4000, None)
+        .is_ok()
         || rmrr_model != conflicting_rmrr_model
     {
         return false;
