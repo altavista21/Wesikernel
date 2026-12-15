@@ -358,12 +358,12 @@ fn path_and_rest<'a>(input: &'a str, command: &str) -> (&'a str, &'a str) {
 
 fn browse_local_html(path: &str) {
     if path.is_empty() {
-        print("Format: browser /fat32/halaman.html\\r\\n");
-        print("Browser saat ini membaca halaman HTML lokal. HTTP/HTTPS memerlukan driver jaringan dan TCP/IP.\\r\\n");
+        print("Format: browser /fat32/halaman.html\r\n");
+        print("Browser saat ini membaca halaman HTML lokal. HTTP/HTTPS memerlukan driver jaringan dan TCP/IP.\r\n");
         return;
     }
     if path.starts_with("http://") || path.starts_with("https://") {
-        print("Belum dapat membuka internet: driver NIC, TCP/IP, DNS, dan TLS belum tersedia.\\r\\n");
+        print("Belum dapat membuka internet: driver NIC, TCP/IP, DNS, dan TLS belum tersedia.\r\n");
         return;
     }
     let mut offset = 0_u64;
@@ -375,15 +375,15 @@ fn browse_local_html(path: &str) {
     let mut tag_length = 0_usize;
     let mut pending_space = false;
     let mut saw_content = false;
-    print("\\r\\nSawitOS Mini Browser | HTML lokal\\r\\n");
+    print("\r\nSawitOS Mini Browser | HTML lokal\r\n");
     print("Alamat: ");
     print(path);
-    print("\\r\\n----------------------------------------\\r\\n");
+    print("\r\n----------------------------------------\r\n");
     loop {
         let count = match read_file(path, offset, &mut input) {
             Ok(value) => value,
             Err(_) => {
-                print("Gagal membuka halaman. Periksa path dan filesystem.\\r\\n");
+                print("Gagal membuka halaman. Periksa path dan filesystem.\r\n");
                 return;
             }
         };
@@ -393,7 +393,7 @@ fn browse_local_html(path: &str) {
         offset = match offset.checked_add(count as u64) {
             Some(value) => value,
             None => {
-                print("\\r\\nUkuran halaman melewati batas alamat.\\r\\n");
+                print("\r\nUkuran halaman melewati batas alamat.\r\n");
                 return;
             }
         };
@@ -411,8 +411,8 @@ fn browse_local_html(path: &str) {
                             if let Ok(text) = core::str::from_utf8(&output[..output_length]) { print(text); }
                             output_length = 0;
                         }
-                        output[output_length] = b'\\r';
-                        output[output_length + 1] = b'\\n';
+                        output[output_length] = b'\r';
+                        output[output_length + 1] = b'\n';
                         output_length += 2;
                         pending_space = false;
                     }
@@ -442,7 +442,7 @@ fn browse_local_html(path: &str) {
                 pending_space = true;
                 continue;
             }
-            if pending_space && output_length != 0 && output[output_length - 1] != b'\\n' {
+            if pending_space && output_length != 0 && output[output_length - 1] != b'\n' {
                 if output_length == output.len() {
                     if let Ok(text) = core::str::from_utf8(&output[..output_length]) { print(text); }
                     output_length = 0;
@@ -474,7 +474,7 @@ fn browse_local_html(path: &str) {
     if !saw_content {
         print("(Halaman kosong atau hanya berisi markup.)");
     }
-    print("\\r\\n\\r\\n[akhir halaman]\\r\\n");
+    print("\r\n\r\n[akhir halaman]\r\n");
 }
 
 fn execute(line: &str) -> bool {
@@ -485,7 +485,7 @@ fn execute(line: &str) -> bool {
     let mut words = input.split_ascii_whitespace();
     match words.next().unwrap_or("") {
         "help" => print(
-            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 4096 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  exit              Keluar\r\n",
+            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 4096 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  browser PATH      Baca halaman HTML lokal\r\n  exit              Keluar\r\n",
         ),
         "about" => {
             print("SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n")
