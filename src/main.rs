@@ -41,6 +41,7 @@ mod usermode;
 pub mod vfs;
 pub mod vmm;
 pub mod vtd;
+pub mod window_manager;
 
 use core::arch::asm;
 use core::fmt::Write;
