@@ -178,14 +178,41 @@ fn print_csv(path: &str) {
     let mut bytes = [0_u8; 512];
     match read_file(path, 0, &mut bytes) {
         Ok(0) => print("CSV kosong.\r\n"),
-        Ok(count) => match core::str::from_utf8(&bytes[..count]) {
-            Ok(contents) => {
-                print("Data CSV:\r\n");
-                print(contents);
-                print("\r\n");
+        Ok(count) => {
+            let mut table = [0_u8; 1536];
+            let mut table_length = 0_usize;
+            let mut quoted = false;
+            let mut index = 0_usize;
+            while index < count {
+                let byte = bytes[index];
+                if byte == b'"' {
+                    if quoted && bytes.get(index + 1) == Some(&b'"') {
+                        table[table_length..table_length + 2].copy_from_slice(b"\"\"");
+                        table_length += 2;
+                        index += 2;
+                        continue;
+                    }
+                    quoted = !quoted;
+                    table[table_length] = byte;
+                    table_length += 1;
+                } else if byte == b',' && !quoted {
+                    table[table_length..table_length + 3].copy_from_slice(b" | ");
+                    table_length += 3;
+                } else if byte != b'\r' {
+                    table[table_length] = byte;
+                    table_length += 1;
+                }
+                index += 1;
             }
-            Err(_) => print("CSV bukan teks UTF-8 yang valid.\r\n"),
-        },
+            match core::str::from_utf8(&table[..table_length]) {
+                Ok(contents) => {
+                    print("Tabel CSV (kolom dipisahkan |):\r\n");
+                    print(contents);
+                    print("\r\n");
+                }
+                Err(_) => print("CSV bukan teks UTF-8 yang valid.\r\n"),
+            }
+        }
         Err(_) => print("Gagal membaca CSV.\r\n"),
     }
 }
