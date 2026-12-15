@@ -10,6 +10,9 @@ const SYSCALL_IPC_RECEIVE_BLOCKING: u64 = 7;
 const SYSCALL_DRIVER_ENDPOINT_SEND: u64 = 8;
 const SYSCALL_DRIVER_ENDPOINT_RECEIVE: u64 = 9;
 const SYSCALL_DRIVER_BLOCK_REQUEST: u64 = 10;
+const SYSCALL_CONSOLE_WRITE: u64 = 11;
+const SYSCALL_CONSOLE_READ: u64 = 12;
+const MAX_CONSOLE_WRITE: usize = 256;
 const MAX_USER_IPC_MESSAGE: usize = crate::ipc::MAX_MESSAGE_SIZE;
 const ENOSYS: u64 = (-38_i64) as u64;
 const EAGAIN: u64 = (-11_i64) as u64;
@@ -613,6 +616,40 @@ pub extern "C" fn wesikernel_syscall_handler(
                     saved.rsi = 0;
                     saved.rdx = 0;
                 }
+            }
+        }
+        SYSCALL_CONSOLE_WRITE => {
+            let length = match usize::try_from(saved.rsi) {
+                Ok(value) if (1..=MAX_CONSOLE_WRITE).contains(&value) => value,
+                _ => { saved.rax = EINVAL; return frame; }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value, None => { saved.rax = EINVAL; return frame; }
+            };
+            let mut bytes = [0_u8; MAX_CONSOLE_WRITE];
+            if unsafe { crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut bytes[..length]) }.is_err() {
+                saved.rax = EFAULT; return frame;
+            }
+            match core::str::from_utf8(&bytes[..length]) {
+                Ok(message) if crate::serial::write_str(message) => saved.rax = length as u64,
+                _ => saved.rax = EINVAL,
+            }
+        }
+        SYSCALL_CONSOLE_READ => {
+            if saved.rsi != 1 { saved.rax = EINVAL; return frame; }
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value, None => { saved.rax = EINVAL; return frame; }
+            };
+            if address_space.validate_user_range(saved.rdi, 1, true, false).is_err() {
+                saved.rax = EFAULT; return frame;
+            }
+            match crate::serial::receive_byte() {
+                Some(byte) => {
+                    if unsafe { crate::usercopy::copy_to_user(&address_space, saved.rdi, &[byte]) }.is_ok() {
+                        saved.rax = 1;
+                    } else { saved.rax = EFAULT; }
+                }
+                None => saved.rax = EAGAIN,
             }
         }
         SYSCALL_DRIVER_BLOCK_REQUEST => {
