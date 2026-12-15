@@ -321,7 +321,6 @@ pub fn parse_tcp_segment(segment: &[u8]) -> Result<(u16, u16, u32, u32, u8, &[u8
     ))
 }
 
-
 pub const ARP_PACKET_LEN: usize = 28;
 pub const DHCP_PACKET_MIN_LEN: usize = 240;
 
@@ -356,7 +355,13 @@ impl ArpPacket {
         sender_ipv4.copy_from_slice(&bytes[14..18]);
         target_mac.copy_from_slice(&bytes[18..24]);
         target_ipv4.copy_from_slice(&bytes[24..28]);
-        Ok(Self { operation, sender_mac, sender_ipv4, target_mac, target_ipv4 })
+        Ok(Self {
+            operation,
+            sender_mac,
+            sender_ipv4,
+            target_mac,
+            target_ipv4,
+        })
     }
 
     pub fn write(&self, output: &mut [u8]) -> Result<usize, NetError> {
@@ -451,27 +456,50 @@ pub fn parse_dhcp_lease(packet: &[u8], expected_xid: u32) -> Result<DhcpLease, D
     while cursor < packet.len() {
         let code = packet[cursor];
         cursor += 1;
-        if code == 255 { break; }
-        if code == 0 { continue; }
+        if code == 255 {
+            break;
+        }
+        if code == 0 {
+            continue;
+        }
         let length = *packet.get(cursor).ok_or(DhcpError::InvalidOptions)? as usize;
         cursor += 1;
-        let end = cursor.checked_add(length).ok_or(DhcpError::InvalidOptions)?;
-        if end > packet.len() { return Err(DhcpError::InvalidOptions); }
+        let end = cursor
+            .checked_add(length)
+            .ok_or(DhcpError::InvalidOptions)?;
+        if end > packet.len() {
+            return Err(DhcpError::InvalidOptions);
+        }
         let value = &packet[cursor..end];
         match code {
             1 if length == 4 => subnet_mask.copy_from_slice(value),
             3 if length >= 4 => router.copy_from_slice(&value[..4]),
             6 if length >= 4 => dns.copy_from_slice(&value[..4]),
-            51 if length == 4 => lease_seconds = u32::from_be_bytes(value.try_into().map_err(|_| DhcpError::InvalidOptions)?),
+            51 if length == 4 => {
+                lease_seconds =
+                    u32::from_be_bytes(value.try_into().map_err(|_| DhcpError::InvalidOptions)?)
+            }
             53 if length == 1 => message_type = value[0],
             54 if length == 4 => server.copy_from_slice(value),
             _ => {}
         }
         cursor = end;
     }
-    if message_type != 2 && message_type != 5 { return Err(DhcpError::NotOfferOrAck); }
-    if server == [0; 4] { return Err(DhcpError::MissingServer); }
-    Ok(DhcpLease { address, server, subnet_mask, router, dns, lease_seconds, message_type })
+    if message_type != 2 && message_type != 5 {
+        return Err(DhcpError::NotOfferOrAck);
+    }
+    if server == [0; 4] {
+        return Err(DhcpError::MissingServer);
+    }
+    Ok(DhcpLease {
+        address,
+        server,
+        subnet_mask,
+        router,
+        dns,
+        lease_seconds,
+        message_type,
+    })
 }
 
 /// Writes a basic IPv4 header with no options and a computed header checksum.
@@ -485,7 +513,9 @@ pub fn write_ipv4_header(
     output: &mut [u8],
 ) -> Result<usize, NetError> {
     const HEADER: usize = 20;
-    let total = HEADER.checked_add(payload_len).ok_or(NetError::BufferTooSmall)?;
+    let total = HEADER
+        .checked_add(payload_len)
+        .ok_or(NetError::BufferTooSmall)?;
     if output.len() < HEADER || total > u16::MAX as usize {
         return Err(NetError::BufferTooSmall);
     }
@@ -512,7 +542,9 @@ pub fn write_udp_datagram(
     payload: &[u8],
     output: &mut [u8],
 ) -> Result<usize, NetError> {
-    let length = UDP_HEADER_LEN.checked_add(payload.len()).ok_or(NetError::BufferTooSmall)?;
+    let length = UDP_HEADER_LEN
+        .checked_add(payload.len())
+        .ok_or(NetError::BufferTooSmall)?;
     if output.len() < length || length > u16::MAX as usize {
         return Err(NetError::BufferTooSmall);
     }
@@ -534,7 +566,9 @@ pub fn write_udp_datagram(
     if let Some(byte) = chunks.remainder().first() {
         sum = sum.wrapping_add(u32::from(*byte) << 8);
     }
-    while sum >> 16 != 0 { sum = (sum & 0xffff) + (sum >> 16); }
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
     let result = !(sum as u16);
     output[6..8].copy_from_slice(&(if result == 0 { 0xffff } else { result }).to_be_bytes());
     Ok(length)
@@ -553,7 +587,9 @@ pub fn write_tcp_segment(
     payload: &[u8],
     output: &mut [u8],
 ) -> Result<usize, NetError> {
-    let length = 20_usize.checked_add(payload.len()).ok_or(NetError::BufferTooSmall)?;
+    let length = 20_usize
+        .checked_add(payload.len())
+        .ok_or(NetError::BufferTooSmall)?;
     if output.len() < length || length > u16::MAX as usize {
         return Err(NetError::BufferTooSmall);
     }
@@ -572,7 +608,13 @@ pub fn write_tcp_segment(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TcpState { Closed, SynSent, Established, FinWait, CloseWait }
+pub enum TcpState {
+    Closed,
+    SynSent,
+    Established,
+    FinWait,
+    CloseWait,
+}
 
 /// Small single-connection TCP state tracker for a browser's first HTTP socket.
 /// Retransmission timers and congestion control must be provided by the caller.
@@ -588,10 +630,22 @@ pub struct TcpControlBlock {
 
 impl TcpControlBlock {
     pub const fn new() -> Self {
-        Self { state: TcpState::Closed, local_port: 0, remote_port: 0, send_next: 0, receive_next: 0, remote_window: 0 }
+        Self {
+            state: TcpState::Closed,
+            local_port: 0,
+            remote_port: 0,
+            send_next: 0,
+            receive_next: 0,
+            remote_window: 0,
+        }
     }
 
-    pub fn begin(&mut self, local_port: u16, remote_port: u16, initial_sequence: u32) -> Result<(), NetError> {
+    pub fn begin(
+        &mut self,
+        local_port: u16,
+        remote_port: u16,
+        initial_sequence: u32,
+    ) -> Result<(), NetError> {
         if self.state != TcpState::Closed || local_port == 0 || remote_port == 0 {
             return Err(NetError::InvalidUdp);
         }
@@ -622,10 +676,15 @@ impl TcpControlBlock {
         if source_port != self.remote_port || destination_port != self.local_port {
             return Err(NetError::InvalidUdp);
         }
-        if flags & RST != 0 { self.state = TcpState::Closed; return Err(NetError::InvalidUdp); }
+        if flags & RST != 0 {
+            self.state = TcpState::Closed;
+            return Err(NetError::InvalidUdp);
+        }
         match self.state {
             TcpState::SynSent => {
-                if flags & (SYN | ACK) != (SYN | ACK) || acknowledgement != self.send_next.wrapping_add(1) {
+                if flags & (SYN | ACK) != (SYN | ACK)
+                    || acknowledgement != self.send_next.wrapping_add(1)
+                {
                     return Err(NetError::InvalidUdp);
                 }
                 self.send_next = acknowledgement;
@@ -638,7 +697,9 @@ impl TcpControlBlock {
                 if flags & ACK == 0 || acknowledgement != self.send_next {
                     return Err(NetError::InvalidUdp);
                 }
-                if sequence != self.receive_next { return Err(NetError::InvalidUdp); }
+                if sequence != self.receive_next {
+                    return Err(NetError::InvalidUdp);
+                }
                 self.receive_next = self.receive_next.wrapping_add(payload_len as u32);
                 if flags & FIN != 0 {
                     self.receive_next = self.receive_next.wrapping_add(1);
@@ -656,7 +717,8 @@ impl TcpControlBlock {
     }
 
     pub fn mark_sent(&mut self, payload_len: usize, syn: bool, fin: bool) {
-        self.send_next = self.send_next
+        self.send_next = self
+            .send_next
             .wrapping_add(payload_len as u32)
             .wrapping_add(u32::from(syn))
             .wrapping_add(u32::from(fin));
@@ -732,7 +794,10 @@ mod tests {
     #[test]
     fn ipv4_header_checksum_verifies() {
         let mut header = [0; 20];
-        assert_eq!(write_ipv4_header([10, 0, 0, 2], [1, 1, 1, 1], 17, 7, 64, 8, &mut header), Ok(20));
+        assert_eq!(
+            write_ipv4_header([10, 0, 0, 2], [1, 1, 1, 1], 17, 7, 64, 8, &mut header),
+            Ok(20)
+        );
         assert_eq!(checksum(&header), 0);
     }
 
