@@ -579,7 +579,7 @@ pub extern "C" fn _start() -> ! {
     let _ = serial::write_line(
         "[OK] VT-d DMA permission encodings: AHCI command, FIS, and data page access directions verified",
     let _ = serial::write_line(
-        "[OK] VT-d RMRR non-empty model: three-page identity mapping, overlap idempotence, conflict rejection, and preflight rollback verified",
+        "[OK] VT-d RMRR non-empty model: three-page identity mapping, overlap idempotence, conflict rejection, and preflight atomicity verified",
     );
     );
     let _ = serial::write_line(
