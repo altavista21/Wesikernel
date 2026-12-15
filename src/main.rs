@@ -31,6 +31,9 @@ pub mod smp;
 pub mod syscall;
 mod timer;
 pub mod user_elf;
+
+const AHCI_RING3_DRIVER_ELF: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/ahci-driver.elf"));
 mod usercopy;
 mod usermode;
 pub mod vfs;
@@ -2039,6 +2042,7 @@ pub extern "C" fn _start() -> ! {
         "[OK] driver capability table: owner, rights, generation, revocation verified",
     );
     run_ring3_smoke_test();
+    run_ring3_ahci_driver_launch_test();
     run_ring3_ipc_process_test();
     run_ring3_exception_isolation_test();
     run_ring3_ipc_blocking_test();
@@ -2088,6 +2092,66 @@ pub extern "C" fn _start() -> ! {
     // VT-d translation was activated before any AHCI bus mastering.
 
     halt_forever()
+}
+
+
+
+fn run_ring3_ahci_driver_launch_test() {
+    const DRIVER_STACK_PAGE: u64 = 0x007f_f000;
+    const DRIVER_STACK_TOP: u64 = 0x0080_0000;
+    let mut address_space = match vmm::create_address_space() {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: AHCI Ring 3 address space: {:?}", error);
+            halt_forever();
+        }
+    };
+    let loaded = match unsafe { user_elf::load(AHCI_RING3_DRIVER_ELF, &address_space) } {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: AHCI Ring 3 ELF load: {:?}", error);
+            halt_forever();
+        }
+    };
+    let stack_frame = allocate_ring3_test_frame("AHCI driver stack");
+    let map_result = unsafe {
+        address_space.map_page(DRIVER_STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA)
+    };
+    if let Err(error) = map_result {
+        let _ = writeln!(serial::SerialWriter, "ERROR: AHCI Ring 3 stack mapping: {:?}", error);
+        halt_forever();
+    }
+    let task_id = match unsafe {
+        scheduler::spawn_user_in_address_space(loaded.entry, DRIVER_STACK_TOP, &address_space)
+    } {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: AHCI Ring 3 task launch: {:?}", error);
+            halt_forever();
+        }
+    };
+    if let Err(error) = scheduler::run() {
+        let _ = writeln!(serial::SerialWriter, "ERROR: AHCI Ring 3 scheduler run: {:?}", error);
+        halt_forever();
+    }
+    if !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed) {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: AHCI Ring 3 driver did not exit cleanly: {:?}",
+            scheduler::task_statistics(task_id)
+        );
+        halt_forever();
+    }
+    if scheduler::reap_finished(task_id).is_err() {
+        let _ = serial::write_line("ERROR: AHCI Ring 3 driver task reaping failed");
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] AHCI driver ELF: loaded into a private address space, entered Ring 3, passed syscall ABI checks, and exited",
+    );
+    // The address space and ELF frames are retained until the kernel's image
+    // lifetime manager can retire all loader-owned mappings safely.
+    let _ = stack_frame;
 }
 
 fn run_ring3_smoke_test() {
