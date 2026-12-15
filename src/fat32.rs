@@ -904,7 +904,6 @@ fn vfs_open(context: usize, path: &[u8], flags: OpenFlags) -> Result<u64, VfsErr
     if flags.truncate {
         truncate_file(volume, device, &geometry, path)?;
     }
-    let (device, geometry) = volume.geometry().map_err(map_error)?;
     if flags.write
         && block::info(device as usize)
             .map_err(|_| VfsError::Io)?
@@ -1023,57 +1022,6 @@ fn vfs_write(
     let new_size = entry.size.max(u32::try_from(end).map_err(|_| VfsError::Io)?);
     update_directory_entry(device, entry, entry.first_cluster, new_size).map_err(map_error)?;
     Ok(written)
-}
-    let cluster_bytes = u64::from(geometry.sectors_per_cluster) * SECTOR_SIZE as u64;
-    let mut cluster_index = offset / cluster_bytes;
-    let mut cluster = first_cluster;
-    let mut traversed = 0_u32;
-    while cluster_index != 0 {
-        cluster = next_cluster(device, &geometry, cluster)
-            .map_err(map_error)?
-            .ok_or(VfsError::Io)?;
-        cluster_index -= 1;
-        traversed += 1;
-        if traversed > geometry.cluster_count {
-            return Err(VfsError::Io);
-        }
-    }
-
-    let mut in_cluster_offset = (offset % cluster_bytes) as usize;
-    let mut copied = 0_usize;
-    while copied < remaining {
-        let sector_index = in_cluster_offset / SECTOR_SIZE;
-        let sector_offset = in_cluster_offset % SECTOR_SIZE;
-        let lba = cluster_lba(&geometry, cluster)
-            .map_err(map_error)?
-            .checked_add(sector_index as u64)
-            .ok_or(VfsError::Io)?;
-        let count = (SECTOR_SIZE - sector_offset).min(remaining - copied);
-        if sector_offset == 0 && count == SECTOR_SIZE {
-            block::write(device as usize, lba, 1, &buffer[copied..copied + count])
-                .map_err(|_| VfsError::Io)?;
-        } else {
-            let mut sector = [0_u8; SECTOR_SIZE];
-            read_sector(device, lba, &mut sector).map_err(map_error)?;
-            sector[sector_offset..sector_offset + count]
-                .copy_from_slice(&buffer[copied..copied + count]);
-            block::write(device as usize, lba, 1, &sector).map_err(|_| VfsError::Io)?;
-        }
-        copied += count;
-        in_cluster_offset += count;
-
-        if in_cluster_offset == cluster_bytes as usize && copied < remaining {
-            cluster = next_cluster(device, &geometry, cluster)
-                .map_err(map_error)?
-                .ok_or(VfsError::Io)?;
-            in_cluster_offset = 0;
-            traversed += 1;
-            if traversed > geometry.cluster_count {
-                return Err(VfsError::Io);
-            }
-        }
-    }
-    Ok(copied)
 }
 
 fn short_name_to_bytes(raw: &[u8; 11], output: &mut [u8]) -> Result<usize, VfsError> {
