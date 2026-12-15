@@ -68,7 +68,7 @@ static CURSOR_X: AtomicU64 = AtomicU64::new(16);
 static CURSOR_Y: AtomicU64 = AtomicU64::new(52);
 static ESCAPE_STATE: AtomicU64 = AtomicU64::new(0);
 static WINDOW_X: AtomicU64 = AtomicU64::new(72);
-static WINDOW_Y: AtomicU64 = AtomicU64::new(72);
+static WINDOW_Y: AtomicU64 = AtomicU64::new(180);
 static WINDOW_OPEN: AtomicU64 = AtomicU64::new(0);
 static WINDOW_MINIMIZED: AtomicU64 = AtomicU64::new(0);
 static WINDOW_DRAGGING: AtomicU64 = AtomicU64::new(0);
@@ -254,7 +254,7 @@ fn draw_window() {
     let width = WIDTH.load(Ordering::Acquire);
     let height = HEIGHT.load(Ordering::Acquire);
     let window_width = width.saturating_sub(48).min(420).max(260);
-    let window_height = height.saturating_sub(120).min(280).max(160);
+    let window_height = height.saturating_sub(120).min(220).max(160);
     let x = x.min(width.saturating_sub(window_width + 8));
     let y = y.min(height.saturating_sub(window_height + TASKBAR_HEIGHT + 8));
     WINDOW_X.store(x, Ordering::Release);
@@ -422,7 +422,7 @@ fn terminal_bounds() -> (u64, u64, u64, u64) {
         let x = WINDOW_X.load(Ordering::Acquire);
         let y = WINDOW_Y.load(Ordering::Acquire);
         let window_width = width.saturating_sub(48).min(420).max(260);
-        let window_height = height.saturating_sub(120).min(280).max(160);
+        let window_height = height.saturating_sub(120).min(220).max(160);
         (x + 14, y + 108, x + window_width - 12, y + window_height - 10)
     } else {
         (16, 52, width.saturating_sub(12), height.saturating_sub(TASKBAR_HEIGHT + 4))
