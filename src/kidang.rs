@@ -60,10 +60,11 @@ pub fn parse_url(url: &[u8]) -> Result<HttpUrl<'_>, BrowserError> {
         return Err(BrowserError::InvalidUrl);
     }
     let suffix = &rest[end..];
-    let path = if suffix.is_empty() {
+    let path = if suffix.is_empty() || suffix[0] == b'#' {
         b"/".as_slice()
     } else if suffix[0] == b'/' {
-        suffix
+        let fragment = suffix.iter().position(|byte| *byte == b'#').unwrap_or(suffix.len());
+        &suffix[..fragment]
     } else {
         return Err(BrowserError::InvalidUrl);
     };
@@ -342,6 +343,14 @@ pub fn html_to_text(input: &[u8], output: &mut [u8]) -> Result<usize, BrowserErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn strips_fragment_from_http_request_target() {
+        let parsed = parse_url(b"http://example.com/page?q=one#section").unwrap();
+        assert_eq!(parsed.path, b"/page?q=one");
+        let root = parse_url(b"http://example.com#top").unwrap();
+        assert_eq!(root.path, b"/");
+    }
+
     #[test]
     fn parses_http_urls() {
         assert_eq!(
