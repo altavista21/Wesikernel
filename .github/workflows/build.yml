@@ -7,6 +7,7 @@ on:
       - "src/**"
       - "drivers/**"
       - "Cargo.toml"
+      - "build.rs"
       - "Cargo.lock"
       - "linker.ld"
       - "limine.conf"
