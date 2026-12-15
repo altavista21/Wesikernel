@@ -629,10 +629,276 @@ fn map_error(error: Fat32Error) -> VfsError {
     }
 }
 
+
+const ZERO_BUFFER: [u8; SECTOR_SIZE] = [0; SECTOR_SIZE];
+const MAX_FILE_SIZE: u64 = 64 * 1024 * 1024;
+
+fn fat_entry(device: u32, geometry: &Geometry, cluster: u32) -> Result<u32, Fat32Error> {
+    if cluster < 2 || cluster >= geometry.cluster_count + 2 {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    let offset = u64::from(cluster) * 4;
+    let sector_index = offset / SECTOR_SIZE as u64;
+    if sector_index >= u64::from(geometry.fat_sectors) {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    let mut sector = [0_u8; SECTOR_SIZE];
+    read_sector(device, geometry.fat_start + sector_index, &mut sector)?;
+    let position = (offset % SECTOR_SIZE as u64) as usize;
+    Ok(le32(&sector, position)? & 0x0fff_ffff)
+}
+
+fn set_fat_entry(
+    device: u32,
+    geometry: &Geometry,
+    cluster: u32,
+    value: u32,
+) -> Result<(), Fat32Error> {
+    if cluster < 2 || cluster >= geometry.cluster_count + 2 || value > 0x0fff_ffff {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    let offset = u64::from(cluster) * 4;
+    let sector_index = offset / SECTOR_SIZE as u64;
+    if sector_index >= u64::from(geometry.fat_sectors) {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    let position = (offset % SECTOR_SIZE as u64) as usize;
+    for copy in 0..u64::from(geometry.fat_count) {
+        let lba = geometry.fat_start
+            .checked_add(copy * u64::from(geometry.fat_sectors))
+            .and_then(|base| base.checked_add(sector_index))
+            .ok_or(Fat32Error::OutOfRange)?;
+        let mut sector = [0_u8; SECTOR_SIZE];
+        read_sector(device, lba, &mut sector)?;
+        let previous = le32(&sector, position)?;
+        sector[position..position + 4]
+            .copy_from_slice(&((previous & 0xf000_0000) | value).to_le_bytes());
+        block::write(device as usize, lba, 1, &sector)?;
+    }
+    Ok(())
+}
+
+fn zero_cluster(device: u32, geometry: &Geometry, cluster: u32) -> Result<(), Fat32Error> {
+    let first = cluster_lba(geometry, cluster)?;
+    let zero = [0_u8; SECTOR_SIZE];
+    for sector in 0..u64::from(geometry.sectors_per_cluster) {
+        block::write(device as usize, first + sector, 1, &zero)?;
+    }
+    Ok(())
+}
+
+fn allocate_cluster(device: u32, geometry: &Geometry) -> Result<u32, Fat32Error> {
+    for cluster in 2..geometry.cluster_count + 2 {
+        if fat_entry(device, geometry, cluster)? == 0 {
+            set_fat_entry(device, geometry, cluster, 0x0fff_ffff)?;
+            if let Err(error) = zero_cluster(device, geometry, cluster) {
+                let _ = set_fat_entry(device, geometry, cluster, 0);
+                return Err(error);
+            }
+            return Ok(cluster);
+        }
+    }
+    Err(Fat32Error::OutOfRange)
+}
+
+fn ensure_cluster(
+    device: u32,
+    geometry: &Geometry,
+    first_cluster: &mut u32,
+    wanted_index: u64,
+) -> Result<u32, Fat32Error> {
+    if *first_cluster < 2 {
+        *first_cluster = allocate_cluster(device, geometry)?;
+    }
+    let mut cluster = *first_cluster;
+    let mut index = 0_u64;
+    while index < wanted_index {
+        match next_cluster(device, geometry, cluster)? {
+            Some(next) => cluster = next,
+            None => {
+                let next = allocate_cluster(device, geometry)?;
+                if let Err(error) = set_fat_entry(device, geometry, cluster, next) {
+                    let _ = set_fat_entry(device, geometry, next, 0);
+                    return Err(error);
+                }
+                cluster = next;
+            }
+        }
+        index += 1;
+    }
+    Ok(cluster)
+}
+
+fn write_file_range(
+    device: u32,
+    geometry: &Geometry,
+    first_cluster: &mut u32,
+    offset: u64,
+    bytes: &[u8],
+) -> Result<usize, Fat32Error> {
+    if bytes.is_empty() {
+        return Ok(0);
+    }
+    let cluster_bytes = u64::from(geometry.sectors_per_cluster) * SECTOR_SIZE as u64;
+    let mut copied = 0_usize;
+    while copied < bytes.len() {
+        let absolute = offset.checked_add(copied as u64).ok_or(Fat32Error::OutOfRange)?;
+        let cluster_index = absolute / cluster_bytes;
+        let cluster = ensure_cluster(device, geometry, first_cluster, cluster_index)?;
+        let in_cluster = (absolute % cluster_bytes) as usize;
+        let sector_index = in_cluster / SECTOR_SIZE;
+        let sector_offset = in_cluster % SECTOR_SIZE;
+        let lba = cluster_lba(geometry, cluster)?
+            .checked_add(sector_index as u64)
+            .ok_or(Fat32Error::OutOfRange)?;
+        let count = (SECTOR_SIZE - sector_offset).min(bytes.len() - copied);
+        let mut sector = [0_u8; SECTOR_SIZE];
+        if sector_offset != 0 || count != SECTOR_SIZE {
+            read_sector(device, lba, &mut sector)?;
+        }
+        sector[sector_offset..sector_offset + count]
+            .copy_from_slice(&bytes[copied..copied + count]);
+        block::write(device as usize, lba, 1, &sector)?;
+        copied += count;
+    }
+    Ok(copied)
+}
+
+fn update_directory_entry(
+    device: u32,
+    entry: DirectoryEntry,
+    first_cluster: u32,
+    size: u32,
+) -> Result<(), Fat32Error> {
+    if entry.entry_lba == 0 || entry.entry_offset + 32 > SECTOR_SIZE {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    let mut sector = [0_u8; SECTOR_SIZE];
+    read_sector(device, entry.entry_lba, &mut sector)?;
+    let slot = &mut sector[entry.entry_offset..entry.entry_offset + 32];
+    slot[20..22].copy_from_slice(&((first_cluster >> 16) as u16).to_le_bytes());
+    slot[26..28].copy_from_slice(&(first_cluster as u16).to_le_bytes());
+    slot[28..32].copy_from_slice(&size.to_le_bytes());
+    block::write(device as usize, entry.entry_lba, 1, &sector)?;
+    Ok(())
+}
+
+fn free_cluster_chain(
+    device: u32,
+    geometry: &Geometry,
+    first_cluster: u32,
+) -> Result<(), Fat32Error> {
+    if first_cluster < 2 {
+        return Ok(());
+    }
+    let mut cluster = first_cluster;
+    let mut traversed = 0_u32;
+    loop {
+        let next = next_cluster(device, geometry, cluster)?;
+        set_fat_entry(device, geometry, cluster, 0)?;
+        traversed += 1;
+        if traversed > geometry.cluster_count {
+            return Err(Fat32Error::CorruptFilesystem);
+        }
+        match next {
+            Some(value) => cluster = value,
+            None => return Ok(()),
+        }
+    }
+}
+
+fn parent_directory<'a>(
+    device: u32,
+    geometry: &Geometry,
+    path: &'a [u8],
+) -> Result<(DirectoryEntry, &'a [u8]), Fat32Error> {
+    let split = path.iter().rposition(|byte| *byte == b'/');
+    let (parent, name) = match split {
+        Some(index) => (&path[..index], &path[index + 1..]),
+        None => (&[][..], path),
+    };
+    if name.is_empty() {
+        return Err(Fat32Error::InvalidName);
+    }
+    let directory = resolve_path(device, geometry, parent)?;
+    if directory.attributes & 0x10 == 0 || directory.first_cluster < 2 {
+        return Err(Fat32Error::NotDirectory);
+    }
+    Ok((directory, name))
+}
+
+fn find_free_directory_slot(
+    device: u32,
+    geometry: &Geometry,
+    directory_cluster: u32,
+) -> Result<(u64, usize), Fat32Error> {
+    let mut cluster = directory_cluster;
+    let mut traversed = 0_u32;
+    loop {
+        let first_lba = cluster_lba(geometry, cluster)?;
+        for sector_index in 0..u64::from(geometry.sectors_per_cluster) {
+            let lba = first_lba + sector_index;
+            let mut sector = [0_u8; SECTOR_SIZE];
+            read_sector(device, lba, &mut sector)?;
+            for offset in (0..SECTOR_SIZE).step_by(32) {
+                if sector[offset] == 0 || sector[offset] == 0xe5 {
+                    return Ok((lba, offset));
+                }
+            }
+        }
+        traversed += 1;
+        if traversed > geometry.cluster_count {
+            return Err(Fat32Error::CorruptFilesystem);
+        }
+        cluster = next_cluster(device, geometry, cluster)?.ok_or(Fat32Error::OutOfRange)?;
+    }
+}
+
+fn create_file(
+    volume: &Fat32Volume,
+    device: u32,
+    geometry: &Geometry,
+    path: &[u8],
+) -> Result<(), VfsError> {
+    let _guard = WriteGuard::acquire(&volume.write_lock);
+    match resolve_path(device, geometry, path) {
+        Ok(_) => return Ok(()),
+        Err(Fat32Error::NotFound) => {}
+        Err(error) => return Err(map_error(error)),
+    }
+    let (directory, name) = parent_directory(device, geometry, path).map_err(map_error)?;
+    let short = short_name(name).map_err(map_error)?;
+    let (lba, offset) =
+        find_free_directory_slot(device, geometry, directory.first_cluster).map_err(map_error)?;
+    let mut sector = [0_u8; SECTOR_SIZE];
+    read_sector(device, lba, &mut sector).map_err(map_error)?;
+    let slot = &mut sector[offset..offset + 32];
+    slot.fill(0);
+    slot[..11].copy_from_slice(&short);
+    slot[11] = 0x20;
+    block::write(device as usize, lba, 1, &sector).map_err(map_error)?;
+    Ok(())
+}
+
+fn truncate_file(
+    volume: &Fat32Volume,
+    device: u32,
+    geometry: &Geometry,
+    path: &[u8],
+) -> Result<(), VfsError> {
+    let _guard = WriteGuard::acquire(&volume.write_lock);
+    let entry = resolve_path(device, geometry, path).map_err(map_error)?;
+    if entry.attributes & 0x10 != 0 {
+        return Err(VfsError::PermissionDenied);
+    }
+    free_cluster_chain(device, geometry, entry.first_cluster).map_err(map_error)?;
+    update_directory_entry(device, entry, 0, 0).map_err(map_error)
+}
+
 fn vfs_open(context: usize, path: &[u8], flags: OpenFlags) -> Result<u64, VfsError> {
     let volume = volume_from_context(context).map_err(map_error)?;
     let (device, geometry) = volume.geometry().map_err(map_error)?;
-    if flags.create && resolve_path(device, &geometry, path).is_err() {
+    if flags.create {
         create_file(volume, device, &geometry, path)?;
     }
     if flags.truncate {
@@ -740,7 +1006,7 @@ fn vfs_write(
         return Err(VfsError::PermissionDenied);
     }
     let end = offset.checked_add(buffer.len() as u64).ok_or(VfsError::Io)?;
-    if end > 64 * 1024 * 1024 || end > u64::from(u32::MAX) {
+    if end > MAX_FILE_SIZE || end > u64::from(u32::MAX) {
         return Err(VfsError::Io);
     }
     if offset > u64::from(entry.size) {
