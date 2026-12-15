@@ -395,9 +395,9 @@ fn file_manager_selection_matches(name: &[u8]) -> bool {
     if length != name.len() || length == 0 {
         return false;
     }
-    name.iter().enumerate().all(|(index, byte)| {
-        FILE_MANAGER_SELECTED[index].load(Ordering::Relaxed) == *byte
-    })
+    name.iter()
+        .enumerate()
+        .all(|(index, byte)| FILE_MANAGER_SELECTED[index].load(Ordering::Relaxed) == *byte)
 }
 
 fn file_manager_selected_path(output: &mut [u8; 256]) -> Option<usize> {
