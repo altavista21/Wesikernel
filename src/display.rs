@@ -1,0 +1,291 @@
+//! Limine framebuffer and the initial SawitOS graphical desktop.
+//!
+//! The first desktop is deliberately small: a desktop surface, status bar,
+//! taskbar, application tiles, and a text console rendered into the framebuffer.
+
+use core::ptr;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+const FRAMEBUFFER_REQUEST_ID: [u64; 4] = [
+    0x9d58_27dc_d881_dd75,
+    0xa314_8604_f6fa_b11b,
+    0x0000_0000_0000_0000,
+    0x0000_0000_0000_0000,
+];
+const RGB_MEMORY_MODEL: u8 = 1;
+const MAX_FRAMEBUFFER_BYTES: u64 = 64 * 1024 * 1024;
+const BAR_HEIGHT: u64 = 34;
+const TASKBAR_HEIGHT: u64 = 48;
+
+#[repr(C)]
+struct FramebufferRequest {
+    id: [u64; 4],
+    revision: u64,
+    response: *mut FramebufferResponse,
+}
+
+#[repr(C)]
+struct FramebufferResponse {
+    revision: u64,
+    framebuffer_count: u64,
+    framebuffers: *mut *mut Framebuffer,
+}
+
+#[repr(C)]
+struct Framebuffer {
+    address: *mut u8,
+    width: u64,
+    height: u64,
+    pitch: u64,
+    bpp: u16,
+    memory_model: u8,
+    red_mask_size: u8,
+    red_mask_shift: u8,
+    green_mask_size: u8,
+    green_mask_shift: u8,
+    blue_mask_size: u8,
+    blue_mask_shift: u8,
+    edid_size: u64,
+    edid: *mut u8,
+    mode_count: u64,
+    modes: *mut *mut core::ffi::c_void,
+}
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static mut FRAMEBUFFER_REQUEST: FramebufferRequest = FramebufferRequest {
+    id: FRAMEBUFFER_REQUEST_ID,
+    revision: 0,
+    response: ptr::null_mut(),
+};
+
+static BASE: AtomicU64 = AtomicU64::new(0);
+static WIDTH: AtomicU64 = AtomicU64::new(0);
+static HEIGHT: AtomicU64 = AtomicU64::new(0);
+static PITCH: AtomicU64 = AtomicU64::new(0);
+static CURSOR_X: AtomicU64 = AtomicU64::new(16);
+static CURSOR_Y: AtomicU64 = AtomicU64::new(52);
+static ESCAPE_STATE: AtomicU64 = AtomicU64::new(0);
+
+/// Initializes the framebuffer and paints the SawitOS desktop.
+pub fn initialize() -> bool {
+    // SAFETY: Limine fills the response pointer before the kernel entry point.
+    let response = unsafe { ptr::addr_of!(FRAMEBUFFER_REQUEST.response).read_volatile() };
+    if response.is_null() {
+        return false;
+    }
+    // SAFETY: The response is provided by the Limine framebuffer protocol.
+    let count = unsafe { ptr::addr_of!((*response).framebuffer_count).read_volatile() };
+    // SAFETY: The response is provided by the Limine framebuffer protocol.
+    let list = unsafe { ptr::addr_of!((*response).framebuffers).read_volatile() };
+    if count == 0 || count > 8 || list.is_null() {
+        return false;
+    }
+    // SAFETY: Limine supplies an array containing framebuffer_count pointers.
+    let framebuffer_ptr = unsafe { ptr::read_volatile(list) };
+    if framebuffer_ptr.is_null() {
+        return false;
+    }
+    // SAFETY: The framebuffer descriptor is owned by the bootloader response.
+    let framebuffer = unsafe { &*framebuffer_ptr };
+    if framebuffer.address.is_null()
+        || framebuffer.width < 320
+        || framebuffer.height < 240
+        || framebuffer.width > 4096
+        || framebuffer.height > 2160
+        || framebuffer.bpp != 32
+        || framebuffer.memory_model != RGB_MEMORY_MODEL
+        || framebuffer.red_mask_size != 8
+        || framebuffer.red_mask_shift != 16
+        || framebuffer.green_mask_size != 8
+        || framebuffer.green_mask_shift != 8
+        || framebuffer.blue_mask_size != 8
+        || framebuffer.blue_mask_shift != 0
+    {
+        return false;
+    }
+    let minimum_pitch = match framebuffer.width.checked_mul(4) {
+        Some(value) => value,
+        None => return false,
+    };
+    if framebuffer.pitch < minimum_pitch {
+        return false;
+    }
+    let bytes = match framebuffer.pitch.checked_mul(framebuffer.height) {
+        Some(value) if value <= MAX_FRAMEBUFFER_BYTES => value,
+        _ => return false,
+    };
+    let physical = framebuffer.address as u64;
+    let virtual_address = match crate::hhdm::physical_range_to_virtual(physical, bytes) {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    BASE.store(virtual_address, Ordering::Release);
+    WIDTH.store(framebuffer.width, Ordering::Release);
+    HEIGHT.store(framebuffer.height, Ordering::Release);
+    PITCH.store(framebuffer.pitch, Ordering::Release);
+    draw_desktop();
+    true
+}
+
+/// Mirrors console output into the graphical terminal after framebuffer setup.
+pub fn write_str(message: &str) {
+    if BASE.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    for byte in message.bytes() {
+        if ESCAPE_STATE.load(Ordering::Relaxed) != 0 {
+            let state = ESCAPE_STATE.load(Ordering::Relaxed);
+            if state == 1 {
+                ESCAPE_STATE.store(if byte == b'[' { 2 } else { 0 }, Ordering::Relaxed);
+            } else if byte.is_ascii_alphabetic() {
+                ESCAPE_STATE.store(0, Ordering::Relaxed);
+                if byte == b'J' || byte == b'H' {
+                    clear_terminal();
+                }
+            }
+            continue;
+        }
+        match byte {
+            0x1b => ESCAPE_STATE.store(1, Ordering::Relaxed),
+            b'\r' => CURSOR_X.store(16, Ordering::Relaxed),
+            b'\n' => next_line(),
+            b'\t' => {
+                for _ in 0..4 {
+                    draw_character(b' ');
+                }
+            }
+            8 | 127 => {
+                let x = CURSOR_X.load(Ordering::Relaxed).saturating_sub(8);
+                CURSOR_X.store(x.max(16), Ordering::Relaxed);
+                fill_rect(x, CURSOR_Y.load(Ordering::Relaxed), 8, 9, 0x00f4f6f8);
+            }
+            0x20..=0x7e => draw_character(byte),
+            _ => {}
+        }
+    }
+}
+
+fn draw_desktop() {
+    let width = WIDTH.load(Ordering::Relaxed);
+    let height = HEIGHT.load(Ordering::Relaxed);
+    fill_rect(0, 0, width, height, 0x002b5266);
+    fill_rect(0, 0, width, BAR_HEIGHT, 0x001a303d);
+    fill_rect(0, height - TASKBAR_HEIGHT, width, TASKBAR_HEIGHT, 0x0015222c);
+    fill_rect(14, 46, width - 28, height - TASKBAR_HEIGHT - 58, 0x00f4f6f8);
+    fill_rect(20, 52, width - 40, 2, 0x00d6dee3);
+
+    let tile_y = 92;
+    for (index, color) in [0x003b82a0, 0x006a8f62, 0x008b735b].iter().copied().enumerate() {
+        let x = 36 + index as u64 * 104;
+        fill_rect(x, tile_y, 64, 64, color);
+        fill_rect(x + 12, tile_y + 12, 40, 40, 0x00ffffff);
+        fill_rect(x + 18, tile_y + 20, 28, 4, color);
+        fill_rect(x + 18, tile_y + 29, 22, 4, color);
+        fill_rect(x + 18, tile_y + 38, 25, 4, color);
+    }
+    fill_rect(20, height - 34, 26, 22, 0x003b82a0);
+    fill_rect(54, height - 29, 110, 12, 0x00374b58);
+    CURSOR_X.store(16, Ordering::Release);
+    CURSOR_Y.store(52, Ordering::Release);
+}
+
+fn clear_terminal() {
+    let width = WIDTH.load(Ordering::Acquire);
+    let height = HEIGHT.load(Ordering::Acquire);
+    fill_rect(16, 50, width.saturating_sub(32), height.saturating_sub(TASKBAR_HEIGHT + 58), 0x00f4f6f8);
+    CURSOR_X.store(16, Ordering::Release);
+    CURSOR_Y.store(52, Ordering::Release);
+}
+
+fn next_line() {
+    CURSOR_X.store(16, Ordering::Relaxed);
+    let y = CURSOR_Y.load(Ordering::Relaxed) + 10;
+    let height = HEIGHT.load(Ordering::Acquire);
+    if y + 8 >= height.saturating_sub(TASKBAR_HEIGHT + 4) {
+        clear_terminal();
+    } else {
+        CURSOR_Y.store(y, Ordering::Relaxed);
+    }
+}
+
+fn draw_character(byte: u8) {
+    let width = WIDTH.load(Ordering::Acquire);
+    let x = CURSOR_X.load(Ordering::Relaxed);
+    if x + 8 >= width.saturating_sub(12) {
+        next_line();
+    }
+    let x = CURSOR_X.load(Ordering::Relaxed);
+    let y = CURSOR_Y.load(Ordering::Relaxed);
+    let rows = glyph(byte.to_ascii_uppercase());
+    for (row, bits) in rows.iter().copied().enumerate() {
+        for column in 0..5 {
+            if bits & (1 << (4 - column)) != 0 {
+                pixel(x + column, y + row as u64, 0x001b2b34);
+            }
+        }
+    }
+    CURSOR_X.store(x + 8, Ordering::Relaxed);
+}
+
+fn fill_rect(x: u64, y: u64, width: u64, height: u64, color: u32) {
+    let max_width = WIDTH.load(Ordering::Acquire);
+    let max_height = HEIGHT.load(Ordering::Acquire);
+    let end_x = x.saturating_add(width).min(max_width);
+    let end_y = y.saturating_add(height).min(max_height);
+    let mut row = y.min(max_height);
+    while row < end_y {
+        let mut column = x.min(max_width);
+        while column < end_x {
+            pixel(column, row, color);
+            column += 1;
+        }
+        row += 1;
+    }
+}
+
+fn pixel(x: u64, y: u64, color: u32) {
+    let base = BASE.load(Ordering::Relaxed);
+    let width = WIDTH.load(Ordering::Relaxed);
+    let height = HEIGHT.load(Ordering::Relaxed);
+    if base == 0 || x >= width || y >= height {
+        return;
+    }
+    let offset = y * PITCH.load(Ordering::Relaxed) + x * 4;
+    // SAFETY: The framebuffer range was validated and every pixel is bounds-checked.
+    unsafe {
+        ptr::write_volatile((base + offset) as *mut u32, color);
+    }
+}
+
+fn glyph(byte: u8) -> [u8; 7] {
+    match byte {
+        b'A' => [14,17,17,31,17,17,17], b'B' => [30,17,17,30,17,17,30],
+        b'C' => [14,17,16,16,16,17,14], b'D' => [30,17,17,17,17,17,30],
+        b'E' => [31,16,16,30,16,16,31], b'F' => [31,16,16,30,16,16,16],
+        b'G' => [14,17,16,23,17,17,15], b'H' => [17,17,17,31,17,17,17],
+        b'I' => [14,4,4,4,4,4,14], b'J' => [7,2,2,2,18,18,12],
+        b'K' => [17,18,20,24,20,18,17], b'L' => [16,16,16,16,16,16,31],
+        b'M' => [17,27,21,21,17,17,17], b'N' => [17,25,21,19,17,17,17],
+        b'O' => [14,17,17,17,17,17,14], b'P' => [30,17,17,30,16,16,16],
+        b'Q' => [14,17,17,17,21,18,13], b'R' => [30,17,17,30,20,18,17],
+        b'S' => [15,16,16,14,1,1,30], b'T' => [31,4,4,4,4,4,4],
+        b'U' => [17,17,17,17,17,17,14], b'V' => [17,17,17,17,17,10,4],
+        b'W' => [17,17,17,21,21,21,10], b'X' => [17,17,10,4,10,17,17],
+        b'Y' => [17,17,10,4,4,4,4], b'Z' => [31,1,2,4,8,16,31],
+        b'0' => [14,17,19,21,25,17,14], b'1' => [4,12,4,4,4,4,14],
+        b'2' => [14,17,1,2,4,8,31], b'3' => [30,1,1,14,1,1,30],
+        b'4' => [2,6,10,18,31,2,2], b'5' => [31,16,16,30,1,1,30],
+        b'6' => [14,16,16,30,17,17,14], b'7' => [31,1,2,4,8,8,8],
+        b'8' => [14,17,17,14,17,17,14], b'9' => [14,17,17,15,1,1,14],
+        b'.' => [0,0,0,0,0,12,12], b',' => [0,0,0,0,4,4,8],
+        b':' => [0,12,12,0,12,12,0], b';' => [0,12,12,0,4,4,8],
+        b'-' => [0,0,0,31,0,0,0], b'_' => [0,0,0,0,0,0,31],
+        b'/' => [1,2,2,4,8,8,16], b'\\' => [16,8,8,4,2,2,1],
+        b'!' => [4,4,4,4,4,0,4], b'?' => [14,17,1,2,4,0,4],
+        b'(' => [2,4,8,8,8,4,2], b')' => [8,4,2,2,2,4,8],
+        b'[' => [14,8,8,8,8,8,14], b']' => [14,2,2,2,2,2,14],
+        b'=' => [0,31,0,31,0,0,0], b'+' => [0,4,4,31,4,4,0],
+        b' ' => [0; 7], _ => [31,17,1,2,4,0,4],
+    }
+}
