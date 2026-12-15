@@ -208,10 +208,10 @@ fn flush_csv_output(buffer: &mut [u8; 512], length: &mut usize, final_flush: boo
 
 fn print_csv(path: &str) {
     if path.is_empty() {
-        print("Format: csv /fat32/DATA.CSV\\r\\n");
+        print("Format: csv /fat32/DATA.CSV\r\n");
         return;
     }
-    print("Tabel CSV (kolom dipisahkan |):\\r\\n");
+    print("Tabel CSV (kolom dipisahkan |):\r\n");
     let mut input = [0_u8; 512];
     let mut output = [0_u8; 512];
     let mut output_length = 0_usize;
@@ -222,7 +222,7 @@ fn print_csv(path: &str) {
         let count = match read_file(path, offset, &mut input) {
             Ok(value) => value,
             Err(_) => {
-                print("Gagal membaca CSV.\\r\\n");
+                print("Gagal membaca CSV.\r\n");
                 return;
             }
         };
@@ -233,16 +233,19 @@ fn print_csv(path: &str) {
         offset = match offset.checked_add(count as u64) {
             Some(value) => value,
             None => {
-                print("\\r\\nUkuran CSV melewati batas alamat.\\r\\n");
+                print("\r\nUkuran CSV melewati batas alamat.\r\n");
                 return;
             }
         };
         for byte in input[..count].iter().copied() {
-            if byte == b'\\r' {
+            if byte == b'\r' {
                 continue;
             }
-            if output_length == output.len() && !flush_csv_output(&mut output, &mut output_length, false) {
-                print("\\r\\nCSV bukan teks UTF-8 yang valid.\\r\\n");
+            let needed = if byte == b',' && !quoted { 3 } else { 1 };
+            if output_length + needed > output.len()
+                && !flush_csv_output(&mut output, &mut output_length, false)
+            {
+                print("\r\nCSV bukan teks UTF-8 yang valid.\r\n");
                 return;
             }
             if byte == b',' && !quoted {
@@ -258,11 +261,11 @@ fn print_csv(path: &str) {
         }
     }
     if !saw_data {
-        print("CSV kosong.\\r\\n");
+        print("CSV kosong.\r\n");
     } else if flush_csv_output(&mut output, &mut output_length, true) {
-        print("\\r\\n");
+        print("\r\n");
     } else {
-        print("\\r\\nCSV bukan teks UTF-8 yang valid.\\r\\n");
+        print("\r\nCSV bukan teks UTF-8 yang valid.\r\n");
     }
 }
 
