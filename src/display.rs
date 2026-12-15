@@ -297,7 +297,7 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
             Err(_) => continue,
         };
         let mut child = [0_u8; 256];
-        let separator = usize::from(!path_text.ends_with('/'));
+        let separator = if path_text.ends_with('/') { 0 } else { 1 };
         let child_length = path_length + separator + count;
         if child_length > child.len() {
             continue;
@@ -375,7 +375,7 @@ fn file_manager_click(pointer_x: u64, pointer_y: u64, window_x: u64, window_y: u
         _ => return true,
     };
     let mut child = [0_u8; 256];
-    let separator = usize::from(!path_text.ends_with('/'));
+    let separator = if path_text.ends_with('/') { 0 } else { 1 };
     let child_length = path_length + separator + count;
     if child_length > child.len() {
         return true;

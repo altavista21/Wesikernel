@@ -1022,7 +1022,7 @@ pub extern "C" fn wesikernel_syscall_handler(
             match crate::vfs::stat(&path[..path_length]) {
                 Ok(metadata) => {
                     let directory = metadata.node_type == crate::vfs::NodeType::Directory;
-                    saved.rax = metadata.size | if directory { 1_u64 << 63 } else { 0 };
+                    saved.rax = metadata.size | if directory { 1_u64 << 62 } else { 0 };
                 }
                 Err(_) => saved.rax = EAGAIN,
             }

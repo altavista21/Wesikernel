@@ -95,7 +95,7 @@ fn file_metadata(path: &str) -> Result<(bool, u64), u64> {
     if (result as i64) < 0 {
         Err(result)
     } else {
-        Ok((result & (1_u64 << 63) != 0, result & !(1_u64 << 63)))
+        Ok((result & (1_u64 << 62) != 0, result & !(1_u64 << 62)))
     }
 }
 
