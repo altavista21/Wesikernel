@@ -54,10 +54,13 @@ pub fn initialize_mouse() -> bool {
         return false;
     }
     // SAFETY: 0xD4 routes the following data byte to the auxiliary device.
-    unsafe {
-        outb(STATUS_PORT, 0xd4);
-        outb(DATA_PORT, 0xf4);
+    // SAFETY: 0xD4 routes the next data byte to the auxiliary device.
+    unsafe { outb(STATUS_PORT, 0xd4) };
+    if !wait_input_empty() {
+        return false;
     }
+    // SAFETY: F4 enables standard mouse data reporting.
+    unsafe { outb(DATA_PORT, 0xf4) };
     wait_mouse_ack()
 }
 
