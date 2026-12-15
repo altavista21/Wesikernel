@@ -474,7 +474,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         }
     }
 
-    for index in 0..4 {
+    for index in 0..5 {
         let (tile_x, tile_y, tile_size) = tile_bounds(index);
         if x >= tile_x
             && x < tile_x + tile_size
