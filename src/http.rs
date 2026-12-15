@@ -24,22 +24,16 @@ pub struct HttpResponse<'a> {
 }
 
 /// Builds a minimal HTTP/1.1 GET request with a bounded Host header.
-pub fn build_get_request(
-    host: &[u8],
-    path: &[u8],
-    output: &mut [u8],
-) -> Result<usize, HttpError> {
+pub fn build_get_request(host: &[u8], path: &[u8], output: &mut [u8]) -> Result<usize, HttpError> {
     if host.is_empty()
         || host.len() > 253
-        || host.iter().any(|byte| {
-            !byte.is_ascii_alphanumeric() && !matches!(*byte, b'.' | b'-' | b':')
-        })
+        || host
+            .iter()
+            .any(|byte| !byte.is_ascii_alphanumeric() && !matches!(*byte, b'.' | b'-' | b':'))
     {
         return Err(HttpError::InvalidHost);
     }
-    if path.is_empty()
-        || path[0] != b'/'
-        || path.iter().any(|byte| *byte <= 0x20 || *byte == 0x7f)
+    if path.is_empty() || path[0] != b'/' || path.iter().any(|byte| *byte <= 0x20 || *byte == 0x7f)
     {
         return Err(HttpError::InvalidPath);
     }
@@ -48,8 +42,13 @@ pub fn build_get_request(
         return Err(HttpError::BufferTooSmall);
     }
     let mut cursor = 0;
-    for part in [b"GET ".as_slice(), path, b" HTTP/1.1\r\nHost: ", host,
-        b"\r\nUser-Agent: Kidang/0.1\r\nAccept: text/html,*/*\r\nConnection: close\r\n\r\n"] {
+    for part in [
+        b"GET ".as_slice(),
+        path,
+        b" HTTP/1.1\r\nHost: ",
+        host,
+        b"\r\nUser-Agent: Kidang/0.1\r\nAccept: text/html,*/*\r\nConnection: close\r\n\r\n",
+    ] {
         output[cursor..cursor + part.len()].copy_from_slice(part);
         cursor += part.len();
     }
@@ -60,7 +59,9 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || needle.len() > haystack.len() {
         return None;
     }
-    haystack.windows(needle.len()).position(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 fn trim_ascii(mut value: &[u8]) -> &[u8] {
@@ -75,7 +76,10 @@ fn trim_ascii(mut value: &[u8]) -> &[u8] {
 
 fn eq_ascii_case(left: &[u8], right: &[u8]) -> bool {
     left.len() == right.len()
-        && left.iter().zip(right).all(|(a, b)| a.eq_ignore_ascii_case(b))
+        && left
+            .iter()
+            .zip(right)
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
 /// Parses one complete HTTP response header block and returns its body slice.
@@ -101,7 +105,11 @@ pub fn parse_response(bytes: &[u8]) -> Result<HttpResponse<'_>, HttpError> {
 
     let mut content_length = None;
     let mut content_type = None;
-    let mut cursor = if first_end < header.len() { first_end + 2 } else { header.len() };
+    let mut cursor = if first_end < header.len() {
+        first_end + 2
+    } else {
+        header.len()
+    };
     while cursor < header.len() {
         let relative_end = find_bytes(&header[cursor..], b"\r\n").unwrap_or(header.len() - cursor);
         let line = &header[cursor..cursor + relative_end];
@@ -109,7 +117,10 @@ pub fn parse_response(bytes: &[u8]) -> Result<HttpResponse<'_>, HttpError> {
         if line.is_empty() {
             continue;
         }
-        let colon = line.iter().position(|byte| *byte == b':').ok_or(HttpError::InvalidResponse)?;
+        let colon = line
+            .iter()
+            .position(|byte| *byte == b':')
+            .ok_or(HttpError::InvalidResponse)?;
         let name = &line[..colon];
         let value = trim_ascii(&line[colon + 1..]);
         if eq_ascii_case(name, b"content-length") {
@@ -123,9 +134,7 @@ pub fn parse_response(bytes: &[u8]) -> Result<HttpResponse<'_>, HttpError> {
             content_length = Some(parsed);
         } else if eq_ascii_case(name, b"content-type") {
             content_type = Some(value);
-        } else if eq_ascii_case(name, b"transfer-encoding")
-            && !eq_ascii_case(value, b"identity")
-        {
+        } else if eq_ascii_case(name, b"transfer-encoding") && !eq_ascii_case(value, b"identity") {
             return Err(HttpError::UnsupportedTransferEncoding);
         }
     }
@@ -157,7 +166,8 @@ mod tests {
 
     #[test]
     fn parses_status_headers_and_body() {
-        let response = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/html\r\n\r\nhello";
+        let response =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/html\r\n\r\nhello";
         let parsed = parse_response(response).unwrap();
         assert_eq!(parsed.status, 200);
         assert_eq!(parsed.content_length, Some(5));
@@ -167,8 +177,12 @@ mod tests {
 
     #[test]
     fn rejects_chunked_until_decoder_exists() {
-        let response = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
-        assert_eq!(parse_response(response), Err(HttpError::UnsupportedTransferEncoding));
+        let response =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+        assert_eq!(
+            parse_response(response),
+            Err(HttpError::UnsupportedTransferEncoding)
+        );
     }
 
     #[test]
