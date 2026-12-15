@@ -79,8 +79,13 @@ pub struct FilesystemOps {
     pub close: fn(context: usize, handle: u64) -> Result<(), VfsError>,
     pub read:
         fn(context: usize, handle: u64, offset: u64, buffer: &mut [u8]) -> Result<usize, VfsError>,
-    pub write:
-        fn(context: usize, handle: u64, offset: u64, buffer: &[u8]) -> Result<usize, VfsError>,
+    pub write: fn(
+        context: usize,
+        path: &[u8],
+        handle: u64,
+        offset: u64,
+        buffer: &[u8],
+    ) -> Result<usize, VfsError>,
     pub stat: fn(context: usize, path: &[u8]) -> Result<Metadata, VfsError>,
     pub readdir:
         fn(context: usize, path: &[u8], index: usize, name: &mut [u8]) -> Result<usize, VfsError>,
@@ -186,11 +191,15 @@ pub fn open(path: &[u8], flags: OpenFlags) -> Result<VfsFile, VfsError> {
 
     let (mount, relative_path) = resolve(path)?;
     let handle = (mount.ops.open)(mount.context, relative_path, flags)?;
+    let mut stored_path = [0_u8; MAX_PATH];
+    stored_path[..relative_path.len()].copy_from_slice(relative_path);
     Ok(VfsFile {
         context: mount.context,
         handle,
         flags,
         ops: mount.ops,
+        path: stored_path,
+        path_len: relative_path.len(),
         closed: false,
     })
 }
@@ -219,6 +228,8 @@ pub struct VfsFile {
     handle: u64,
     flags: OpenFlags,
     ops: &'static FilesystemOps,
+    path: [u8; MAX_PATH],
+    path_len: usize,
     closed: bool,
 }
 
@@ -248,7 +259,13 @@ impl VfsFile {
         if !self.flags.write {
             return Err(VfsError::PermissionDenied);
         }
-        let count = (self.ops.write)(self.context, self.handle, offset, buffer)?;
+        let count = (self.ops.write)(
+            self.context,
+            &self.path[..self.path_len],
+            self.handle,
+            offset,
+            buffer,
+        )?;
         if count > buffer.len() {
             return Err(VfsError::Io);
         }
