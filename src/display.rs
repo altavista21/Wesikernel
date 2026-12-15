@@ -206,9 +206,9 @@ fn draw_desktop() {
     draw_text(112, 12, "DESKTOP", 0x00dce8e9);
     draw_text(width.saturating_sub(82), 12, "SISTEM", 0x00dce8e9);
 
-    let colors = [0x003b82a0, 0x006a8f62, 0x008b735b, 0x006d7390];
-    let labels = ["TERMINAL", "SURAT", "NOTULEN", "DATA CSV"];
-    for index in 0..4 {
+    let colors = [0x003b82a0, 0x006a8f62, 0x008b735b, 0x006d7390, 0x007b8491];
+    let labels = ["TERMINAL", "SURAT", "NOTULEN", "DATA CSV", "BERKAS"];
+    for index in 0..5 {
         let (x, tile_y, tile_size) = tile_bounds(index as u64);
         let color = colors[index];
         // Soft tile shadow and simple document-style glyph.
@@ -250,6 +250,7 @@ fn active_app_title() -> &'static str {
         1 => "SURAT",
         2 => "NOTULEN",
         3 => "DATA CSV",
+        4 => "PENGELOLA BERKAS",
         _ => "TERMINAL",
     }
 }
@@ -260,14 +261,14 @@ fn draw_application_menu() {
     let compact = height < 360;
     let row_height = if compact { 30 } else { 36 };
     let menu_width = width.min(224);
-    let menu_height = row_height * 4 + 42;
+    let menu_height = row_height * 5 + 42;
     let x = 8;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
     fill_rect(x + 3, y + 3, menu_width, menu_height, 0x0015232b);
     fill_rect(x, y, menu_width, menu_height, 0x00e9eff0);
     fill_rect(x, y, menu_width, 30, 0x002b4651);
     draw_text(x + 12, y + 11, "APLIKASI", 0x00ffffff);
-    let labels = ["TERMINAL", "SURAT RESMI", "NOTULEN RAPAT", "DATA CSV"];
+    let labels = ["TERMINAL", "SURAT RESMI", "NOTULEN RAPAT", "DATA CSV", "PENGELOLA BERKAS"];
     for (index, label) in labels.iter().enumerate() {
         let row_y = y + 34 + index as u64 * row_height;
         if index % 2 == 0 {
@@ -281,7 +282,7 @@ fn menu_bounds() -> (u64, u64, u64, u64, u64) {
     let height = HEIGHT.load(Ordering::Acquire);
     let compact = height < 360;
     let row_height = if compact { 30 } else { 36 };
-    let menu_height = row_height * 4 + 42;
+    let menu_height = row_height * 5 + 42;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
     (8, y, WIDTH.load(Ordering::Acquire).min(224), menu_height, row_height)
 }
@@ -334,6 +335,7 @@ fn draw_window() {
         1 => "SURAT RESMI",
         2 => "NOTULEN RAPAT",
         3 => "DATA CSV",
+        4 => "PENGELOLA BERKAS",
         _ => "TERMINAL",
     };
     draw_text(x + 12, y + 11, title, 0x00ffffff);
@@ -344,6 +346,7 @@ fn draw_window() {
         1 => draw_text(x + 14, y + 62, "Template surat resmi tersimpan di FAT32.", 0x001a303d),
         2 => draw_text(x + 14, y + 62, "Template notulen tersimpan di FAT32.", 0x001a303d),
         3 => draw_text(x + 14, y + 62, "Tabel CSV dibuka melalui terminal.", 0x001a303d),
+        4 => draw_text(x + 14, y + 62, "Jelajahi file dan folder FAT32.", 0x001a303d),
         _ => draw_text(x + 14, y + 62, "Terminal administrasi SawitOS.", 0x001a303d),
     }
     draw_text(x + 14, y + 82, "Gunakan keyboard untuk mengisi dan mengedit.", 0x001a303d);
@@ -433,7 +436,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
             MENU_OPEN.store(0, Ordering::Release);
             if y >= my + 34 {
                 let row = y.saturating_sub(my + 34) / row_height;
-                if row < 4 {
+                if row < 5 {
                     launch_app(row as u8);
                     return;
                 }
@@ -505,6 +508,7 @@ fn launch_app(app: u8) {
         1 => b"surat /fat32/Surat.txt\n",
         2 => b"agenda /fat32/Notulen.txt\n",
         3 => b"csv /fat32/Data.csv\n",
+        4 => b"files /fat32\n",
         _ => b"clear\n",
     };
     let _ = crate::keyboard::queue_text(command);
