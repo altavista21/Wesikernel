@@ -446,7 +446,9 @@ pub extern "C" fn _start() -> ! {
     if display::initialize() {
         let _ = serial::write_line("[OK] SawitOS framebuffer desktop initialized");
     } else {
-        let _ = serial::write_line("[INFO] SawitOS graphical framebuffer unavailable; serial console remains active");
+        let _ = serial::write_line(
+            "[INFO] SawitOS graphical framebuffer unavailable; serial console remains active",
+        );
     }
 
     let acpi_summary = match acpi::initialize() {
