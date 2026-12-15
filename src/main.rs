@@ -2163,12 +2163,18 @@ fn run_ring3_ahci_driver_launch_test() {
         let _ = serial::write_line("ERROR: AHCI Ring 3 driver task reaping failed");
         halt_forever();
     }
+    if unsafe { user_elf::unload(AHCI_RING3_DRIVER_ELF, &address_space, loaded) }.is_err() {
+        let _ = serial::write_line("ERROR: AHCI Ring 3 driver ELF cleanup failed");
+        halt_forever();
+    }
+    unmap_ring3_test_page(&address_space, DRIVER_STACK_PAGE, stack_frame);
+    if unsafe { address_space.destroy() }.is_err() || pmm::free_frame(stack_frame).is_err() {
+        let _ = serial::write_line("ERROR: AHCI Ring 3 driver address-space cleanup failed");
+        halt_forever();
+    }
     let _ = serial::write_line(
-        "[OK] AHCI driver ELF: loaded into a private address space, entered Ring 3, passed syscall ABI checks, and exited",
+        "[OK] AHCI driver ELF: loaded into a private address space, entered Ring 3, passed syscall ABI checks, exited, and released all image/stack frames",
     );
-    // The address space and ELF frames are retained until the kernel's image
-    // lifetime manager can retire all loader-owned mappings safely.
-    let _ = stack_frame;
 }
 
 fn run_ring3_smoke_test() {
