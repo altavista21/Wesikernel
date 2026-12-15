@@ -38,18 +38,19 @@ pub fn build_get_request(host: &[u8], path: &[u8], output: &mut [u8]) -> Result<
     {
         return Err(HttpError::InvalidPath);
     }
-    let required = 5 + path.len() + 11 + host.len() + 2 + 22 + 2 + 2;
-    if output.len() < required {
-        return Err(HttpError::BufferTooSmall);
-    }
-    let mut cursor = 0;
-    for part in [
+    let parts = [
         b"GET ".as_slice(),
         path,
         b" HTTP/1.1\r\nHost: ",
         host,
         b"\r\nUser-Agent: Kidang/0.1\r\nAccept: text/html,*/*\r\nConnection: close\r\n\r\n",
-    ] {
+    ];
+    let required = parts.iter().map(|part| part.len()).sum::<usize>();
+    if output.len() < required {
+        return Err(HttpError::BufferTooSmall);
+    }
+    let mut cursor = 0;
+    for part in parts {
         output[cursor..cursor + part.len()].copy_from_slice(part);
         cursor += part.len();
     }
