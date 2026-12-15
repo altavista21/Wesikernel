@@ -3441,6 +3441,50 @@ fn rmrr_identity_page_range(
 
 const MAX_RMRR_IDENTITY_PAGES: u64 = 262_144;
 
+/// Deterministic model of RMRR staging. It validates the complete range before
+/// publishing any leaf, so invalid/conflicting input and injected preflight
+/// failures leave the model unchanged. Existing identical leaves are idempotent.
+fn stage_rmrr_identity_model(
+    entries: &mut [u64],
+    base: u64,
+    end_exclusive: u64,
+    fail_preflight_at: Option<usize>,
+) -> Result<usize, VtdError> {
+    if base == 0
+        || base & PAGE_MASK != 0
+        || end_exclusive <= base
+        || end_exclusive & PAGE_MASK != 0
+    {
+        return Err(VtdError::TableAddressWidth);
+    }
+    let pages = (end_exclusive - base) / PAGE_SIZE;
+    if pages == 0 || pages > entries.len() as u64 || pages > MAX_RMRR_IDENTITY_PAGES {
+        return Err(VtdError::TableAllocation);
+    }
+
+    let mut new_pages = 0_usize;
+    for index in 0..pages as usize {
+        if fail_preflight_at == Some(index) {
+            return Err(VtdError::TableAllocation);
+        }
+        let physical = base + index as u64 * PAGE_SIZE;
+        let expected = physical | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE;
+        match entries[index] {
+            0 => new_pages += 1,
+            existing if existing == expected => {}
+            _ => return Err(VtdError::DmaMappingExists),
+        }
+    }
+
+    for index in 0..pages as usize {
+        let physical = base + index as u64 * PAGE_SIZE;
+        if entries[index] == 0 {
+            entries[index] = physical | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE;
+        }
+    }
+    Ok(new_pages)
+}
+
 /// Records the exact RMRR range required by one requester domain. Duplicate
 /// firmware scopes for the same domain/range share one verification record.
 fn register_rmrr_binding(
@@ -3590,8 +3634,12 @@ fn stage_rmrr_identity_mapping(
     if VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire) {
         return Err(VtdError::DmaDomainUnavailable);
     }
+
+    // Preflight the complete range before publishing the first leaf. This
+    // prevents a later conflict or page-table allocation failure from leaving
+    // a partially installed RMRR range. The contexts remain non-present here.
     for physical in (base..end_exclusive).step_by(PAGE_SIZE as usize) {
-        let leaf_index = ensure_second_level_path(
+        let _ = ensure_second_level_path(
             unit_index,
             domain_index,
             physical,
@@ -3609,24 +3657,38 @@ fn stage_rmrr_identity_mapping(
         // SAFETY: The leaf belongs to this inactive domain and the mapping lock
         // serializes updates. No requester context is present during preparation.
         let existing = unsafe { ptr::read_volatile(leaf) };
-        if existing == expected {
-            let _ = leaf_index;
-            continue;
-        }
-        if existing != 0 {
+        if existing != 0 && existing != expected {
             return Err(VtdError::DmaMappingExists);
-        }
-        // SAFETY: This identity mapping is staged before any context is present.
-        unsafe {
-            ptr::write_volatile(leaf, expected);
-            core::sync::atomic::fence(Ordering::Release);
-        }
-        // SAFETY: Read back the exact leaf value before continuing.
-        if unsafe { ptr::read_volatile(leaf) } != expected {
-            return Err(VtdError::InvalidSecondLevelEntry);
         }
         if !coherent {
             flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
+        }
+    }
+
+    // All leaves and paths are now known to be valid. Commit only absent
+    // entries; identical entries from an overlapping RMRR remain untouched.
+    for physical in (base..end_exclusive).step_by(PAGE_SIZE as usize) {
+        let leaf = second_level_leaf_slot(
+            unit_index,
+            domain_index,
+            physical,
+            address_width,
+            host_address_width,
+        )?;
+        let expected = encode_second_level_leaf(physical, host_address_width, true, true)?;
+        // SAFETY: The inactive domain is exclusively protected by the mapping
+        // guard, and preflight established that each leaf is zero or identical.
+        if unsafe { ptr::read_volatile(leaf) } == 0 {
+            unsafe {
+                ptr::write_volatile(leaf, expected);
+                core::sync::atomic::fence(Ordering::Release);
+            }
+            if unsafe { ptr::read_volatile(leaf) } != expected {
+                return Err(VtdError::InvalidSecondLevelEntry);
+            }
+            if !coherent {
+                flush_cache_range(leaf as u64, core::mem::size_of::<u64>())?;
+            }
         }
     }
     // Translation is disabled and every requester context is non-present at
@@ -4910,6 +4972,32 @@ pub fn self_check() -> bool {
         || rmrr_identity_page_range(0x1000, 0x1fff, 38).is_ok()
         || rmrr_identity_page_range(0x1000, 0x1fff, 53).is_ok()
         || rmrr_identity_page_range(0, 0x0fff, 48).is_ok()
+    {
+        return false;
+    }
+
+    // Exercise a non-empty, three-page RMRR, overlapping idempotent staging,
+    // conflicting firmware ranges, and an injected preflight failure. A failed
+    // preflight must leave every page untouched.
+    let mut rmrr_model = [0_u64; 4];
+    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_3000, None) != Ok(3)
+        || rmrr_model[0] != (0x20_0000 | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
+        || rmrr_model[1] != (0x20_1000 | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
+        || rmrr_model[2] != (0x20_2000 | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
+        || stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_3000, None) != Ok(0)
+    {
+        return false;
+    }
+    let preserved_rmrr_model = rmrr_model;
+    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_4000, Some(3)).is_ok()
+        || rmrr_model != preserved_rmrr_model
+    {
+        return false;
+    }
+    rmrr_model[3] = 0xdead_0000 | SECOND_LEVEL_READ;
+    let conflicting_rmrr_model = rmrr_model;
+    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_4000, None).is_ok()
+        || rmrr_model != conflicting_rmrr_model
     {
         return false;
     }
