@@ -1459,14 +1459,25 @@ pub extern "C" fn _start() -> ! {
                 let _ = writeln!(
                     serial::SerialWriter,
                     "[OK] DHCPv4 lease acquired: {}.{}.{}.{}; router {}.{}.{}.{}; DNS {}.{}.{}.{}; lease {} seconds",
-                    lease.address[0], lease.address[1], lease.address[2], lease.address[3],
-                    lease.router[0], lease.router[1], lease.router[2], lease.router[3],
-                    lease.dns[0], lease.dns[1], lease.dns[2], lease.dns[3],
+                    lease.address[0],
+                    lease.address[1],
+                    lease.address[2],
+                    lease.address[3],
+                    lease.router[0],
+                    lease.router[1],
+                    lease.router[2],
+                    lease.router[3],
+                    lease.dns[0],
+                    lease.dns[1],
+                    lease.dns[2],
+                    lease.dns[3],
                     lease.lease_seconds
                 );
             }
             None => {
-                let _ = serial::write_line("[WARN] DHCPv4 did not complete within the bounded startup poll; network configuration remains unavailable");
+                let _ = serial::write_line(
+                    "[WARN] DHCPv4 did not complete within the bounded startup poll; network configuration remains unavailable",
+                );
             }
         }
     }
