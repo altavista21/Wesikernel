@@ -3450,10 +3450,7 @@ fn stage_rmrr_identity_model(
     end_exclusive: u64,
     fail_preflight_at: Option<usize>,
 ) -> Result<usize, VtdError> {
-    if base == 0
-        || base & PAGE_MASK != 0
-        || end_exclusive <= base
-        || end_exclusive & PAGE_MASK != 0
+    if base == 0 || base & PAGE_MASK != 0 || end_exclusive <= base || end_exclusive & PAGE_MASK != 0
     {
         return Err(VtdError::TableAddressWidth);
     }
