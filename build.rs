@@ -27,32 +27,14 @@ fn main() {
         .arg("-C")
         .arg("no-redzone=yes")
         .arg("-C")
-        .arg(format!("link-arg=-T{}", linker.display()))
-        .arg(source)
+        .arg("link-arg=-Tsawitos/linker.ld")
+        .arg("-C")
+        .arg("link-arg=--gc-sections")
+        .arg(shell_source)
         .arg("-o")
-        .arg(&output)
+        .arg(&shell_output)
         .status()
-        .expect("failed to invoke rustc for standalone AHCI driver");
-    assert!(
-        status.success(),
-        "standalone AHCI Ring 3 driver build failed"
-    );
-
-    println!("cargo:rustc-env=AHCI_DRIVER_ELF={}", output.display());
-    let shell_source = manifest.join("sawitos/src/main.rs");
-    let shell_linker = manifest.join("sawitos/linker.ld");
-    let shell_output = out_dir.join("sawitos-shell.elf");
-    println!("cargo:rerun-if-changed={}", shell_source.display());
-    println!("cargo:rerun-if-changed={}", shell_linker.display());
-    let shell_status = Command::new(rustc)
-        .current_dir(&manifest)
-        .arg("--edition=2024").arg("--target=x86_64-unknown-none")
-        .arg("--crate-type=bin").arg("-C").arg("panic=abort")
-        .arg("-C").arg("opt-level=s").arg("-C").arg("relocation-model=static")
-        .arg("-C").arg("no-redzone=yes").arg("-C").arg("link-arg=-Tsawitos/linker.ld")
-        .arg("-C").arg("link-arg=--gc-sections")
-        .arg(shell_source).arg("-o").arg(&shell_output)
-        .status().expect("failed to invoke rustc for SawitOS shell");
+        .expect("failed to invoke rustc for SawitOS shell");
     assert!(shell_status.success(), "SawitOS shell ELF build failed");
     println!(
         "cargo:rustc-env=SAWITOS_SHELL_ELF={}",
