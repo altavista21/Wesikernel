@@ -314,7 +314,7 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     draw_text(x + 64, y + 42, path_text, 0x001a303d);
     fill_rect(x + 8, y + 54, window_width - 16, 1, 0x00c8d2d5);
     fill_rect(x + 8, y + 58, window_width - 16, 14, 0x00e2e9eb);
-    draw_text(x + 14, y + 62, "UP  PREV  NEXT", 0x00223640);
+    draw_text(x + 14, y + 62, "UP  PREV  NEXT  BARU", 0x00223640);
 
     let mut index = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire) as usize;
     let mut row = 0_usize;
@@ -374,6 +374,54 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     );
 }
 
+fn create_file_manager_directory() -> bool {
+    let mut parent = [0_u8; 256];
+    let parent_len = get_file_manager_path(&mut parent);
+    if parent_len == 0 || parent_len >= parent.len() {
+        return false;
+    }
+
+    const NAMES: [&[u8]; 9] = [
+        b"Folder Baru",
+        b"Folder Baru 2",
+        b"Folder Baru 3",
+        b"Folder Baru 4",
+        b"Folder Baru 5",
+        b"Folder Baru 6",
+        b"Folder Baru 7",
+        b"Folder Baru 8",
+        b"Folder Baru 9",
+    ];
+
+    for name in NAMES {
+        let separator = usize::from(parent[parent_len - 1] != b'/');
+        let needed = parent_len + separator + name.len();
+        if needed > parent.len() {
+            return false;
+        }
+        let mut path = [0_u8; 256];
+        path[..parent_len].copy_from_slice(&parent[..parent_len]);
+        let mut cursor = parent_len;
+        if separator != 0 {
+            path[cursor] = b'/';
+            cursor += 1;
+        }
+        path[cursor..cursor + name.len()].copy_from_slice(name);
+        match crate::vfs::stat(&path[..needed]) {
+            Ok(_) => continue,
+            Err(crate::vfs::VfsError::NotFound) => {
+                if crate::vfs::create_dir(&path[..needed]).is_ok() {
+                    FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
+                    return true;
+                }
+                return false;
+            }
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 fn file_manager_click(
     pointer_x: u64,
     pointer_y: u64,
@@ -418,6 +466,9 @@ fn file_manager_click(
         } else if pointer_x < window_x + 110 {
             let page_size = ((window_height.saturating_sub(88)) / 14).min(8).max(1);
             FILE_MANAGER_PAGE_OFFSET.fetch_add(page_size, Ordering::AcqRel);
+            draw_desktop();
+        } else if pointer_x < window_x + 170 {
+            let _ = create_file_manager_directory();
             draw_desktop();
         }
         return true;
