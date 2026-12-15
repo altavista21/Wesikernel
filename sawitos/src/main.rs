@@ -102,21 +102,33 @@ fn file_metadata(path: &str) -> Result<(bool, u64), u64> {
     }
 }
 
-
 fn create_directory(path: &str) -> Result<(), u64> {
-    if path.is_empty() || path.len() > 256 { return Err((-22_i64) as u64); }
+    if path.is_empty() || path.len() > 256 {
+        return Err((-22_i64) as u64);
+    }
     let result = syscall(SYS_FS_MKDIR, path.as_ptr() as u64, path.len() as u64);
-    if (result as i64) < 0 { Err(result) } else { Ok(()) }
+    if (result as i64) < 0 {
+        Err(result)
+    } else {
+        Ok(())
+    }
 }
 
 fn remove_path(path: &str) -> Result<(), u64> {
-    if path.is_empty() || path.len() > 256 { return Err((-22_i64) as u64); }
+    if path.is_empty() || path.len() > 256 {
+        return Err((-22_i64) as u64);
+    }
     let result = syscall(SYS_FS_REMOVE, path.as_ptr() as u64, path.len() as u64);
-    if (result as i64) < 0 { Err(result) } else { Ok(()) }
+    if (result as i64) < 0 {
+        Err(result)
+    } else {
+        Ok(())
+    }
 }
 
 fn move_path(source: &str, destination: &str) -> Result<(), u64> {
-    if source.is_empty() || destination.is_empty() || source.len() > 256 || destination.len() > 256 {
+    if source.is_empty() || destination.is_empty() || source.len() > 256 || destination.len() > 256
+    {
         return Err((-22_i64) as u64);
     }
     let result = syscall5(
@@ -127,7 +139,11 @@ fn move_path(source: &str, destination: &str) -> Result<(), u64> {
         destination.as_ptr() as u64,
         destination.len() as u64,
     );
-    if (result as i64) < 0 { Err(result) } else { Ok(()) }
+    if (result as i64) < 0 {
+        Err(result)
+    } else {
+        Ok(())
+    }
 }
 
 fn list_directory(path: &str) {
@@ -210,7 +226,10 @@ fn list_directory(path: &str) {
     if shown == 0 {
         print("(Folder kosong)\r\n");
     } else {
-        let _ = writeln!(Console, "----------------------------------------\r\n{shown} item");
+        let _ = writeln!(
+            Console,
+            "----------------------------------------\r\n{shown} item"
+        );
     }
     print("Gunakan: files PATH untuk membuka folder; edit PATH untuk mengubah file.\r\n");
 }
@@ -288,7 +307,9 @@ fn edit_document(path: &str) {
         print("Format: edit /fat32/NAMA.TXT\r\n");
         return;
     }
-    print("Editor teks 16 KiB. Maksimum 512 byte per baris. Akhiri dengan titik (.) pada baris sendiri.\r\n");
+    print(
+        "Editor teks 16 KiB. Maksimum 512 byte per baris. Akhiri dengan titik (.) pada baris sendiri.\r\n",
+    );
     let mut content = [0_u8; MAX_DOCUMENT_BYTES];
     let mut content_length = 0_usize;
     let mut line = [0_u8; LINE_CAPACITY];
@@ -494,15 +515,21 @@ fn calculate(left: &str, operator: &str, right: &str) -> Option<i64> {
 
 fn two_paths<'a>(input: &'a str, command: &str) -> Option<(&'a str, &'a str)> {
     let (source, rest) = path_and_rest(input, command);
-    if source.is_empty() || rest.is_empty() { return None; }
+    if source.is_empty() || rest.is_empty() {
+        return None;
+    }
     if let Some(quoted) = rest.strip_prefix('"') {
         let end = quoted.find('"')?;
-        if !quoted[end + 1..].trim().is_empty() { return None; }
+        if !quoted[end + 1..].trim().is_empty() {
+            return None;
+        }
         return Some((source, &quoted[..end]));
     }
     let mut parts = rest.split_ascii_whitespace();
     let destination = parts.next()?;
-    if parts.next().is_some() { return None; }
+    if parts.next().is_some() {
+        return None;
+    }
     Some((source, destination))
 }
 
@@ -520,11 +547,12 @@ fn path_and_rest<'a>(input: &'a str, command: &str) -> (&'a str, &'a str) {
     (&rest[..end], rest[end..].trim_start())
 }
 
-
 fn browse_local_html(path: &str) {
     if path.is_empty() {
         print("Format: browser /fat32/halaman.html\r\n");
-        print("Browser saat ini membaca halaman HTML lokal. HTTP/HTTPS memerlukan driver jaringan dan TCP/IP.\r\n");
+        print(
+            "Browser saat ini membaca halaman HTML lokal. HTTP/HTTPS memerlukan driver jaringan dan TCP/IP.\r\n",
+        );
         return;
     }
     if path.starts_with("http://") || path.starts_with("https://") {
@@ -567,13 +595,22 @@ fn browse_local_html(path: &str) {
                 if byte == b'>' {
                     in_tag = false;
                     let name = &tag[..tag_length];
-                    let is_break = name == b"br" || name == b"br/" || name == b"/p"
-                        || name == b"p" || name == b"/div" || name == b"div"
-                        || name == b"/h1" || name == b"/h2" || name == b"/li"
-                        || name == b"li" || name == b"/tr";
+                    let is_break = name == b"br"
+                        || name == b"br/"
+                        || name == b"/p"
+                        || name == b"p"
+                        || name == b"/div"
+                        || name == b"div"
+                        || name == b"/h1"
+                        || name == b"/h2"
+                        || name == b"/li"
+                        || name == b"li"
+                        || name == b"/tr";
                     if is_break {
                         if output_length + 2 > output.len() {
-                            if let Ok(text) = core::str::from_utf8(&output[..output_length]) { print(text); }
+                            if let Ok(text) = core::str::from_utf8(&output[..output_length]) {
+                                print(text);
+                            }
                             output_length = 0;
                         }
                         output[output_length] = b'\r';
@@ -609,7 +646,9 @@ fn browse_local_html(path: &str) {
             }
             if pending_space && output_length != 0 && output[output_length - 1] != b'\n' {
                 if output_length == output.len() {
-                    if let Ok(text) = core::str::from_utf8(&output[..output_length]) { print(text); }
+                    if let Ok(text) = core::str::from_utf8(&output[..output_length]) {
+                        print(text);
+                    }
                     output_length = 0;
                 }
                 output[output_length] = b' ';
@@ -743,14 +782,18 @@ fn execute(line: &str) -> bool {
             let (path, _) = path_and_rest(input, "mkdir");
             match create_directory(path) {
                 Ok(()) => print("Folder berhasil dibuat.\r\n"),
-                Err(_) => print("Gagal membuat folder. Periksa path, nama, dan izin filesystem.\r\n"),
+                Err(_) => {
+                    print("Gagal membuat folder. Periksa path, nama, dan izin filesystem.\r\n")
+                }
             }
         }
         "rm" => {
             let (path, _) = path_and_rest(input, "rm");
             match remove_path(path) {
                 Ok(()) => print("File/folder berhasil dihapus.\r\n"),
-                Err(_) => print("Gagal menghapus. Folder harus kosong dan root tidak dapat dihapus.\r\n"),
+                Err(_) => {
+                    print("Gagal menghapus. Folder harus kosong dan root tidak dapat dihapus.\r\n")
+                }
             }
         }
         "mv" | "ren" => {
@@ -758,10 +801,14 @@ fn execute(line: &str) -> bool {
             if let Some((source, destination)) = two_paths(input, command) {
                 match move_path(source, destination) {
                     Ok(()) => print("File/folder berhasil dipindahkan atau diubah namanya.\r\n"),
-                    Err(_) => print("Gagal memindahkan. Periksa sumber, tujuan, dan filesystem.\r\n"),
+                    Err(_) => {
+                        print("Gagal memindahkan. Periksa sumber, tujuan, dan filesystem.\r\n")
+                    }
                 }
             } else {
-                print("Format: mv \"/fat32/sumber lama.txt\" \"/fat32/folder/tujuan baru.txt\"\r\n");
+                print(
+                    "Format: mv \"/fat32/sumber lama.txt\" \"/fat32/folder/tujuan baru.txt\"\r\n",
+                );
             }
         }
         "csv-buat" => {
@@ -802,7 +849,10 @@ fn filesystem_self_check() -> bool {
     let mut first_entry = [0_u8; 255];
     if !matches!(read_directory("/fat32", 0, &mut first_entry), Ok(count) if count > 0)
         || !matches!(file_metadata("/fat32"), Ok((true, _)))
-        || !matches!(file_metadata("/fat32/HELLO.TXT"), Ok((false, size) if size >= 32))
+        || !matches!(
+            file_metadata("/fat32/HELLO.TXT"),
+            Ok((false, size) if size >= 32)
+        )
     {
         return false;
     }
@@ -886,9 +936,7 @@ fn filesystem_self_check() -> bool {
         }
     }
     let mut last_file = [0_u8; 4];
-    if read_file(DIRECTORY_FILL_PATHS[7], 0, &mut last_file) != Ok(1)
-        || last_file[0] != b'x'
-    {
+    if read_file(DIRECTORY_FILL_PATHS[7], 0, &mut last_file) != Ok(1) || last_file[0] != b'x' {
         return false;
     }
 
@@ -906,12 +954,13 @@ fn filesystem_self_check() -> bool {
     }
     print_csv(csv_path);
     let mut csv_readback = [0_u8; 512];
-    if read_file(csv_path, 512, &mut csv_readback) != Ok(512)
-        || csv_readback[..] != csv[512..1024]
+    if read_file(csv_path, 512, &mut csv_readback) != Ok(512) || csv_readback[..] != csv[512..1024]
     {
         return false;
     }
-    print("[OK] SawitOS FAT32 listing/stat syscalls, LFN, directory growth, 2048-byte document, and multi-chunk CSV verified\r\n");
+    print(
+        "[OK] SawitOS FAT32 listing/stat syscalls, LFN, directory growth, 2048-byte document, and multi-chunk CSV verified\r\n",
+    );
     true
 }
 

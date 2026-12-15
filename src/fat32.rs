@@ -846,10 +846,12 @@ fn valid_long_name(name: &[u8]) -> bool {
         && name.len() <= 255
         && name != b"."
         && name != b".."
-        && name.last().is_some_and(|byte| *byte != b'.' && *byte != b' ')
-        && name.iter().all(|byte| {
-            (0x20..=0x7e).contains(byte) && !b"\"*/:<>?\\|".contains(byte)
-        })
+        && name
+            .last()
+            .is_some_and(|byte| *byte != b'.' && *byte != b' ')
+        && name
+            .iter()
+            .all(|byte| (0x20..=0x7e).contains(byte) && !b"\"*/:<>?\\|".contains(byte))
 }
 
 fn short_alias(
@@ -905,8 +907,7 @@ fn short_alias(
         let mut alias = [b' '; 11];
         alias[..prefix_len].copy_from_slice(&base[..prefix_len]);
         alias[prefix_len] = b'~';
-        alias[prefix_len + 1..prefix_len + 1 + digit_count]
-            .copy_from_slice(&digits[..digit_count]);
+        alias[prefix_len + 1..prefix_len + 1 + digit_count].copy_from_slice(&digits[..digit_count]);
         alias[8..8 + extension_len].copy_from_slice(&extension[..extension_len]);
 
         let mut alias_text = [0_u8; 12];
@@ -920,7 +921,12 @@ fn short_alias(
                 .copy_from_slice(&extension[..extension_len]);
             alias_len += extension_len;
         }
-        match find_entry(device, geometry, directory_cluster, &alias_text[..alias_len]) {
+        match find_entry(
+            device,
+            geometry,
+            directory_cluster,
+            &alias_text[..alias_len],
+        ) {
             Err(Fat32Error::NotFound) => return Ok(alias),
             Ok(_) => {}
             Err(error) => return Err(error),
@@ -1028,13 +1034,8 @@ fn create_file(
     if lfn_count > MAX_LFN_ENTRIES {
         return Err(VfsError::InvalidPath);
     }
-    let slots = find_free_directory_slots(
-        device,
-        geometry,
-        directory.first_cluster,
-        lfn_count + 1,
-    )
-    .map_err(map_error)?;
+    let slots = find_free_directory_slots(device, geometry, directory.first_cluster, lfn_count + 1)
+        .map_err(map_error)?;
     let checksum = lfn_checksum(&short);
     let positions = [1_usize, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
 
@@ -1083,9 +1084,12 @@ fn truncate_file(
     update_directory_entry(device, entry, 0, 0).map_err(map_error)
 }
 
-
 /// Writes one byte in a directory entry without disturbing its containing sector.
-fn update_entry_attributes(device: u32, entry: DirectoryEntry, attributes: u8) -> Result<(), VfsError> {
+fn update_entry_attributes(
+    device: u32,
+    entry: DirectoryEntry,
+    attributes: u8,
+) -> Result<(), VfsError> {
     if entry.entry_lba == 0 || entry.entry_offset + 32 > SECTOR_SIZE {
         return Err(VfsError::Io);
     }
@@ -1105,7 +1109,11 @@ fn mark_entry_deleted(device: u32, entry: DirectoryEntry) -> Result<(), VfsError
     block::write(device as usize, entry.entry_lba, 1, &sector).map_err(|_| VfsError::Io)
 }
 
-fn directory_is_empty(device: u32, geometry: &Geometry, first_cluster: u32) -> Result<bool, VfsError> {
+fn directory_is_empty(
+    device: u32,
+    geometry: &Geometry,
+    first_cluster: u32,
+) -> Result<bool, VfsError> {
     let mut cluster = first_cluster;
     let mut traversed = 0_u32;
     loop {
@@ -1115,14 +1123,22 @@ fn directory_is_empty(device: u32, geometry: &Geometry, first_cluster: u32) -> R
             read_sector(device, first_lba + sector_index, &mut sector).map_err(map_error)?;
             for offset in (0..SECTOR_SIZE).step_by(32) {
                 let entry = &sector[offset..offset + 32];
-                if entry[0] == 0 { return Ok(true); }
-                if entry[0] == 0xe5 || entry[11] == 0x0f || entry[11] & 0x08 != 0 { continue; }
-                if entry[0] == b'.' { continue; }
+                if entry[0] == 0 {
+                    return Ok(true);
+                }
+                if entry[0] == 0xe5 || entry[11] == 0x0f || entry[11] & 0x08 != 0 {
+                    continue;
+                }
+                if entry[0] == b'.' {
+                    continue;
+                }
                 return Ok(false);
             }
         }
         traversed += 1;
-        if traversed > geometry.cluster_count { return Err(VfsError::Io); }
+        if traversed > geometry.cluster_count {
+            return Err(VfsError::Io);
+        }
         match next_cluster(device, geometry, cluster).map_err(map_error)? {
             Some(next) => cluster = next,
             None => return Ok(true),
@@ -1130,8 +1146,15 @@ fn directory_is_empty(device: u32, geometry: &Geometry, first_cluster: u32) -> R
     }
 }
 
-fn create_directory(volume: &Fat32Volume, device: u32, geometry: &Geometry, path: &[u8]) -> Result<(), VfsError> {
-    if path.is_empty() || resolve_path(device, geometry, path).is_ok() { return Err(VfsError::PermissionDenied); }
+fn create_directory(
+    volume: &Fat32Volume,
+    device: u32,
+    geometry: &Geometry,
+    path: &[u8],
+) -> Result<(), VfsError> {
+    if path.is_empty() || resolve_path(device, geometry, path).is_ok() {
+        return Err(VfsError::PermissionDenied);
+    }
     create_file(volume, device, geometry, path)?;
     let _guard = WriteGuard::acquire(&volume.write_lock);
     let (parent, _) = parent_directory(device, geometry, path).map_err(map_error)?;
@@ -1163,7 +1186,10 @@ fn create_directory(volume: &Fat32Volume, device: u32, geometry: &Geometry, path
 fn vfs_mkdir(context: usize, path: &[u8]) -> Result<(), VfsError> {
     let volume = volume_from_context(context).map_err(map_error)?;
     let (device, geometry) = volume.geometry().map_err(map_error)?;
-    if block::info(device as usize).map_err(|_| VfsError::Io)?.read_only {
+    if block::info(device as usize)
+        .map_err(|_| VfsError::Io)?
+        .read_only
+    {
         return Err(VfsError::PermissionDenied);
     }
     create_directory(volume, device, &geometry, path)
@@ -1172,13 +1198,19 @@ fn vfs_mkdir(context: usize, path: &[u8]) -> Result<(), VfsError> {
 fn vfs_remove(context: usize, path: &[u8]) -> Result<(), VfsError> {
     let volume = volume_from_context(context).map_err(map_error)?;
     let (device, geometry) = volume.geometry().map_err(map_error)?;
-    if path.is_empty() { return Err(VfsError::PermissionDenied); }
-    if block::info(device as usize).map_err(|_| VfsError::Io)?.read_only {
+    if path.is_empty() {
+        return Err(VfsError::PermissionDenied);
+    }
+    if block::info(device as usize)
+        .map_err(|_| VfsError::Io)?
+        .read_only
+    {
         return Err(VfsError::PermissionDenied);
     }
     let _guard = WriteGuard::acquire(&volume.write_lock);
     let entry = resolve_path(device, &geometry, path).map_err(map_error)?;
-    if entry.attributes & 0x10 != 0 && !directory_is_empty(device, &geometry, entry.first_cluster)? {
+    if entry.attributes & 0x10 != 0 && !directory_is_empty(device, &geometry, entry.first_cluster)?
+    {
         return Err(VfsError::PermissionDenied);
     }
     free_cluster_chain(device, &geometry, entry.first_cluster).map_err(map_error)?;
@@ -1188,14 +1220,22 @@ fn vfs_remove(context: usize, path: &[u8]) -> Result<(), VfsError> {
 fn vfs_rename(context: usize, source: &[u8], destination: &[u8]) -> Result<(), VfsError> {
     let volume = volume_from_context(context).map_err(map_error)?;
     let (device, geometry) = volume.geometry().map_err(map_error)?;
-    if block::info(device as usize).map_err(|_| VfsError::Io)?.read_only {
+    if block::info(device as usize)
+        .map_err(|_| VfsError::Io)?
+        .read_only
+    {
         return Err(VfsError::PermissionDenied);
     }
-    if source.is_empty() || destination.is_empty() || source == destination || destination.starts_with(source) && destination.get(source.len()) == Some(&b'/') {
+    if source.is_empty()
+        || destination.is_empty()
+        || source == destination
+        || destination.starts_with(source) && destination.get(source.len()) == Some(&b'/')
+    {
         return Err(VfsError::InvalidPath);
     }
     let source_entry = resolve_path(device, &geometry, source).map_err(map_error)?;
-    let (destination_parent, _) = parent_directory(device, &geometry, destination).map_err(map_error)?;
+    let (destination_parent, _) =
+        parent_directory(device, &geometry, destination).map_err(map_error)?;
     let (source_parent, _) = parent_directory(device, &geometry, source).map_err(map_error)?;
     if resolve_path(device, &geometry, destination).is_ok() {
         return Err(VfsError::PermissionDenied);
@@ -1204,14 +1244,22 @@ fn vfs_rename(context: usize, source: &[u8], destination: &[u8]) -> Result<(), V
     let _guard = WriteGuard::acquire(&volume.write_lock);
     let source_entry = resolve_path(device, &geometry, source).map_err(map_error)?;
     let destination_entry = resolve_path(device, &geometry, destination).map_err(map_error)?;
-    update_directory_entry(device, destination_entry, source_entry.first_cluster, source_entry.size).map_err(map_error)?;
+    update_directory_entry(
+        device,
+        destination_entry,
+        source_entry.first_cluster,
+        source_entry.size,
+    )
+    .map_err(map_error)?;
     update_entry_attributes(device, destination_entry, source_entry.attributes)?;
     if source_entry.attributes & 0x10 != 0 {
         let first_lba = cluster_lba(&geometry, source_entry.first_cluster).map_err(map_error)?;
         let mut sector = [0_u8; SECTOR_SIZE];
         read_sector(device, first_lba, &mut sector).map_err(map_error)?;
-        sector[32 + 20..32 + 22].copy_from_slice(&((destination_parent.first_cluster >> 16) as u16).to_le_bytes());
-        sector[32 + 26..32 + 28].copy_from_slice(&(destination_parent.first_cluster as u16).to_le_bytes());
+        sector[32 + 20..32 + 22]
+            .copy_from_slice(&((destination_parent.first_cluster >> 16) as u16).to_le_bytes());
+        sector[32 + 26..32 + 28]
+            .copy_from_slice(&(destination_parent.first_cluster as u16).to_le_bytes());
         block::write(device as usize, first_lba, 1, &sector).map_err(|_| VfsError::Io)?;
     }
     let _ = source_parent;

@@ -4,7 +4,7 @@
 //! taskbar, application tiles, and a text console rendered into the framebuffer.
 
 use core::ptr;
-use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 const FRAMEBUFFER_REQUEST_ID: [u64; 4] = [
     0xc7b1_dd30_df4c_8b88,
@@ -197,11 +197,29 @@ fn draw_desktop() {
 
     // Calm two-tone workspace with restrained highlights.
     fill_rect(0, 0, width, height, 0x002d5360);
-    fill_rect(0, TOP_PANEL_HEIGHT, width, height.saturating_sub(TOP_PANEL_HEIGHT + TASKBAR_HEIGHT), 0x00365f6b);
+    fill_rect(
+        0,
+        TOP_PANEL_HEIGHT,
+        width,
+        height.saturating_sub(TOP_PANEL_HEIGHT + TASKBAR_HEIGHT),
+        0x00365f6b,
+    );
     fill_rect(0, 0, width, TOP_PANEL_HEIGHT, 0x001b2b34);
-    fill_rect(0, height.saturating_sub(TASKBAR_HEIGHT), width, TASKBAR_HEIGHT, 0x001b2b34);
+    fill_rect(
+        0,
+        height.saturating_sub(TASKBAR_HEIGHT),
+        width,
+        TASKBAR_HEIGHT,
+        0x001b2b34,
+    );
     fill_rect(0, TOP_PANEL_HEIGHT, width, 1, 0x005b8790);
-    fill_rect(0, height.saturating_sub(TASKBAR_HEIGHT + 1), width, 1, 0x005b8790);
+    fill_rect(
+        0,
+        height.saturating_sub(TASKBAR_HEIGHT + 1),
+        width,
+        1,
+        0x005b8790,
+    );
 
     // Top panel: system menu, workspace name, and a quiet status indicator.
     fill_rect(8, 5, 82, 20, 0x003b6572);
@@ -217,11 +235,22 @@ fn draw_desktop() {
         // Soft tile shadow and simple document-style glyph.
         fill_rect(x + 2, tile_y + 3, tile_size, tile_size, 0x00213f49);
         fill_rect(x, tile_y, tile_size, tile_size, color);
-        fill_rect(x + 9, tile_y + 8, tile_size - 18, tile_size - 16, 0x00f4f6f8);
+        fill_rect(
+            x + 9,
+            tile_y + 8,
+            tile_size - 18,
+            tile_size - 16,
+            0x00f4f6f8,
+        );
         fill_rect(x + 15, tile_y + 17, tile_size - 30, 3, color);
         fill_rect(x + 15, tile_y + 25, tile_size - 34, 3, color);
         fill_rect(x + 15, tile_y + 33, tile_size - 32, 3, color);
-        draw_text(x.saturating_sub(3), tile_y + tile_size + 8, labels[index], 0x00ffffff);
+        draw_text(
+            x.saturating_sub(3),
+            tile_y + tile_size + 8,
+            labels[index],
+            0x00ffffff,
+        );
     }
 
     // Bottom panel with application menu, active task, and system state.
@@ -229,22 +258,33 @@ fn draw_desktop() {
     draw_text(21, height.saturating_sub(27), "MENU", 0x00ffffff);
     if WINDOW_OPEN.load(Ordering::Acquire) != 0 {
         fill_rect(116, height.saturating_sub(36), 142, 27, 0x00304752);
-        draw_text(126, height.saturating_sub(27), active_app_title(), 0x00ffffff);
+        draw_text(
+            126,
+            height.saturating_sub(27),
+            active_app_title(),
+            0x00ffffff,
+        );
     }
-    draw_text(width.saturating_sub(76), height.saturating_sub(27), "SIAP", 0x00b9d7c5);
+    draw_text(
+        width.saturating_sub(76),
+        height.saturating_sub(27),
+        "SIAP",
+        0x00b9d7c5,
+    );
 
     CURSOR_X.store(16, Ordering::Release);
     CURSOR_Y.store(52, Ordering::Release);
-    if WINDOW_OPEN.load(Ordering::Acquire) != 0
-        && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0
-    {
+    if WINDOW_OPEN.load(Ordering::Acquire) != 0 && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0 {
         draw_window();
     }
     if MENU_OPEN.load(Ordering::Acquire) != 0 {
         draw_application_menu();
     }
     if POINTER_DRAWN.load(Ordering::Acquire) != 0 {
-        toggle_pointer(POINTER_X.load(Ordering::Relaxed), POINTER_Y.load(Ordering::Relaxed));
+        toggle_pointer(
+            POINTER_X.load(Ordering::Relaxed),
+            POINTER_Y.load(Ordering::Relaxed),
+        );
     }
 }
 
@@ -326,12 +366,26 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     if row == 0 {
         draw_text(x + 14, y + 82, "FOLDER KOSONG", 0x00556870);
     }
-    draw_text(x + 12, y + window_height - 18, "KLIK FOLDER / FILE UNTUK MEMBUKA", 0x00556870);
+    draw_text(
+        x + 12,
+        y + window_height - 18,
+        "KLIK FOLDER / FILE UNTUK MEMBUKA",
+        0x00556870,
+    );
 }
 
-fn file_manager_click(pointer_x: u64, pointer_y: u64, window_x: u64, window_y: u64, window_width: u64, window_height: u64) -> bool {
-    if pointer_x < window_x + 8 || pointer_x >= window_x + window_width - 8
-        || pointer_y < window_y + 58 || pointer_y >= window_y + window_height - 22
+fn file_manager_click(
+    pointer_x: u64,
+    pointer_y: u64,
+    window_x: u64,
+    window_y: u64,
+    window_width: u64,
+    window_height: u64,
+) -> bool {
+    if pointer_x < window_x + 8
+        || pointer_x >= window_x + window_width - 8
+        || pointer_y < window_y + 58
+        || pointer_y >= window_y + window_height - 22
     {
         return false;
     }
@@ -439,7 +493,13 @@ fn draw_application_menu() {
     fill_rect(x, y, menu_width, menu_height, 0x00e9eff0);
     fill_rect(x, y, menu_width, 30, 0x002b4651);
     draw_text(x + 12, y + 11, "APLIKASI", 0x00ffffff);
-    let labels = ["TERMINAL", "SURAT RESMI", "NOTULEN RAPAT", "DATA CSV", "PENGELOLA BERKAS"];
+    let labels = [
+        "TERMINAL",
+        "SURAT RESMI",
+        "NOTULEN RAPAT",
+        "DATA CSV",
+        "PENGELOLA BERKAS",
+    ];
     for (index, label) in labels.iter().enumerate() {
         let row_y = y + 34 + index as u64 * row_height;
         if index % 2 == 0 {
@@ -455,17 +515,41 @@ fn menu_bounds() -> (u64, u64, u64, u64, u64) {
     let row_height = if compact { 30 } else { 36 };
     let menu_height = row_height * 5 + 42;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
-    (8, y, WIDTH.load(Ordering::Acquire).min(224), menu_height, row_height)
+    (
+        8,
+        y,
+        WIDTH.load(Ordering::Acquire).min(224),
+        menu_height,
+        row_height,
+    )
 }
 
 fn tile_bounds(index: u64) -> (u64, u64, u64) {
     let compact = WIDTH.load(Ordering::Acquire) < 480;
     let tiny = HEIGHT.load(Ordering::Acquire) < 280;
-    let size = if tiny { 40 } else if compact { 48 } else { 60 };
+    let size = if tiny {
+        40
+    } else if compact {
+        48
+    } else {
+        60
+    };
     let column_gap = if compact { 78 } else { 112 };
-    let row_gap = if tiny { 72 } else if compact { 92 } else { 108 };
+    let row_gap = if tiny {
+        72
+    } else if compact {
+        92
+    } else {
+        108
+    };
     let start_x = if compact { 18 } else { 32 };
-    let start_y = if tiny { 38 } else if HEIGHT.load(Ordering::Acquire) < 360 { 54 } else { 68 };
+    let start_y = if tiny {
+        38
+    } else if HEIGHT.load(Ordering::Acquire) < 360 {
+        54
+    } else {
+        68
+    };
     let column = index % 2;
     let row = index / 2;
     (start_x + column * column_gap, start_y + row * row_gap, size)
@@ -500,7 +584,13 @@ fn draw_window() {
     WINDOW_X.store(x, Ordering::Release);
     WINDOW_Y.store(y, Ordering::Release);
     fill_rect(x, y, window_width, window_height, 0x001a303d);
-    fill_rect(x + 2, y + 2, window_width - 4, window_height - 4, 0x00f4f6f8);
+    fill_rect(
+        x + 2,
+        y + 2,
+        window_width - 4,
+        window_height - 4,
+        0x00f4f6f8,
+    );
     fill_rect(x + 2, y + 2, window_width - 4, 26, 0x00374b58);
     let title = match ACTIVE_APP.load(Ordering::Acquire) {
         1 => "SURAT RESMI",
@@ -520,13 +610,38 @@ fn draw_window() {
     }
     draw_text(x + 14, y + 42, "SAWITOS DESKTOP", 0x001a303d);
     match ACTIVE_APP.load(Ordering::Acquire) {
-        1 => draw_text(x + 14, y + 62, "Template surat resmi tersimpan di FAT32.", 0x001a303d),
-        2 => draw_text(x + 14, y + 62, "Template notulen tersimpan di FAT32.", 0x001a303d),
-        3 => draw_text(x + 14, y + 62, "Tabel CSV dibuka melalui terminal.", 0x001a303d),
-        4 => draw_text(x + 14, y + 62, "Jelajahi file dan folder FAT32.", 0x001a303d),
+        1 => draw_text(
+            x + 14,
+            y + 62,
+            "Template surat resmi tersimpan di FAT32.",
+            0x001a303d,
+        ),
+        2 => draw_text(
+            x + 14,
+            y + 62,
+            "Template notulen tersimpan di FAT32.",
+            0x001a303d,
+        ),
+        3 => draw_text(
+            x + 14,
+            y + 62,
+            "Tabel CSV dibuka melalui terminal.",
+            0x001a303d,
+        ),
+        4 => draw_text(
+            x + 14,
+            y + 62,
+            "Jelajahi file dan folder FAT32.",
+            0x001a303d,
+        ),
         _ => draw_text(x + 14, y + 62, "Terminal administrasi SawitOS.", 0x001a303d),
     }
-    draw_text(x + 14, y + 82, "Gunakan keyboard untuk mengisi dan mengedit.", 0x001a303d);
+    draw_text(
+        x + 14,
+        y + 82,
+        "Gunakan keyboard untuk mengisi dan mengedit.",
+        0x001a303d,
+    );
     CURSOR_X.store(x + 14, Ordering::Release);
     CURSOR_Y.store(y + 108, Ordering::Release);
 }
@@ -625,14 +740,19 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         draw_desktop();
     }
 
-    if WINDOW_OPEN.load(Ordering::Acquire) != 0
-        && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0
-    {
+    if WINDOW_OPEN.load(Ordering::Acquire) != 0 && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0 {
         let wx = WINDOW_X.load(Ordering::Acquire);
         let wy = WINDOW_Y.load(Ordering::Acquire);
         let ww = width.saturating_sub(48).min(420).max(260);
         if ACTIVE_APP.load(Ordering::Acquire) == 4
-            && file_manager_click(x, y, wx, wy, ww, height.saturating_sub(120).min(220).max(160))
+            && file_manager_click(
+                x,
+                y,
+                wx,
+                wy,
+                ww,
+                height.saturating_sub(120).min(220).max(160),
+            )
         {
             return;
         }
@@ -658,11 +778,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
 
     for index in 0..5 {
         let (tile_x, tile_y, tile_size) = tile_bounds(index);
-        if x >= tile_x
-            && x < tile_x + tile_size
-            && y >= tile_y
-            && y < tile_y + tile_size + 22
-        {
+        if x >= tile_x && x < tile_x + tile_size && y >= tile_y && y < tile_y + tile_size + 22 {
             launch_app(index as u8);
             return;
         }
@@ -705,14 +821,17 @@ fn launch_app(app: u8) {
 fn terminal_bounds() -> (u64, u64, u64, u64) {
     let width = WIDTH.load(Ordering::Acquire);
     let height = HEIGHT.load(Ordering::Acquire);
-    if WINDOW_OPEN.load(Ordering::Acquire) != 0
-        && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0
-    {
+    if WINDOW_OPEN.load(Ordering::Acquire) != 0 && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0 {
         let x = WINDOW_X.load(Ordering::Acquire);
         let y = WINDOW_Y.load(Ordering::Acquire);
         let window_width = width.saturating_sub(48).min(420).max(260);
         let window_height = height.saturating_sub(120).min(220).max(160);
-        (x + 14, y + 108, x + window_width - 12, y + window_height - 10)
+        (
+            x + 14,
+            y + 108,
+            x + window_width - 12,
+            y + window_height - 10,
+        )
     } else {
         (
             16,

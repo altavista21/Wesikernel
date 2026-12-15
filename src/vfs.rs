@@ -245,7 +245,9 @@ pub fn rename(source: &[u8], destination: &[u8]) -> Result<(), VfsError> {
     validate_path(destination)?;
     let (source_mount, source_relative) = resolve(source)?;
     let (destination_mount, destination_relative) = resolve(destination)?;
-    if source_mount.context != destination_mount.context || !core::ptr::eq(source_mount.ops, destination_mount.ops) {
+    if source_mount.context != destination_mount.context
+        || !core::ptr::eq(source_mount.ops, destination_mount.ops)
+    {
         return Err(VfsError::PermissionDenied);
     }
     (source_mount.ops.rename)(source_mount.context, source_relative, destination_relative)

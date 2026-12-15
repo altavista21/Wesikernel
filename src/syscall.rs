@@ -976,21 +976,30 @@ pub extern "C" fn wesikernel_syscall_handler(
             let mut path = [0_u8; MAX_FS_PATH];
             if unsafe {
                 crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut path[..path_length])
-            }.is_err() {
+            }
+            .is_err()
+            {
                 saved.rax = EFAULT;
                 return frame;
             }
             let mut name = [0_u8; 255];
-            let count = match crate::vfs::read_dir(&path[..path_length], saved.rdx as usize, &mut name[..capacity]) {
+            let count = match crate::vfs::read_dir(
+                &path[..path_length],
+                saved.rdx as usize,
+                &mut name[..capacity],
+            ) {
                 Ok(value) => value,
                 Err(_) => {
                     saved.rax = EAGAIN;
                     return frame;
                 }
             };
-            if count != 0 && unsafe {
-                crate::usercopy::copy_to_user(&address_space, saved.rcx, &name[..count])
-            }.is_err() {
+            if count != 0
+                && unsafe {
+                    crate::usercopy::copy_to_user(&address_space, saved.rcx, &name[..count])
+                }
+                .is_err()
+            {
                 saved.rax = EFAULT;
                 return frame;
             }
@@ -1018,7 +1027,9 @@ pub extern "C" fn wesikernel_syscall_handler(
             let mut path = [0_u8; MAX_FS_PATH];
             if unsafe {
                 crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut path[..path_length])
-            }.is_err() {
+            }
+            .is_err()
+            {
                 saved.rax = EFAULT;
                 return frame;
             }
@@ -1031,17 +1042,32 @@ pub extern "C" fn wesikernel_syscall_handler(
             }
         }
         SYSCALL_FS_MKDIR | SYSCALL_FS_REMOVE => {
-            if !sawitos_filesystem_authorized() { saved.rax = EINVAL; return frame; }
+            if !sawitos_filesystem_authorized() {
+                saved.rax = EINVAL;
+                return frame;
+            }
             let path_length = match usize::try_from(saved.rsi) {
                 Ok(value) if (1..=MAX_FS_PATH).contains(&value) => value,
-                _ => { saved.rax = EINVAL; return frame; }
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
             };
             let address_space = match crate::scheduler::current_task_address_space() {
-                Some(value) => value, None => { saved.rax = EINVAL; return frame; }
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
             };
             let mut path = [0_u8; MAX_FS_PATH];
-            if unsafe { crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut path[..path_length]) }.is_err() {
-                saved.rax = EFAULT; return frame;
+            if unsafe {
+                crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut path[..path_length])
+            }
+            .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
             }
             let result = if saved.rax == SYSCALL_FS_MKDIR {
                 crate::vfs::create_dir(&path[..path_length])
@@ -1051,25 +1077,61 @@ pub extern "C" fn wesikernel_syscall_handler(
             saved.rax = if result.is_ok() { 0 } else { EAGAIN };
         }
         SYSCALL_FS_RENAME => {
-            if !sawitos_filesystem_authorized() { saved.rax = EINVAL; return frame; }
+            if !sawitos_filesystem_authorized() {
+                saved.rax = EINVAL;
+                return frame;
+            }
             let source_length = match usize::try_from(saved.rsi) {
                 Ok(value) if (1..=MAX_FS_PATH).contains(&value) => value,
-                _ => { saved.rax = EINVAL; return frame; }
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
             };
             let destination_length = match usize::try_from(saved.r8) {
                 Ok(value) if (1..=MAX_FS_PATH).contains(&value) => value,
-                _ => { saved.rax = EINVAL; return frame; }
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
             };
             let address_space = match crate::scheduler::current_task_address_space() {
-                Some(value) => value, None => { saved.rax = EINVAL; return frame; }
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
             };
             let mut source = [0_u8; MAX_FS_PATH];
             let mut destination = [0_u8; MAX_FS_PATH];
-            if unsafe { crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut source[..source_length]) }.is_err()
-                || unsafe { crate::usercopy::copy_from_user(&address_space, saved.rcx, &mut destination[..destination_length]) }.is_err() {
-                saved.rax = EFAULT; return frame;
+            if unsafe {
+                crate::usercopy::copy_from_user(
+                    &address_space,
+                    saved.rdi,
+                    &mut source[..source_length],
+                )
             }
-            saved.rax = if crate::vfs::rename(&source[..source_length], &destination[..destination_length]).is_ok() { 0 } else { EAGAIN };
+            .is_err()
+                || unsafe {
+                    crate::usercopy::copy_from_user(
+                        &address_space,
+                        saved.rcx,
+                        &mut destination[..destination_length],
+                    )
+                }
+                .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            saved.rax =
+                if crate::vfs::rename(&source[..source_length], &destination[..destination_length])
+                    .is_ok()
+                {
+                    0
+                } else {
+                    EAGAIN
+                };
         }
         SYSCALL_DRIVER_BLOCK_REQUEST => {
             let task_id = match crate::scheduler::current_task_id() {
