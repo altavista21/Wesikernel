@@ -7,10 +7,10 @@ use core::ptr;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const FRAMEBUFFER_REQUEST_ID: [u64; 4] = [
+    0xc7b1_dd30_df4c_8b88,
+    0x0a82_e883_a194_f07b,
     0x9d58_27dc_d881_dd75,
     0xa314_8604_f6fa_b11b,
-    0x0000_0000_0000_0000,
-    0x0000_0000_0000_0000,
 ];
 const RGB_MEMORY_MODEL: u8 = 1;
 const MAX_FRAMEBUFFER_BYTES: u64 = 64 * 1024 * 1024;
