@@ -1037,7 +1037,12 @@ fn draw_window() {
         fill_rect(x + 12, y + 96, window_width - 24, 1, 0x00c8d2d5);
         draw_text(x + 14, y + 112, "SELAMAT DATANG DI KIDANG", 0x001a303d);
         draw_text(x + 14, y + 132, "BROWSER BAWAAN SAWITOS", 0x00556870);
-        draw_text(x + 14, y + 158, "MENUNGGU AKTIVASI DRIVER JARINGAN", 0x00834b32);
+        draw_text(
+            x + 14,
+            y + 158,
+            "MENUNGGU AKTIVASI DRIVER JARINGAN",
+            0x00834b32,
+        );
         return;
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 4 {
