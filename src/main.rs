@@ -2156,6 +2156,7 @@ fn run_sawitos_shell() -> ! {
             halt_forever();
         }
     };
+    syscall::register_sawitos_task(task);
     let _ = serial::write_line("[OK] SawitOS shell: Ring 3 process launched; COM1 console ready");
     if let Err(error) = scheduler::run() {
         let _ = writeln!(
@@ -2165,6 +2166,7 @@ fn run_sawitos_shell() -> ! {
         );
         halt_forever();
     }
+    syscall::unregister_sawitos_task(task);
     if scheduler::reap_finished(task).is_err() {
         let _ = serial::write_line("ERROR: SawitOS shell task reaping failed");
         halt_forever();
