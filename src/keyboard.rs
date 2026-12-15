@@ -27,8 +27,9 @@ pub fn queue_text(text: &[u8]) -> bool {
         return false;
     }
     for byte in text.iter().copied() {
-        QUEUE[QUEUE_TAIL.load(Ordering::Relaxed)].store(byte, Ordering::Relaxed);
-        QUEUE_TAIL.store((QUEUE_TAIL.load(Ordering::Relaxed) + 1) % QUEUE_CAPACITY, Ordering::Release);
+        let tail = QUEUE_TAIL.load(Ordering::Relaxed);
+        QUEUE[tail].store(byte, Ordering::Relaxed);
+        QUEUE_TAIL.store((tail + 1) % QUEUE_CAPACITY, Ordering::Release);
     }
     true
 }
@@ -53,7 +54,6 @@ pub fn initialize_mouse() -> bool {
     if !wait_input_empty() {
         return false;
     }
-    // SAFETY: 0xD4 routes the following data byte to the auxiliary device.
     // SAFETY: 0xD4 routes the next data byte to the auxiliary device.
     unsafe { outb(STATUS_PORT, 0xd4) };
     if !wait_input_empty() {
