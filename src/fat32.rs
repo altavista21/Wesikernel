@@ -120,6 +120,9 @@ static FAT32_VFS_OPS: FilesystemOps = FilesystemOps {
     write: vfs_write,
     stat: vfs_stat,
     readdir: vfs_readdir,
+    mkdir: vfs_mkdir,
+    remove: vfs_remove,
+    rename: vfs_rename,
 };
 
 /// Initializes a volume from a FAT32 boot sector at partition_lba.
@@ -1078,6 +1081,136 @@ fn truncate_file(
     }
     free_cluster_chain(device, geometry, entry.first_cluster).map_err(map_error)?;
     update_directory_entry(device, entry, 0, 0).map_err(map_error)
+}
+
+
+/// Writes one byte in a directory entry without disturbing its containing sector.
+fn update_entry_attributes(device: u32, entry: DirectoryEntry, attributes: u8) -> Result<(), VfsError> {
+    if entry.entry_lba == 0 || entry.entry_offset + 32 > SECTOR_SIZE {
+        return Err(VfsError::Io);
+    }
+    let mut sector = [0_u8; SECTOR_SIZE];
+    read_sector(device, entry.entry_lba, &mut sector).map_err(map_error)?;
+    sector[entry.entry_offset + 11] = attributes;
+    block::write(device as usize, entry.entry_lba, 1, &sector).map_err(|_| VfsError::Io)
+}
+
+fn mark_entry_deleted(device: u32, entry: DirectoryEntry) -> Result<(), VfsError> {
+    if entry.entry_lba == 0 || entry.entry_offset + 32 > SECTOR_SIZE {
+        return Err(VfsError::Io);
+    }
+    let mut sector = [0_u8; SECTOR_SIZE];
+    read_sector(device, entry.entry_lba, &mut sector).map_err(map_error)?;
+    sector[entry.entry_offset] = 0xe5;
+    block::write(device as usize, entry.entry_lba, 1, &sector).map_err(|_| VfsError::Io)
+}
+
+fn directory_is_empty(device: u32, geometry: &Geometry, first_cluster: u32) -> Result<bool, VfsError> {
+    let mut cluster = first_cluster;
+    let mut traversed = 0_u32;
+    loop {
+        let first_lba = cluster_lba(geometry, cluster).map_err(map_error)?;
+        for sector_index in 0..u64::from(geometry.sectors_per_cluster) {
+            let mut sector = [0_u8; SECTOR_SIZE];
+            read_sector(device, first_lba + sector_index, &mut sector).map_err(map_error)?;
+            for offset in (0..SECTOR_SIZE).step_by(32) {
+                let entry = &sector[offset..offset + 32];
+                if entry[0] == 0 { return Ok(true); }
+                if entry[0] == 0xe5 || entry[11] == 0x0f || entry[11] & 0x08 != 0 { continue; }
+                if entry[0] == b'.' { continue; }
+                return Ok(false);
+            }
+        }
+        traversed += 1;
+        if traversed > geometry.cluster_count { return Err(VfsError::Io); }
+        match next_cluster(device, geometry, cluster).map_err(map_error)? {
+            Some(next) => cluster = next,
+            None => return Ok(true),
+        }
+    }
+}
+
+fn create_directory(volume: &Fat32Volume, device: u32, geometry: &Geometry, path: &[u8]) -> Result<(), VfsError> {
+    create_file(volume, device, geometry, path)?;
+    let (parent, _) = parent_directory(device, geometry, path).map_err(map_error)?;
+    let entry = resolve_path(device, geometry, path).map_err(map_error)?;
+    let cluster = allocate_cluster(device, geometry).map_err(map_error)?;
+    let first_lba = cluster_lba(geometry, cluster).map_err(map_error)?;
+    let zero = [0_u8; SECTOR_SIZE];
+    for index in 0..u64::from(geometry.sectors_per_cluster) {
+        block::write(device as usize, first_lba + index, 1, &zero).map_err(|_| VfsError::Io)?;
+    }
+    let mut dot = [0_u8; 32];
+    dot[..11].copy_from_slice(b".          ");
+    dot[11] = 0x10;
+    dot[20..22].copy_from_slice(&((cluster >> 16) as u16).to_le_bytes());
+    dot[26..28].copy_from_slice(&(cluster as u16).to_le_bytes());
+    let mut dotdot = [0_u8; 32];
+    dotdot[..11].copy_from_slice(b"..         ");
+    dotdot[11] = 0x10;
+    dotdot[20..22].copy_from_slice(&((parent.first_cluster >> 16) as u16).to_le_bytes());
+    dotdot[26..28].copy_from_slice(&(parent.first_cluster as u16).to_le_bytes());
+    let mut sector = [0_u8; SECTOR_SIZE];
+    sector[..32].copy_from_slice(&dot);
+    sector[32..64].copy_from_slice(&dotdot);
+    block::write(device as usize, first_lba, 1, &sector).map_err(|_| VfsError::Io)?;
+    update_directory_entry(device, entry, cluster, 0).map_err(map_error)?;
+    update_entry_attributes(device, entry, 0x10)
+}
+
+fn vfs_mkdir(context: usize, path: &[u8]) -> Result<(), VfsError> {
+    let volume = volume_from_context(context).map_err(map_error)?;
+    let (device, geometry) = volume.geometry().map_err(map_error)?;
+    if block::info(device as usize).map_err(|_| VfsError::Io)?.read_only {
+        return Err(VfsError::PermissionDenied);
+    }
+    create_directory(volume, device, &geometry, path)
+}
+
+fn vfs_remove(context: usize, path: &[u8]) -> Result<(), VfsError> {
+    let volume = volume_from_context(context).map_err(map_error)?;
+    let (device, geometry) = volume.geometry().map_err(map_error)?;
+    if block::info(device as usize).map_err(|_| VfsError::Io)?.read_only {
+        return Err(VfsError::PermissionDenied);
+    }
+    let _guard = WriteGuard::acquire(&volume.write_lock);
+    let entry = resolve_path(device, &geometry, path).map_err(map_error)?;
+    if entry.attributes & 0x10 != 0 && !directory_is_empty(device, &geometry, entry.first_cluster)? {
+        return Err(VfsError::PermissionDenied);
+    }
+    free_cluster_chain(device, &geometry, entry.first_cluster).map_err(map_error)?;
+    mark_entry_deleted(device, entry)
+}
+
+fn vfs_rename(context: usize, source: &[u8], destination: &[u8]) -> Result<(), VfsError> {
+    let volume = volume_from_context(context).map_err(map_error)?;
+    let (device, geometry) = volume.geometry().map_err(map_error)?;
+    if block::info(device as usize).map_err(|_| VfsError::Io)?.read_only {
+        return Err(VfsError::PermissionDenied);
+    }
+    if source == destination || destination.starts_with(source) && destination.get(source.len()) == Some(&b'/') {
+        return Err(VfsError::InvalidPath);
+    }
+    let source_entry = resolve_path(device, &geometry, source).map_err(map_error)?;
+    let (destination_parent, _) = parent_directory(device, &geometry, destination).map_err(map_error)?;
+    let (source_parent, _) = parent_directory(device, &geometry, source).map_err(map_error)?;
+    if resolve_path(device, &geometry, destination).is_ok() {
+        return Err(VfsError::PermissionDenied);
+    }
+    create_file(volume, device, &geometry, destination)?;
+    let destination_entry = resolve_path(device, &geometry, destination).map_err(map_error)?;
+    update_directory_entry(device, destination_entry, source_entry.first_cluster, source_entry.size).map_err(map_error)?;
+    update_entry_attributes(device, destination_entry, source_entry.attributes)?;
+    if source_entry.attributes & 0x10 != 0 {
+        let first_lba = cluster_lba(&geometry, source_entry.first_cluster).map_err(map_error)?;
+        let mut sector = [0_u8; SECTOR_SIZE];
+        read_sector(device, first_lba, &mut sector).map_err(map_error)?;
+        sector[32 + 20..32 + 22].copy_from_slice(&((destination_parent.first_cluster >> 16) as u16).to_le_bytes());
+        sector[32 + 26..32 + 28].copy_from_slice(&(destination_parent.first_cluster as u16).to_le_bytes());
+        block::write(device as usize, first_lba, 1, &sector).map_err(|_| VfsError::Io)?;
+    }
+    let _ = source_parent;
+    mark_entry_deleted(device, source_entry)
 }
 
 fn vfs_open(context: usize, path: &[u8], flags: OpenFlags) -> Result<u64, VfsError> {
