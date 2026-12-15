@@ -163,6 +163,7 @@ required_markers=(
     "[OK] per-CPU run queues: 4 queues, FIFO and capacity verified"
     "[OK] scheduler cooperative context-switch: 2 tasks, 6 yields, 2 completed"
     "[OK] driver capability table: owner, rights, generation, revocation verified"
+    "[OK] AHCI Ring 3 ELF: issued a capability-checked 512-byte block read through syscall 10, exited, and released private image/request/data/stack frames"
     "[OK] device broker: PCI identity, capability rights, block read dispatch, and write denial verified"
     "[OK] device broker: AHCI block device bound behind kernel broker"
     "[OK] Ring 3 lifecycle: normal exit revoked capabilities before task reaping; syscall ABI and IPC verified"
