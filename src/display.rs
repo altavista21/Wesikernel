@@ -944,7 +944,11 @@ pub fn kidang_key(byte: u8) -> bool {
 }
 
 fn kidang_click(x: u64, y: u64, window_x: u64, window_y: u64, window_width: u64) -> bool {
-    if y < window_y + 60 || y >= window_y + 88 || x < window_x + 12 || x >= window_x + window_width - 12 {
+    if y < window_y + 60
+        || y >= window_y + 88
+        || x < window_x + 12
+        || x >= window_x + window_width - 12
+    {
         return false;
     }
     if x >= window_x + window_width - 82 {
