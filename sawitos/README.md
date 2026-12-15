@@ -1,55 +1,71 @@
 # SawitOS
 
-SawitOS is a planned lightweight x86_64 operating system built on Wesikernel. It is maintained as a separate OS layer and is not part of ApinOS.
+SawitOS is a lightweight x86_64 administrative operating-system layer built on Wesikernel. It is separate from ApinOS.
 
-## Initial goal
+## Current bootstrap
 
-Deliver a small, understandable system that boots reliably and offers a beginner-friendly command-line environment. The first release prioritizes useful system tools over a large application catalog or a graphical desktop.
+The current branch includes:
 
-## Important status
+- A Limine framebuffer desktop with Terminal, Surat, Notulen, and Data CSV icons.
+- A Ring 3 administrative shell with Indonesian command help.
+- PS/2 keyboard input and polled three-byte PS/2 mouse input.
+- Mouse-driven icon launch, single-window dragging, minimize, restore, and close controls.
+- A task-scoped Ring 3 filesystem API. Each filesystem syscall transfers at most 512 bytes; the shell combines multiple calls for larger documents.
+- FAT32 file creation with ASCII long filenames, generated 8.3 aliases, automatic directory-cluster allocation, truncation, append, and extending writes.
+- Quoted file paths, for example: `edit "/fat32/Quarterly Administration Report.txt"`.
+- A line-based text editor with a 4,096-byte document limit.
+- CSV creation, row append, and streaming display beyond the first 512 bytes. The framebuffer terminal scrolls as output grows.
 
-**Early shell and bounded filesystem milestone.** The kernel build compiles a separate SawitOS Ring 3 shell ELF, loads it through the ELF loader, and starts it after kernel self-checks. Bounded COM1 input/output syscalls are available. Task-scoped VFS read and in-place write syscalls now expose existing files to the SawitOS shell through checked user-copy buffers. The shell has `baca` and `tulis` commands in addition to its calculator and administrative text templates. The filesystem API is intentionally limited: it cannot create, truncate, append, or extend files. This is not yet a general-purpose office workstation: input/output is serial-only and there is no graphical display or keyboard driver.
+## Commands
 
-The current Wesikernel provides serial diagnostics, Ring 3 task support, IPC/syscall foundations, a block layer, VFS, and a FAT32 backend. SawitOS console and filesystem syscalls are bounded and restricted to the registered shell task. FAT32 file creation, truncation, append, and size-changing writes remain unsupported. The shell still uses COM1 serial input/output; PS/2 keyboard support, a framebuffer console, and a graphical desktop remain future work.
+| Command | Purpose |
+|---|---|
+| `help` | Show command list |
+| `about` | Show system information |
+| `baca PATH` | Read the first 512 bytes |
+| `tulis PATH TEKS` | Create or replace a text file |
+| `edit PATH` | Enter the line-based editor |
+| `surat PATH` | Create a formal-letter template |
+| `agenda PATH` | Create meeting-minutes template |
+| `csv PATH` | Display CSV rows |
+| `csv-buat PATH HEADER` | Create a CSV with a header |
+| `csv-tambah PATH BARIS` | Append one CSV row |
+| `hitung A OP B` | Calculate using +, -, *, / |
+| `clear` | Clear the active terminal view |
+| `exit` | Exit the shell task |
 
-## Design rules
+Quote a path when it contains spaces. Example:
 
-- Keep the kernel and SawitOS userland as distinct layers.
-- Keep device access and privileged operations in the trusted kernel broker.
-- Start with a text shell; do not claim a desktop, networking, USB, audio, or broad hardware support.
-- Never show a command as available unless it is implemented and covered by a test.
-- Use short command names, Indonesian-friendly help text, predictable output, and clear error messages.
-- Destructive operations must ask for confirmation.
-- Prefer safe read-only commands until filesystem write semantics are complete.
+```text
+surat "/fat32/Surat Dinas.txt"
+edit "/fat32/Surat Dinas.txt"
+csv "/fat32/Data Administrasi.csv"
+```
 
-## Planned first boot experience
+The desktop Surat and Notulen icons create their templates in FAT32. The Data CSV icon opens `/fat32/Data.csv`; a small default file is created at shell startup if it does not already exist.
 
-1. Boot through Limine.
-2. Initialize the kernel and required services.
-3. Start a Ring 3 SawitOS init process.
-4. Start the shell after a console service is available.
-5. Show a prompt and concise help hint.
+## Build and test
 
-## Planned terminal commands
+From the repository root:
 
-See [COMMANDS.md](COMMANDS.md) for the proposed command contract. The names are a design target, not an implementation claim.
+```bash
+cargo fmt --all -- --check
+rustfmt --edition 2024 --check sawitos/src/main.rs
+cargo build --locked --release
+bash scripts/run-qemu-smoke.sh target/x86_64-unknown-none/release/wesikernel /path/to/limine-binary
+```
 
-## Integration gates
+The QEMU smoke test checks Ring 3 filesystem operations, including an ASCII long filename, directory growth, a 2,048-byte document transfer, and a CSV file read in multiple 512-byte chunks.
 
-1. [x] Add bounded Ring 3 console syscalls over COM1.
-2. [x] Build a separate SawitOS shell ELF and load it through the verified ELF loader.
-3. [x] Launch the shell as a Ring 3 task with basic line editing and a fixed command set.
-4. [ ] Add a safe user-facing VFS API before exposing file commands.
-5. [ ] Verify shell launch and calculator bounds in QEMU CI.
-6. [ ] Produce a SawitOS-specific ISO after the full shell test suite passes.
+## Current limits
 
-## Build status
+- Long filenames are ASCII-only. Unicode UTF-16 LFN names are not created by the current backend.
+- New files are created inside existing directories. Directory chains grow automatically, but a `mkdir` command is not provided.
+- The text editor holds up to 4,096 bytes per document; its input line is limited to 128 bytes.
+- A filesystem syscall still transfers at most 512 bytes. Larger files are handled by repeated offset-based calls.
+- CSV is a simple terminal table view. It does not provide spreadsheet formulas, cell selection, or a graphical grid editor.
+- The desktop currently manages one active window, not multiple independent application windows.
+- Mouse input uses the legacy PS/2 controller and is polled while the shell reads input.
+- QEMU validation does not replace physical hardware testing. A fresh CI/QEMU run is still required for the newest changes.
 
-No SawitOS executable or ISO exists yet. Wesikernel's existing build artifacts are kernel artifacts, not SawitOS releases.
-
-
-## Ring 3 filesystem verification
-
-At startup, the shell performs a bounded filesystem self-check against the QEMU FAT32 fixture. It reads the known `HELLO.TXT` text, writes the existing first 32 bytes of `MULTI.BIN` back unchanged, then reads them again for comparison. This validates the user syscall path without modifying fixture contents. The check is skipped with a warning when no mounted test filesystem is available.
-
-This does not add file creation, truncation, append, or file growth. Those remain backend work, and document/CSV persistence is not yet available.
+The existing ISO workflow builds the Wesikernel boot ISO with the SawitOS Ring 3 shell embedded. It is not yet a separately branded SawitOS release ISO.
