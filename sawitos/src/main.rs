@@ -355,6 +355,128 @@ fn path_and_rest<'a>(input: &'a str, command: &str) -> (&'a str, &'a str) {
     (&rest[..end], rest[end..].trim_start())
 }
 
+
+fn browse_local_html(path: &str) {
+    if path.is_empty() {
+        print("Format: browser /fat32/halaman.html\\r\\n");
+        print("Browser saat ini membaca halaman HTML lokal. HTTP/HTTPS memerlukan driver jaringan dan TCP/IP.\\r\\n");
+        return;
+    }
+    if path.starts_with("http://") || path.starts_with("https://") {
+        print("Belum dapat membuka internet: driver NIC, TCP/IP, DNS, dan TLS belum tersedia.\\r\\n");
+        return;
+    }
+    let mut offset = 0_u64;
+    let mut input = [0_u8; 512];
+    let mut output = [0_u8; 512];
+    let mut output_length = 0_usize;
+    let mut in_tag = false;
+    let mut tag = [0_u8; 16];
+    let mut tag_length = 0_usize;
+    let mut pending_space = false;
+    let mut saw_content = false;
+    print("\\r\\nSawitOS Mini Browser | HTML lokal\\r\\n");
+    print("Alamat: ");
+    print(path);
+    print("\\r\\n----------------------------------------\\r\\n");
+    loop {
+        let count = match read_file(path, offset, &mut input) {
+            Ok(value) => value,
+            Err(_) => {
+                print("Gagal membuka halaman. Periksa path dan filesystem.\\r\\n");
+                return;
+            }
+        };
+        if count == 0 {
+            break;
+        }
+        offset = match offset.checked_add(count as u64) {
+            Some(value) => value,
+            None => {
+                print("\\r\\nUkuran halaman melewati batas alamat.\\r\\n");
+                return;
+            }
+        };
+        for byte in input[..count].iter().copied() {
+            if in_tag {
+                if byte == b'>' {
+                    in_tag = false;
+                    let name = &tag[..tag_length];
+                    let is_break = name == b"br" || name == b"br/" || name == b"/p"
+                        || name == b"p" || name == b"/div" || name == b"div"
+                        || name == b"/h1" || name == b"/h2" || name == b"/li"
+                        || name == b"li" || name == b"/tr";
+                    if is_break {
+                        if output_length + 2 > output.len() {
+                            if let Ok(text) = core::str::from_utf8(&output[..output_length]) { print(text); }
+                            output_length = 0;
+                        }
+                        output[output_length] = b'\\r';
+                        output[output_length + 1] = b'\\n';
+                        output_length += 2;
+                        pending_space = false;
+                    }
+                    tag_length = 0;
+                } else if tag_length < tag.len() && byte.is_ascii_alphanumeric() || byte == b'/' {
+                    if tag_length < tag.len() {
+                        tag[tag_length] = byte.to_ascii_lowercase();
+                        tag_length += 1;
+                    }
+                }
+                continue;
+            }
+            if byte == b'<' {
+                in_tag = true;
+                tag_length = 0;
+                continue;
+            }
+            if byte == b'&' {
+                pending_space = true;
+                continue;
+            }
+            if byte == b';' && pending_space {
+                pending_space = false;
+                continue;
+            }
+            if byte.is_ascii_whitespace() {
+                pending_space = true;
+                continue;
+            }
+            if pending_space && output_length != 0 && output[output_length - 1] != b'\\n' {
+                if output_length == output.len() {
+                    if let Ok(text) = core::str::from_utf8(&output[..output_length]) { print(text); }
+                    output_length = 0;
+                }
+                output[output_length] = b' ';
+                output_length += 1;
+            }
+            pending_space = false;
+            if output_length == output.len() {
+                if let Ok(text) = core::str::from_utf8(&output[..output_length]) {
+                    print(text);
+                } else {
+                    print("[Karakter UTF-8 tidak valid]");
+                }
+                output_length = 0;
+            }
+            output[output_length] = if byte.is_ascii() { byte } else { b'?' };
+            output_length += 1;
+            saw_content = true;
+        }
+    }
+    if output_length != 0 {
+        if let Ok(text) = core::str::from_utf8(&output[..output_length]) {
+            print(text);
+        } else {
+            print("[Karakter UTF-8 tidak valid]");
+        }
+    }
+    if !saw_content {
+        print("(Halaman kosong atau hanya berisi markup.)");
+    }
+    print("\\r\\n\\r\\n[akhir halaman]\\r\\n");
+}
+
 fn execute(line: &str) -> bool {
     let input = line.trim();
     if input.is_empty() {
@@ -450,6 +572,7 @@ fn execute(line: &str) -> bool {
             }
         }
         "csv" => print_csv(path_and_rest(input, "csv").0),
+        "browser" => browse_local_html(path_and_rest(input, "browser").0),
         "csv-buat" => {
             let (path, header) = path_and_rest(input, "csv-buat");
             if path.is_empty() || header.is_empty() || header.len() + 1 > 512 {
