@@ -694,10 +694,12 @@ fn launch_app(app: u8) {
         1 => b"surat /fat32/Surat.txt\n",
         2 => b"agenda /fat32/Notulen.txt\n",
         3 => b"csv /fat32/Data.csv\n",
-        4 => b"files /fat32\n",
+        4 => b"",
         _ => b"clear\n",
     };
-    let _ = crate::keyboard::queue_text(command);
+    if !command.is_empty() {
+        let _ = crate::keyboard::queue_text(command);
+    }
 }
 
 fn terminal_bounds() -> (u64, u64, u64, u64) {
