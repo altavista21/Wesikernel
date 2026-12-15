@@ -343,7 +343,7 @@ fn file_manager_click(pointer_x: u64, pointer_y: u64, window_x: u64, window_y: u
     };
 
     if pointer_y < window_y + 76 {
-        if pointer_x < window_x + 42 {
+        if pointer_x < window_x + 34 {
             if path_text.len() > 6 {
                 let mut parent_length = path_text.len();
                 while parent_length > 6 && path_text.as_bytes()[parent_length - 1] != b'/' {
@@ -356,18 +356,24 @@ fn file_manager_click(pointer_x: u64, pointer_y: u64, window_x: u64, window_y: u
                 FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
                 draw_desktop();
             }
-        } else if pointer_x < window_x + 84 {
+        } else if pointer_x < window_x + 69 {
+            let page_size = ((window_height.saturating_sub(88)) / 14).min(8).max(1);
             let current = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire);
-            FILE_MANAGER_PAGE_OFFSET.store(current.saturating_sub(8), Ordering::Release);
+            FILE_MANAGER_PAGE_OFFSET.store(current.saturating_sub(page_size), Ordering::Release);
             draw_desktop();
-        } else if pointer_x < window_x + 132 {
-            FILE_MANAGER_PAGE_OFFSET.fetch_add(8, Ordering::AcqRel);
+        } else if pointer_x < window_x + 110 {
+            let page_size = ((window_height.saturating_sub(88)) / 14).min(8).max(1);
+            FILE_MANAGER_PAGE_OFFSET.fetch_add(page_size, Ordering::AcqRel);
             draw_desktop();
         }
         return true;
     }
 
+    let page_size = ((window_height.saturating_sub(88)) / 14).min(8).max(1);
     let row = pointer_y.saturating_sub(window_y + 78) / 14;
+    if row >= page_size {
+        return true;
+    }
     let index = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire) as usize + row as usize;
     let mut name = [0_u8; 255];
     let count = match crate::vfs::read_dir(path_text.as_bytes(), index, &mut name) {
