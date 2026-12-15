@@ -691,7 +691,7 @@ pub extern "C" fn wesikernel_syscall_handler(
                 saved.rax = EFAULT;
                 return frame;
             }
-            match crate::serial::receive_byte() {
+            match crate::keyboard::receive_byte().or_else(crate::serial::receive_byte) {
                 Some(byte) => {
                     if unsafe { crate::usercopy::copy_to_user(&address_space, saved.rdi, &[byte]) }
                         .is_ok()
