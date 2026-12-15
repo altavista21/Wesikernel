@@ -164,7 +164,9 @@ pub fn mount(
     volume
         .fat_sectors
         .store(geometry.fat_sectors, Ordering::Relaxed);
-    volume.fat_count.store(geometry.fat_count, Ordering::Relaxed);
+    volume
+        .fat_count
+        .store(geometry.fat_count, Ordering::Relaxed);
     volume
         .data_start
         .store(geometry.data_start, Ordering::Relaxed);
@@ -628,8 +630,7 @@ fn map_error(error: Fat32Error) -> VfsError {
         _ => VfsError::Io,
     }
 }
-
-
+ 
 const ZERO_BUFFER: [u8; SECTOR_SIZE] = [0; SECTOR_SIZE];
 const MAX_FILE_SIZE: u64 = 64 * 1024 * 1024;
 
@@ -664,7 +665,8 @@ fn set_fat_entry(
     }
     let position = (offset % SECTOR_SIZE as u64) as usize;
     for copy in 0..u64::from(geometry.fat_count) {
-        let lba = geometry.fat_start
+        let lba = geometry
+            .fat_start
             .checked_add(copy * u64::from(geometry.fat_sectors))
             .and_then(|base| base.checked_add(sector_index))
             .ok_or(Fat32Error::OutOfRange)?;
@@ -742,7 +744,9 @@ fn write_file_range(
     let cluster_bytes = u64::from(geometry.sectors_per_cluster) * SECTOR_SIZE as u64;
     let mut copied = 0_usize;
     while copied < bytes.len() {
-        let absolute = offset.checked_add(copied as u64).ok_or(Fat32Error::OutOfRange)?;
+        let absolute = offset
+            .checked_add(copied as u64)
+            .ok_or(Fat32Error::OutOfRange)?;
         let cluster_index = absolute / cluster_bytes;
         let cluster = ensure_cluster(device, geometry, first_cluster, cluster_index)?;
         let in_cluster = (absolute % cluster_bytes) as usize;
@@ -1004,22 +1008,41 @@ fn vfs_write(
     if entry.attributes & 0x10 != 0 || entry.entry_lba == 0 {
         return Err(VfsError::PermissionDenied);
     }
-    let end = offset.checked_add(buffer.len() as u64).ok_or(VfsError::Io)?;
+    let end = offset
+        .checked_add(buffer.len() as u64)
+        .ok_or(VfsError::Io)?;
     if end > MAX_FILE_SIZE || end > u64::from(u32::MAX) {
         return Err(VfsError::Io);
     }
     if offset > u64::from(entry.size) {
         let gap = (offset - u64::from(entry.size)) as usize;
-        write_file_range(device, &geometry, &mut entry.first_cluster, u64::from(entry.size), &ZERO_BUFFER[..gap.min(ZERO_BUFFER.len())]).map_err(map_error)?;
+        write_file_range(
+            device,
+            &geometry,
+            &mut entry.first_cluster,
+            u64::from(entry.size),
+            &ZERO_BUFFER[..gap.min(ZERO_BUFFER.len())],
+        )
+        .map_err(map_error)?;
         let mut zeroed = gap.min(ZERO_BUFFER.len());
         while zeroed < gap {
             let count = (gap - zeroed).min(ZERO_BUFFER.len());
-            write_file_range(device, &geometry, &mut entry.first_cluster, u64::from(entry.size) + zeroed as u64, &ZERO_BUFFER[..count]).map_err(map_error)?;
+            write_file_range(
+                device,
+                &geometry,
+                &mut entry.first_cluster,
+                u64::from(entry.size) + zeroed as u64,
+                &ZERO_BUFFER[..count],
+            )
+            .map_err(map_error)?;
             zeroed += count;
         }
     }
-    let written = write_file_range(device, &geometry, &mut entry.first_cluster, offset, buffer).map_err(map_error)?;
-    let new_size = entry.size.max(u32::try_from(end).map_err(|_| VfsError::Io)?);
+    let written = write_file_range(device, &geometry, &mut entry.first_cluster, offset, buffer)
+        .map_err(map_error)?;
+    let new_size = entry
+        .size
+        .max(u32::try_from(end).map_err(|_| VfsError::Io)?);
     update_directory_entry(device, entry, entry.first_cluster, new_size).map_err(map_error)?;
     Ok(written)
 }
