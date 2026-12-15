@@ -243,7 +243,9 @@ impl Spreadsheet {
                     push_byte(output, &mut used, b',')?;
                 }
                 let value = self.cells[row][column].as_bytes();
-                let quoted = value.iter().any(|byte| matches!(*byte, b',' | b'"' | b'\n' | b'\r'));
+                let quoted = value
+                    .iter()
+                    .any(|byte| matches!(*byte, b',' | b'"' | b'\n' | b'\r'));
                 if quoted {
                     push_byte(output, &mut used, b'"')?;
                 }

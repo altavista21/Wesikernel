@@ -586,30 +586,47 @@ fn create_file_manager_file() -> bool {
         return false;
     }
     const NAMES: [&[u8]; 9] = [
-        b"Dokumen Baru.txt", b"Dokumen Baru 2.txt", b"Dokumen Baru 3.txt",
-        b"Dokumen Baru 4.txt", b"Dokumen Baru 5.txt", b"Dokumen Baru 6.txt",
-        b"Dokumen Baru 7.txt", b"Dokumen Baru 8.txt", b"Dokumen Baru 9.txt",
+        b"Dokumen Baru.txt",
+        b"Dokumen Baru 2.txt",
+        b"Dokumen Baru 3.txt",
+        b"Dokumen Baru 4.txt",
+        b"Dokumen Baru 5.txt",
+        b"Dokumen Baru 6.txt",
+        b"Dokumen Baru 7.txt",
+        b"Dokumen Baru 8.txt",
+        b"Dokumen Baru 9.txt",
     ];
     for name in NAMES {
         let separator = usize::from(parent[parent_len - 1] != b'/');
         let needed = parent_len + separator + name.len();
-        if needed > parent.len() { return false; }
+        if needed > parent.len() {
+            return false;
+        }
         let mut path = [0_u8; 256];
         path[..parent_len].copy_from_slice(&parent[..parent_len]);
         let mut cursor = parent_len;
-        if separator != 0 { path[cursor] = b'/'; cursor += 1; }
+        if separator != 0 {
+            path[cursor] = b'/';
+            cursor += 1;
+        }
         path[cursor..cursor + name.len()].copy_from_slice(name);
         match crate::vfs::stat(&path[..needed]) {
             Ok(_) => continue,
             Err(crate::vfs::VfsError::NotFound) => {
                 let flags = crate::vfs::OpenFlags {
-                    read: false, write: true, create: true, truncate: false, append: false,
+                    read: false,
+                    write: true,
+                    create: true,
+                    truncate: false,
+                    append: false,
                 };
                 let mut file = match crate::vfs::open(&path[..needed], flags) {
                     Ok(value) => value,
                     Err(_) => return false,
                 };
-                if file.close().is_err() { return false; }
+                if file.close().is_err() {
+                    return false;
+                }
                 FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
                 return true;
             }
