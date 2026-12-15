@@ -2074,34 +2074,8 @@ pub extern "C" fn _start() -> ! {
         "[OK] SMP scheduler shutdown: all AP workers stopped after user services completed",
     );
 
-    match ahci::quiesce_registered_qemu_test_controller() {
-        Ok(Some(proof)) => match ahci::retire_quiesced_dma_resources(&proof) {
-            Ok(retired_pages) => {
-                let _ = writeln!(
-                    serial::SerialWriter,
-                    "[OK] AHCI quiescence token verified; requester DMA mappings fenced and {} pinned pages retired",
-                    retired_pages
-                );
-            }
-            Err(error) => {
-                let _ = writeln!(
-                    serial::SerialWriter,
-                    "ERROR: quiesced AHCI DMA teardown failed; remaining frames stay quarantined: {:?}",
-                    error
-                );
-                halt_forever();
-            }
-        },
-        Ok(None) => {}
-        Err(error) => {
-            let _ = writeln!(
-                serial::SerialWriter,
-                "ERROR: final AHCI DMA quiesce failed; DMA buffers remain pinned: {:?}",
-                error
-            );
-            halt_forever();
-        }
-    }
+    // Keep the AHCI controller and its DMA resources active: SawitOS uses the
+    // mounted FAT32 volume after the kernel self-checks have completed.
     // VT-d translation was activated before any AHCI bus mastering.
 
     run_sawitos_shell()
