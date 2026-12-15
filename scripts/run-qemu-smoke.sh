@@ -181,6 +181,7 @@ required_markers=(
     "[OK] SawitOS shell: Ring 3 process launched; COM1 console ready"
     "[OK] SawitOS shell self-check: calculator bounds verified"
     "[OK] SawitOS VFS Ring 3 create/read/write/append self-check"
+    "[OK] SawitOS FAT32 LFN, directory growth, 2048-byte document, and multi-chunk CSV verified"
     "[OK] FAT32 QEMU integration: lookup, directory enumeration, nested reads, in-place writes, file create, 700-byte cluster-extending write/readback, truncate and metadata verified"
     "[OK] AHCI command engine:"
     "[OK] AHCI IDENTIFY DEVICE:"
