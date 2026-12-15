@@ -16,6 +16,7 @@ const SYS_FS_STAT: u64 = 18;
 const SYS_FS_MKDIR: u64 = 19;
 const SYS_FS_REMOVE: u64 = 20;
 const SYS_FS_RENAME: u64 = 21;
+const SYS_NET_HTTP_GET: u64 = 22;
 const EAGAIN: u64 = (-11_i64) as u64;
 const LINE_CAPACITY: usize = 512;
 const MAX_DOCUMENT_BYTES: usize = 16 * 1024;
@@ -556,7 +557,32 @@ fn browse_local_html(path: &str) {
         return;
     }
     if path.starts_with("http://") || path.starts_with("https://") {
-        print("Belum dapat membuka internet: driver NIC, TCP/IP, DNS, dan TLS belum tersedia.\r\n");
+        if !path.starts_with("http://") {
+            print("Kidang saat ini hanya menerima HTTP. HTTPS menunggu TLS dan validasi sertifikat.\\r\\n");
+            return;
+        }
+        let mut page = [0_u8; 4096];
+        let length = syscall5(
+            SYS_NET_HTTP_GET,
+            path.as_ptr() as u64,
+            path.len() as u64,
+            page.as_mut_ptr() as u64,
+            page.len() as u64,
+            0,
+        );
+        if (length as i64) < 0 || length > page.len() as u64 {
+            print("Kidang gagal memuat halaman. Periksa jaringan, DNS, atau dukungan server.\\r\\n");
+            return;
+        }
+        print("\\r\\nKIDANG | ");
+        print(path);
+        print("\\r\\n----------------------------------------\\r\\n");
+        if let Ok(text) = core::str::from_utf8(&page[..length as usize]) {
+            print(text);
+        } else {
+            print("Halaman berisi teks yang tidak valid.\\r\\n");
+        }
+        print("\\r\\n\\r\\n[akhir halaman Kidang]\\r\\n");
         return;
     }
     let mut offset = 0_u64;

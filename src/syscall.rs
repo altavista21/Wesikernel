@@ -21,6 +21,9 @@ const SYSCALL_FS_STAT: u64 = 18;
 const SYSCALL_FS_MKDIR: u64 = 19;
 const SYSCALL_FS_REMOVE: u64 = 20;
 const SYSCALL_FS_RENAME: u64 = 21;
+const SYSCALL_NET_HTTP_GET: u64 = 22;
+const MAX_NET_URL: usize = 512;
+const MAX_NET_PAGE: usize = 4096;
 const MAX_CONSOLE_WRITE: usize = 256;
 const MAX_FS_PATH: usize = crate::vfs::MAX_PATH;
 const MAX_FS_TRANSFER: usize = 512;
@@ -1132,6 +1135,63 @@ pub extern "C" fn wesikernel_syscall_handler(
                 } else {
                     EAGAIN
                 };
+        }
+        SYSCALL_NET_HTTP_GET => {
+            if !sawitos_filesystem_authorized() {
+                saved.rax = EINVAL;
+                return frame;
+            }
+            let url_length = match usize::try_from(saved.rsi) {
+                Ok(value) if (1..=MAX_NET_URL).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let capacity = match usize::try_from(saved.rcx) {
+                Ok(value) if (1..=MAX_NET_PAGE).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let mut url = [0_u8; MAX_NET_URL];
+            if unsafe {
+                crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut url[..url_length])
+            }.is_err() {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            let mut html = [0_u8; 8192];
+            let html_length = match crate::kidang::fetch_http(&url[..url_length], &mut html) {
+                Ok(value) => value,
+                Err(_) => {
+                    saved.rax = EAGAIN;
+                    return frame;
+                }
+            };
+            let mut page = [0_u8; MAX_NET_PAGE];
+            let page_length = match crate::kidang::html_to_text(&html[..html_length], &mut page[..capacity]) {
+                Ok(value) => value,
+                Err(_) => {
+                    saved.rax = EMSGSIZE;
+                    return frame;
+                }
+            };
+            if unsafe {
+                crate::usercopy::copy_to_user(&address_space, saved.rdx, &page[..page_length])
+            }.is_err() {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            saved.rax = page_length as u64;
         }
         SYSCALL_DRIVER_BLOCK_REQUEST => {
             let task_id = match crate::scheduler::current_task_id() {
