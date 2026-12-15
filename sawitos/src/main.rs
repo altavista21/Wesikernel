@@ -101,24 +101,24 @@ fn file_metadata(path: &str) -> Result<(bool, u64), u64> {
 
 fn list_directory(path: &str) {
     if path.is_empty() {
-        print("Format: files /fat32 atau files /fat32/folder\\r\\n");
+        print("Format: files /fat32 atau files /fat32/folder\r\n");
         return;
     }
     match file_metadata(path) {
         Ok((true, _)) => {}
         Ok((false, _)) => {
-            print("Lokasi tersebut bukan folder.\\r\\n");
+            print("Lokasi tersebut bukan folder.\r\n");
             return;
         }
         Err(_) => {
-            print("Folder tidak ditemukan atau tidak dapat dibaca.\\r\\n");
+            print("Folder tidak ditemukan atau tidak dapat dibaca.\r\n");
             return;
         }
     }
-    print("\\r\\nPENGELOLA FILE SAWITOS\\r\\nLokasi: ");
+    print("\r\nPENGELOLA FILE SAWITOS\r\nLokasi: ");
     print(path);
-    print("\\r\\n----------------------------------------\\r\\n");
-    print("JENIS       UKURAN       NAMA\\r\\n");
+    print("\r\n----------------------------------------\r\n");
+    print("JENIS       UKURAN       NAMA\r\n");
     let mut index = 0_usize;
     let mut shown = 0_usize;
     let mut name = [0_u8; 128];
@@ -126,7 +126,7 @@ fn list_directory(path: &str) {
         let count = match read_directory(path, index, &mut name) {
             Ok(value) => value,
             Err(_) => {
-                print("Gagal membaca isi folder.\\r\\n");
+                print("Gagal membaca isi folder.\r\n");
                 return;
             }
         };
@@ -135,13 +135,13 @@ fn list_directory(path: &str) {
         }
         index += 1;
         if count > name.len() {
-            print("Nama entri tidak valid.\\r\\n");
+            print("Nama entri tidak valid.\r\n");
             return;
         }
         let entry_name = match core::str::from_utf8(&name[..count]) {
             Ok(value) => value,
             Err(_) => {
-                print("Nama file tidak didukung (bukan ASCII/UTF-8).\\r\\n");
+                print("Nama file tidak didukung (bukan ASCII/UTF-8).\r\n");
                 continue;
             }
         };
@@ -149,7 +149,7 @@ fn list_directory(path: &str) {
         let separator = if path.ends_with('/') { 0 } else { 1 };
         let needed = path.len() + separator + count;
         if needed > full_path.len() {
-            print("Path terlalu panjang, entri dilewati.\\r\\n");
+            print("Path terlalu panjang, entri dilewati.\r\n");
             continue;
         }
         full_path[..path.len()].copy_from_slice(path.as_bytes());
@@ -177,11 +177,11 @@ fn list_directory(path: &str) {
         shown += 1;
     }
     if shown == 0 {
-        print("(Folder kosong)\\r\\n");
+        print("(Folder kosong)\r\n");
     } else {
-        let _ = writeln!(Console, "----------------------------------------\\r\\n{shown} item");
+        let _ = writeln!(Console, "----------------------------------------\r\n{shown} item");
     }
-    print("Gunakan: files PATH untuk membuka folder; edit PATH untuk mengubah file.\\r\\n");
+    print("Gunakan: files PATH untuk membuka folder; edit PATH untuk mengubah file.\r\n");
 }
 
 fn write_file(path: &str, offset: u64, input: &[u8]) -> Result<usize, u64> {
@@ -605,7 +605,7 @@ fn execute(line: &str) -> bool {
     let mut words = input.split_ascii_whitespace();
     match words.next().unwrap_or("") {
         "help" => print(
-            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 4096 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  browser PATH      Baca halaman HTML lokal\r\n  exit              Keluar\r\n",
+            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 4096 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  browser PATH      Baca halaman HTML lokal\r\n  files PATH        Jelajahi folder dan file\r\n  exit              Keluar\r\n",
         ),
         "about" => {
             print("SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n")
