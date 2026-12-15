@@ -46,3 +46,10 @@ See [COMMANDS.md](COMMANDS.md) for the proposed command contract. The names are 
 ## Build status
 
 No SawitOS executable or ISO exists yet. Wesikernel's existing build artifacts are kernel artifacts, not SawitOS releases.
+
+
+## Ring 3 filesystem verification
+
+At startup, the shell performs a bounded filesystem self-check against the QEMU FAT32 fixture. It reads the known `HELLO.TXT` text, writes the existing first 32 bytes of `MULTI.BIN` back unchanged, then reads them again for comparison. This validates the user syscall path without modifying fixture contents. The check is skipped with a warning when no mounted test filesystem is available.
+
+This does not add file creation, truncation, append, or file growth. Those remain backend work, and document/CSV persistence is not yet available.
