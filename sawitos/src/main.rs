@@ -13,6 +13,7 @@ const SYS_FS_TRUNCATE: u64 = 15;
 const SYS_FS_APPEND: u64 = 16;
 const EAGAIN: u64 = (-11_i64) as u64;
 const LINE_CAPACITY: usize = 128;
+const MAX_DOCUMENT_BYTES: usize = 4096;
 
 static DATA: [u8; 8] = [0; 8];
 
@@ -119,10 +120,16 @@ fn append_file(path: &str, input: &[u8]) -> Result<usize, u64> {
 
 fn replace_file(path: &str, content: &[u8]) -> Result<usize, u64> {
     truncate_file(path)?;
-    if content.is_empty() {
-        return Ok(0);
+    let mut offset = 0_usize;
+    while offset < content.len() {
+        let end = (offset + 512).min(content.len());
+        let written = write_file(path, offset as u64, &content[offset..end])?;
+        if written != end - offset {
+            return Err((-5_i64) as u64);
+        }
+        offset = end;
     }
-    write_file(path, 0, content)
+    Ok(offset)
 }
 
 fn edit_document(path: &str) {
@@ -131,7 +138,7 @@ fn edit_document(path: &str) {
         return;
     }
     print("Editor teks sederhana. Akhiri dengan satu titik (.) pada baris sendiri.\r\n");
-    let mut content = [0_u8; 512];
+    let mut content = [0_u8; MAX_DOCUMENT_BYTES];
     let mut content_length = 0_usize;
     let mut line = [0_u8; LINE_CAPACITY];
     loop {
@@ -160,7 +167,7 @@ fn edit_document(path: &str) {
             break;
         }
         if content_length + line_length + 1 > content.len() {
-            print("Batas dokumen 512 byte tercapai. Menyimpan isi yang sudah masuk.\r\n");
+            print("Batas dokumen 4096 byte tercapai. Menyimpan isi yang sudah masuk.\r\n");
             break;
         }
         content[content_length..content_length + line_length].copy_from_slice(&line[..line_length]);
@@ -174,46 +181,88 @@ fn edit_document(path: &str) {
     }
 }
 
-fn print_csv(path: &str) {
-    let mut bytes = [0_u8; 512];
-    match read_file(path, 0, &mut bytes) {
-        Ok(0) => print("CSV kosong.\r\n"),
-        Ok(count) => {
-            let mut table = [0_u8; 1536];
-            let mut table_length = 0_usize;
-            let mut quoted = false;
-            let mut index = 0_usize;
-            while index < count {
-                let byte = bytes[index];
-                if byte == b'"' {
-                    if quoted && bytes.get(index + 1) == Some(&b'"') {
-                        table[table_length..table_length + 2].copy_from_slice(b"\"\"");
-                        table_length += 2;
-                        index += 2;
-                        continue;
-                    }
-                    quoted = !quoted;
-                    table[table_length] = byte;
-                    table_length += 1;
-                } else if byte == b',' && !quoted {
-                    table[table_length..table_length + 3].copy_from_slice(b" | ");
-                    table_length += 3;
-                } else if byte != b'\r' {
-                    table[table_length] = byte;
-                    table_length += 1;
+fn flush_csv_output(buffer: &mut [u8; 512], length: &mut usize, final_flush: bool) -> bool {
+    match core::str::from_utf8(&buffer[..*length]) {
+        Ok(text) => {
+            print(text);
+            *length = 0;
+            true
+        }
+        Err(error) => {
+            let valid = error.valid_up_to();
+            if valid != 0 {
+                if let Ok(text) = core::str::from_utf8(&buffer[..valid]) {
+                    print(text);
                 }
-                index += 1;
+                buffer.copy_within(valid..*length, 0);
+                *length -= valid;
             }
-            match core::str::from_utf8(&table[..table_length]) {
-                Ok(contents) => {
-                    print("Tabel CSV (kolom dipisahkan |):\r\n");
-                    print(contents);
-                    print("\r\n");
-                }
-                Err(_) => print("CSV bukan teks UTF-8 yang valid.\r\n"),
+            if error.error_len().is_some() || final_flush {
+                false
+            } else {
+                true
             }
         }
-        Err(_) => print("Gagal membaca CSV.\r\n"),
+    }
+}
+
+fn print_csv(path: &str) {
+    if path.is_empty() {
+        print("Format: csv /fat32/DATA.CSV\\r\\n");
+        return;
+    }
+    print("Tabel CSV (kolom dipisahkan |):\\r\\n");
+    let mut input = [0_u8; 512];
+    let mut output = [0_u8; 512];
+    let mut output_length = 0_usize;
+    let mut offset = 0_u64;
+    let mut quoted = false;
+    let mut saw_data = false;
+    loop {
+        let count = match read_file(path, offset, &mut input) {
+            Ok(value) => value,
+            Err(_) => {
+                print("Gagal membaca CSV.\\r\\n");
+                return;
+            }
+        };
+        if count == 0 {
+            break;
+        }
+        saw_data = true;
+        offset = match offset.checked_add(count as u64) {
+            Some(value) => value,
+            None => {
+                print("\\r\\nUkuran CSV melewati batas alamat.\\r\\n");
+                return;
+            }
+        };
+        for byte in input[..count].iter().copied() {
+            if byte == b'\\r' {
+                continue;
+            }
+            if output_length == output.len() && !flush_csv_output(&mut output, &mut output_length, false) {
+                print("\\r\\nCSV bukan teks UTF-8 yang valid.\\r\\n");
+                return;
+            }
+            if byte == b',' && !quoted {
+                output[output_length..output_length + 3].copy_from_slice(b" | ");
+                output_length += 3;
+            } else {
+                output[output_length] = byte;
+                output_length += 1;
+                if byte == b'"' {
+                    quoted = !quoted;
+                }
+            }
+        }
+    }
+    if !saw_data {
+        print("CSV kosong.\\r\\n");
+    } else if flush_csv_output(&mut output, &mut output_length, true) {
+        print("\\r\\n");
+    } else {
+        print("\\r\\nCSV bukan teks UTF-8 yang valid.\\r\\n");
     }
 }
 
@@ -297,7 +346,7 @@ fn execute(line: &str) -> bool {
     let mut words = input.split_ascii_whitespace();
     match words.next().unwrap_or("") {
         "help" => print(
-            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte)\r\n  tulis PATH TEKS   Buat atau timpa file\r\n  edit PATH         Editor teks (maks. 512 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  exit              Keluar\r\n",
+            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file\r\n  edit PATH         Editor teks (maks. 4096 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  exit              Keluar\r\n",
         ),
         "about" => {
             print("SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n")
