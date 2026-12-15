@@ -409,7 +409,7 @@ pub fn build_dhcp_discover(
     mac: [u8; 6],
     output: &mut [u8],
 ) -> Result<usize, DhcpError> {
-    const LENGTH: usize = 258;
+    const LENGTH: usize = 249;
     if output.len() < LENGTH {
         return Err(DhcpError::BufferTooSmall);
     }
@@ -418,12 +418,11 @@ pub fn build_dhcp_discover(
     output[1] = 1;
     output[2] = 6;
     output[4..8].copy_from_slice(&transaction_id.to_be_bytes());
+    output[10..12].copy_from_slice(&0x8000_u16.to_be_bytes());
     output[28..34].copy_from_slice(&mac);
     output[236..240].copy_from_slice(&[99, 130, 83, 99]);
-    output[240..246].copy_from_slice(&[53, 1, 1, 55, 3, 1]);
-    output[246..249].copy_from_slice(&[3, 6, 12]);
-    output[249..251].copy_from_slice(&[255, 0]);
-    Ok(251)
+    output[240..249].copy_from_slice(&[53, 1, 1, 55, 3, 1, 3, 6, 255]);
+    Ok(LENGTH)
 }
 
 /// Parses a DHCP OFFER or ACK and extracts the first usable IPv4 configuration.
@@ -703,5 +702,49 @@ mod tests {
         let frame = EthernetFrame::parse(&[0; 14]).unwrap();
         assert_eq!(frame.ether_type, 0);
         assert!(frame.payload.is_empty());
+    }
+
+    #[test]
+    fn arp_round_trip_preserves_addresses() {
+        let packet = ArpPacket {
+            operation: 1,
+            sender_mac: [2, 1, 2, 3, 4, 5],
+            sender_ipv4: [192, 168, 1, 10],
+            target_mac: [0; 6],
+            target_ipv4: [192, 168, 1, 1],
+        };
+        let mut bytes = [0; ARP_PACKET_LEN];
+        assert_eq!(packet.write(&mut bytes), Ok(ARP_PACKET_LEN));
+        assert_eq!(ArpPacket::parse(&bytes), Ok(packet));
+    }
+
+    #[test]
+    fn dhcp_discover_has_valid_option_terminator_and_broadcast_flag() {
+        let mut packet = [0; 260];
+        let length = build_dhcp_discover(0x12345678, [2, 3, 4, 5, 6, 7], &mut packet).unwrap();
+        assert_eq!(length, 249);
+        assert_eq!(&packet[4..8], &[0x12, 0x34, 0x56, 0x78]);
+        assert_eq!(&packet[10..12], &[0x80, 0]);
+        assert_eq!(&packet[28..34], &[2, 3, 4, 5, 6, 7]);
+        assert_eq!(&packet[240..249], &[53, 1, 1, 55, 3, 1, 3, 6, 255]);
+    }
+
+    #[test]
+    fn ipv4_header_checksum_verifies() {
+        let mut header = [0; 20];
+        assert_eq!(write_ipv4_header([10, 0, 0, 2], [1, 1, 1, 1], 17, 7, 64, 8, &mut header), Ok(20));
+        assert_eq!(checksum(&header), 0);
+    }
+
+    #[test]
+    fn tcp_control_block_completes_syn_handshake() {
+        let mut tcp = TcpControlBlock::new();
+        assert_eq!(tcp.begin(49152, 443, 1000), Ok(()));
+        tcp.mark_sent(0, true, false);
+        assert_eq!(tcp.state, TcpState::SynSent);
+        assert_eq!(tcp.accept(443, 49152, 9000, 1001, 0x12, 4096, 0), Ok(false));
+        assert_eq!(tcp.state, TcpState::Established);
+        assert_eq!(tcp.receive_next, 9001);
+        assert_eq!(tcp.send_next, 1001);
     }
 }
