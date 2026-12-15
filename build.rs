@@ -18,15 +18,24 @@ fn main() {
         .arg("--edition=2024")
         .arg("--target=x86_64-unknown-none")
         .arg("--crate-type=bin")
-        .arg("-C").arg("panic=abort")
-        .arg("-C").arg("opt-level=s")
-        .arg("-C").arg("relocation-model=static")
-        .arg("-C").arg("no-redzone=yes")
-        .arg("-C").arg(format!("link-arg=-T{}", linker.display()))
+        .arg("-C")
+        .arg("panic=abort")
+        .arg("-C")
+        .arg("opt-level=s")
+        .arg("-C")
+        .arg("relocation-model=static")
+        .arg("-C")
+        .arg("no-redzone=yes")
+        .arg("-C")
+        .arg(format!("link-arg=-T{}", linker.display()))
         .arg(source)
-        .arg("-o").arg(&output)
+        .arg("-o")
+        .arg(&output)
         .status()
         .expect("failed to invoke rustc for standalone AHCI driver");
-    assert!(status.success(), "standalone AHCI Ring 3 driver build failed");
+    assert!(
+        status.success(),
+        "standalone AHCI Ring 3 driver build failed"
+    );
     println!("cargo:rustc-env=AHCI_DRIVER_ELF={}", output.display());
 }
