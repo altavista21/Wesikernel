@@ -846,7 +846,7 @@ fn valid_long_name(name: &[u8]) -> bool {
         && name != b".."
         && name.last().is_some_and(|byte| *byte != b'.' && *byte != b' ')
         && name.iter().all(|byte| {
-            (0x20..=0x7e).contains(byte) && !b"\\"*/:<>?\\\\|".contains(byte)
+            (0x20..=0x7e).contains(byte) && !b"\"*/:<>?\\|".contains(byte)
         })
 }
 
