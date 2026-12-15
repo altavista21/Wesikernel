@@ -16,6 +16,7 @@ mod exception;
 pub mod fat32;
 pub mod gdt;
 pub mod gpt;
+pub mod http;
 mod hhdm;
 pub mod idt;
 mod ioapic;
