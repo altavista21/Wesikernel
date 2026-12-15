@@ -1136,6 +1136,15 @@ pub extern "C" fn _start() -> ! {
                                                                     halt_forever();
                                                                 }
                                                             }
+                                                            if !ahci::dma_retirement_gate_self_check() {
+                                                                let _ = serial::write_line(
+                                                                    "ERROR: AHCI DMA retirement gate self-check failed",
+                                                                );
+                                                                halt_forever();
+                                                            }
+                                                            let _ = serial::write_line(
+                                                                "[OK] AHCI DMA retirement gate: all 15 unsafe fence combinations reject frame release",
+                                                            );
                                                             if !ahci::dma_recovery_quarantine_self_check() {
                                                                 let _ = serial::write_line(
                                                                     "ERROR: AHCI DMA recovery quarantine self-check failed",

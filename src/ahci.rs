@@ -442,6 +442,38 @@ pub fn dma_recovery_quarantine_self_check() -> bool {
 
     ready_quarantined && preparing_quarantined && empty_unchanged
 }
+/// A DMA frame may be returned to PMM only after every revocation fence succeeds.
+/// A successful VT-d teardown call means requester context revocation, leaf removal,
+/// and the required IOTLB invalidation completed (or VT-d was not initialized).
+fn dma_retirement_release_authorized(
+    hardware_quiesced: bool,
+    requester_revoked: bool,
+    mappings_removed: bool,
+    invalidation_complete: bool,
+) -> bool {
+    hardware_quiesced && requester_revoked && mappings_removed && invalidation_complete
+}
+
+/// Exhaustively checks that every missing retirement fence denies frame release.
+pub fn dma_retirement_gate_self_check() -> bool {
+    for failed_fences in 0_u8..16 {
+        let hardware_quiesced = failed_fences & 1 != 0;
+        let requester_revoked = failed_fences & 2 != 0;
+        let mappings_removed = failed_fences & 4 != 0;
+        let invalidation_complete = failed_fences & 8 != 0;
+        let authorized = dma_retirement_release_authorized(
+            hardware_quiesced,
+            requester_revoked,
+            mappings_removed,
+            invalidation_complete,
+        );
+        if authorized != (failed_fences == 15) {
+            return false;
+        }
+    }
+    true
+}
+
 const AHCI_MAX_TRANSFER_BYTES: usize = AHCI_DMA_PAGE_SIZE as usize;
 
 #[repr(C)]
@@ -898,9 +930,11 @@ pub fn retire_quiesced_dma_resources(token: &AhciQuiesceToken) -> Result<usize, 
             return Err(AhciError::ControllerNotReady);
         }
 
+        // Success from VT-d teardown includes requester-context revocation,
+        // leaf removal, and completion of the corresponding IOTLB invalidation.
         crate::vtd::teardown_requester_dma_mappings_after_quiesce(token, &pages)
             .map_err(AhciError::Vtd)?;
-        if !token.is_still_quiesced() {
+        if !dma_retirement_release_authorized(token.is_still_quiesced(), true, true, true) {
             return Err(AhciError::DmaQuarantined);
         }
 
@@ -913,6 +947,11 @@ pub fn retire_quiesced_dma_resources(token: &AhciQuiesceToken) -> Result<usize, 
         .into_iter()
         .zip(pages)
         {
+            // Recheck the hardware proof immediately before each individual
+            // PMM release. The requester context and DMA leaves are already revoked.
+            if !dma_retirement_release_authorized(token.is_still_quiesced(), true, true, true) {
+                return Err(AhciError::DmaQuarantined);
+            }
             if crate::pmm::is_frame_pinned(physical).map_err(AhciError::DmaPmm)? {
                 crate::pmm::unpin_frame(physical).map_err(AhciError::DmaPmm)?;
             }
