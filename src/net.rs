@@ -321,6 +321,349 @@ pub fn parse_tcp_segment(segment: &[u8]) -> Result<(u16, u16, u32, u32, u8, &[u8
     ))
 }
 
+
+pub const ARP_PACKET_LEN: usize = 28;
+pub const DHCP_PACKET_MIN_LEN: usize = 240;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ArpPacket {
+    pub operation: u16,
+    pub sender_mac: [u8; 6],
+    pub sender_ipv4: [u8; 4],
+    pub target_mac: [u8; 6],
+    pub target_ipv4: [u8; 4],
+}
+
+impl ArpPacket {
+    pub fn parse(bytes: &[u8]) -> Result<Self, NetError> {
+        if bytes.len() < ARP_PACKET_LEN
+            || u16::from_be_bytes([bytes[0], bytes[1]]) != 1
+            || u16::from_be_bytes([bytes[2], bytes[3]]) != 0x0800
+            || bytes[4] != 6
+            || bytes[5] != 4
+        {
+            return Err(NetError::InvalidEtherType);
+        }
+        let operation = u16::from_be_bytes([bytes[6], bytes[7]]);
+        if operation != 1 && operation != 2 {
+            return Err(NetError::InvalidEtherType);
+        }
+        let mut sender_mac = [0; 6];
+        let mut sender_ipv4 = [0; 4];
+        let mut target_mac = [0; 6];
+        let mut target_ipv4 = [0; 4];
+        sender_mac.copy_from_slice(&bytes[8..14]);
+        sender_ipv4.copy_from_slice(&bytes[14..18]);
+        target_mac.copy_from_slice(&bytes[18..24]);
+        target_ipv4.copy_from_slice(&bytes[24..28]);
+        Ok(Self { operation, sender_mac, sender_ipv4, target_mac, target_ipv4 })
+    }
+
+    pub fn write(&self, output: &mut [u8]) -> Result<usize, NetError> {
+        if output.len() < ARP_PACKET_LEN {
+            return Err(NetError::BufferTooSmall);
+        }
+        if self.operation != 1 && self.operation != 2 {
+            return Err(NetError::InvalidEtherType);
+        }
+        output[..ARP_PACKET_LEN].fill(0);
+        output[0..2].copy_from_slice(&1_u16.to_be_bytes());
+        output[2..4].copy_from_slice(&0x0800_u16.to_be_bytes());
+        output[4] = 6;
+        output[5] = 4;
+        output[6..8].copy_from_slice(&self.operation.to_be_bytes());
+        output[8..14].copy_from_slice(&self.sender_mac);
+        output[14..18].copy_from_slice(&self.sender_ipv4);
+        output[18..24].copy_from_slice(&self.target_mac);
+        output[24..28].copy_from_slice(&self.target_ipv4);
+        Ok(ARP_PACKET_LEN)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DhcpLease {
+    pub address: [u8; 4],
+    pub server: [u8; 4],
+    pub subnet_mask: [u8; 4],
+    pub router: [u8; 4],
+    pub dns: [u8; 4],
+    pub lease_seconds: u32,
+    pub message_type: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DhcpError {
+    Truncated,
+    InvalidCookie,
+    InvalidTransaction,
+    InvalidHardwareAddress,
+    InvalidOptions,
+    NotOfferOrAck,
+    MissingServer,
+    BufferTooSmall,
+}
+
+/// Creates a BOOTP/DHCP discover packet. The caller wraps it in UDP/IP/Ethernet.
+pub fn build_dhcp_discover(
+    transaction_id: u32,
+    mac: [u8; 6],
+    output: &mut [u8],
+) -> Result<usize, DhcpError> {
+    const LENGTH: usize = 258;
+    if output.len() < LENGTH {
+        return Err(DhcpError::BufferTooSmall);
+    }
+    output[..LENGTH].fill(0);
+    output[0] = 1;
+    output[1] = 1;
+    output[2] = 6;
+    output[4..8].copy_from_slice(&transaction_id.to_be_bytes());
+    output[28..34].copy_from_slice(&mac);
+    output[236..240].copy_from_slice(&[99, 130, 83, 99]);
+    output[240..246].copy_from_slice(&[53, 1, 1, 55, 3, 1]);
+    output[246..249].copy_from_slice(&[3, 6, 12]);
+    output[249..251].copy_from_slice(&[255, 0]);
+    Ok(251)
+}
+
+/// Parses a DHCP OFFER or ACK and extracts the first usable IPv4 configuration.
+pub fn parse_dhcp_lease(packet: &[u8], expected_xid: u32) -> Result<DhcpLease, DhcpError> {
+    if packet.len() < DHCP_PACKET_MIN_LEN {
+        return Err(DhcpError::Truncated);
+    }
+    if packet[0] != 2 || packet[1] != 1 || packet[2] != 6 {
+        return Err(DhcpError::InvalidHardwareAddress);
+    }
+    if u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]) != expected_xid {
+        return Err(DhcpError::InvalidTransaction);
+    }
+    if packet[236..240] != [99, 130, 83, 99] {
+        return Err(DhcpError::InvalidCookie);
+    }
+    let mut address = [0; 4];
+    address.copy_from_slice(&packet[16..20]);
+    let mut server = [0; 4];
+    let mut subnet_mask = [0; 4];
+    let mut router = [0; 4];
+    let mut dns = [0; 4];
+    let mut lease_seconds = 0;
+    let mut message_type = 0;
+    let mut cursor = DHCP_PACKET_MIN_LEN;
+    while cursor < packet.len() {
+        let code = packet[cursor];
+        cursor += 1;
+        if code == 255 { break; }
+        if code == 0 { continue; }
+        let length = *packet.get(cursor).ok_or(DhcpError::InvalidOptions)? as usize;
+        cursor += 1;
+        let end = cursor.checked_add(length).ok_or(DhcpError::InvalidOptions)?;
+        if end > packet.len() { return Err(DhcpError::InvalidOptions); }
+        let value = &packet[cursor..end];
+        match code {
+            1 if length == 4 => subnet_mask.copy_from_slice(value),
+            3 if length >= 4 => router.copy_from_slice(&value[..4]),
+            6 if length >= 4 => dns.copy_from_slice(&value[..4]),
+            51 if length == 4 => lease_seconds = u32::from_be_bytes(value.try_into().map_err(|_| DhcpError::InvalidOptions)?),
+            53 if length == 1 => message_type = value[0],
+            54 if length == 4 => server.copy_from_slice(value),
+            _ => {}
+        }
+        cursor = end;
+    }
+    if message_type != 2 && message_type != 5 { return Err(DhcpError::NotOfferOrAck); }
+    if server == [0; 4] { return Err(DhcpError::MissingServer); }
+    Ok(DhcpLease { address, server, subnet_mask, router, dns, lease_seconds, message_type })
+}
+
+/// Writes a basic IPv4 header with no options and a computed header checksum.
+pub fn write_ipv4_header(
+    source: [u8; 4],
+    destination: [u8; 4],
+    protocol: u8,
+    identification: u16,
+    ttl: u8,
+    payload_len: usize,
+    output: &mut [u8],
+) -> Result<usize, NetError> {
+    const HEADER: usize = 20;
+    let total = HEADER.checked_add(payload_len).ok_or(NetError::BufferTooSmall)?;
+    if output.len() < HEADER || total > u16::MAX as usize {
+        return Err(NetError::BufferTooSmall);
+    }
+    output[..HEADER].fill(0);
+    output[0] = 0x45;
+    output[2..4].copy_from_slice(&(total as u16).to_be_bytes());
+    output[4..6].copy_from_slice(&identification.to_be_bytes());
+    output[6..8].copy_from_slice(&0x4000_u16.to_be_bytes());
+    output[8] = ttl;
+    output[9] = protocol;
+    output[12..16].copy_from_slice(&source);
+    output[16..20].copy_from_slice(&destination);
+    let sum = checksum(&output[..HEADER]);
+    output[10..12].copy_from_slice(&sum.to_be_bytes());
+    Ok(HEADER)
+}
+
+/// Writes a UDP header and payload, including the IPv4 pseudo-header checksum.
+pub fn write_udp_datagram(
+    source: [u8; 4],
+    destination: [u8; 4],
+    source_port: u16,
+    destination_port: u16,
+    payload: &[u8],
+    output: &mut [u8],
+) -> Result<usize, NetError> {
+    let length = UDP_HEADER_LEN.checked_add(payload.len()).ok_or(NetError::BufferTooSmall)?;
+    if output.len() < length || length > u16::MAX as usize {
+        return Err(NetError::BufferTooSmall);
+    }
+    output[..length].fill(0);
+    output[0..2].copy_from_slice(&source_port.to_be_bytes());
+    output[2..4].copy_from_slice(&destination_port.to_be_bytes());
+    output[4..6].copy_from_slice(&(length as u16).to_be_bytes());
+    output[UDP_HEADER_LEN..length].copy_from_slice(payload);
+    let mut pseudo = [0_u8; 12];
+    pseudo[..4].copy_from_slice(&source);
+    pseudo[4..8].copy_from_slice(&destination);
+    pseudo[9] = 17;
+    pseudo[10..12].copy_from_slice(&(length as u16).to_be_bytes());
+    let mut sum = u32::from(!checksum(&pseudo));
+    let mut chunks = output[..length].chunks_exact(2);
+    for pair in &mut chunks {
+        sum = sum.wrapping_add(u32::from(u16::from_be_bytes([pair[0], pair[1]])));
+    }
+    if let Some(byte) = chunks.remainder().first() {
+        sum = sum.wrapping_add(u32::from(*byte) << 8);
+    }
+    while sum >> 16 != 0 { sum = (sum & 0xffff) + (sum >> 16); }
+    let result = !(sum as u16);
+    output[6..8].copy_from_slice(&(if result == 0 { 0xffff } else { result }).to_be_bytes());
+    Ok(length)
+}
+
+/// Writes a TCP segment with a fixed 20-byte header and pseudo-header checksum.
+pub fn write_tcp_segment(
+    source: [u8; 4],
+    destination: [u8; 4],
+    source_port: u16,
+    destination_port: u16,
+    sequence: u32,
+    acknowledgement: u32,
+    flags: u8,
+    window: u16,
+    payload: &[u8],
+    output: &mut [u8],
+) -> Result<usize, NetError> {
+    let length = 20_usize.checked_add(payload.len()).ok_or(NetError::BufferTooSmall)?;
+    if output.len() < length || length > u16::MAX as usize {
+        return Err(NetError::BufferTooSmall);
+    }
+    output[..length].fill(0);
+    output[0..2].copy_from_slice(&source_port.to_be_bytes());
+    output[2..4].copy_from_slice(&destination_port.to_be_bytes());
+    output[4..8].copy_from_slice(&sequence.to_be_bytes());
+    output[8..12].copy_from_slice(&acknowledgement.to_be_bytes());
+    output[12] = 5 << 4;
+    output[13] = flags;
+    output[14..16].copy_from_slice(&window.to_be_bytes());
+    output[20..length].copy_from_slice(payload);
+    let sum = tcp_checksum(source, destination, &output[..length]);
+    output[16..18].copy_from_slice(&sum.to_be_bytes());
+    Ok(length)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TcpState { Closed, SynSent, Established, FinWait, CloseWait }
+
+/// Small single-connection TCP state tracker for a browser's first HTTP socket.
+/// Retransmission timers and congestion control must be provided by the caller.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TcpControlBlock {
+    pub state: TcpState,
+    pub local_port: u16,
+    pub remote_port: u16,
+    pub send_next: u32,
+    pub receive_next: u32,
+    pub remote_window: u16,
+}
+
+impl TcpControlBlock {
+    pub const fn new() -> Self {
+        Self { state: TcpState::Closed, local_port: 0, remote_port: 0, send_next: 0, receive_next: 0, remote_window: 0 }
+    }
+
+    pub fn begin(&mut self, local_port: u16, remote_port: u16, initial_sequence: u32) -> Result<(), NetError> {
+        if self.state != TcpState::Closed || local_port == 0 || remote_port == 0 {
+            return Err(NetError::InvalidUdp);
+        }
+        self.local_port = local_port;
+        self.remote_port = remote_port;
+        self.send_next = initial_sequence;
+        self.receive_next = 0;
+        self.remote_window = 0;
+        self.state = TcpState::SynSent;
+        Ok(())
+    }
+
+    /// Accepts a validated incoming segment and reports newly received payload.
+    pub fn accept(
+        &mut self,
+        source_port: u16,
+        destination_port: u16,
+        sequence: u32,
+        acknowledgement: u32,
+        flags: u8,
+        window: u16,
+        payload_len: usize,
+    ) -> Result<bool, NetError> {
+        const FIN: u8 = 0x01;
+        const SYN: u8 = 0x02;
+        const RST: u8 = 0x04;
+        const ACK: u8 = 0x10;
+        if source_port != self.remote_port || destination_port != self.local_port {
+            return Err(NetError::InvalidUdp);
+        }
+        if flags & RST != 0 { self.state = TcpState::Closed; return Err(NetError::InvalidUdp); }
+        match self.state {
+            TcpState::SynSent => {
+                if flags & (SYN | ACK) != (SYN | ACK) || acknowledgement != self.send_next.wrapping_add(1) {
+                    return Err(NetError::InvalidUdp);
+                }
+                self.send_next = acknowledgement;
+                self.receive_next = sequence.wrapping_add(1);
+                self.remote_window = window;
+                self.state = TcpState::Established;
+                Ok(false)
+            }
+            TcpState::Established => {
+                if flags & ACK == 0 || acknowledgement != self.send_next {
+                    return Err(NetError::InvalidUdp);
+                }
+                if sequence != self.receive_next { return Err(NetError::InvalidUdp); }
+                self.receive_next = self.receive_next.wrapping_add(payload_len as u32);
+                if flags & FIN != 0 {
+                    self.receive_next = self.receive_next.wrapping_add(1);
+                    self.state = TcpState::CloseWait;
+                }
+                self.remote_window = window;
+                Ok(payload_len != 0)
+            }
+            TcpState::FinWait if flags & ACK != 0 => {
+                self.state = TcpState::Closed;
+                Ok(false)
+            }
+            _ => Err(NetError::InvalidUdp),
+        }
+    }
+
+    pub fn mark_sent(&mut self, payload_len: usize, syn: bool, fin: bool) {
+        self.send_next = self.send_next
+            .wrapping_add(payload_len as u32)
+            .wrapping_add(u32::from(syn))
+            .wrapping_add(u32::from(fin));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
