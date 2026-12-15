@@ -78,6 +78,7 @@ static DRAG_OFFSET_Y: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_APP: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static FILE_MANAGER_PATH_LEN: AtomicU64 = AtomicU64::new(0);
+static FILE_MANAGER_PAGE_OFFSET: AtomicU64 = AtomicU64::new(0);
 static POINTER_X: AtomicU64 = AtomicU64::new(20);
 static POINTER_Y: AtomicU64 = AtomicU64::new(80);
 static POINTER_DRAWN: AtomicU64 = AtomicU64::new(0);
@@ -273,11 +274,11 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     draw_text(x + 64, y + 42, path_text, 0x001a303d);
     fill_rect(x + 8, y + 54, window_width - 16, 1, 0x00c8d2d5);
     fill_rect(x + 8, y + 58, window_width - 16, 14, 0x00e2e9eb);
-    draw_text(x + 14, y + 62, "UP   TYPE   NAMA", 0x00223640);
+    draw_text(x + 14, y + 62, "UP  PREV  NEXT", 0x00223640);
 
-    let mut index = 0_usize;
+    let mut index = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire) as usize;
     let mut row = 0_usize;
-    let mut name = [0_u8; 128];
+    let mut name = [0_u8; 255];
     let max_rows = ((window_height.saturating_sub(88)) / 14).min(8) as usize;
     while row < max_rows {
         let count = match crate::vfs::read_dir(path_text.as_bytes(), index, &mut name) {
@@ -340,9 +341,9 @@ fn file_manager_click(pointer_x: u64, pointer_y: u64, window_x: u64, window_y: u
         Ok(value) => value,
         Err(_) => return true,
     };
-    let row = pointer_y.saturating_sub(window_y + 78) / 14;
     if pointer_y < window_y + 76 {
-        if path_text.len() > 6 {
+        if pointer_x < window_x + 42 {
+            if path_text.len() > 6 {
             let mut parent_length = path_text.len();
             while parent_length > 6 && path_text.as_bytes()[parent_length - 1] != b'/' {
                 parent_length -= 1;
@@ -355,8 +356,8 @@ fn file_manager_click(pointer_x: u64, pointer_y: u64, window_x: u64, window_y: u
         }
         return true;
     }
-    let mut name = [0_u8; 128];
-    let count = match crate::vfs::read_dir(path_text.as_bytes(), row as usize, &mut name) {
+    let mut name = [0_u8; 255];
+    let count = match crate::vfs::read_dir(path_text.as_bytes(), FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire) as usize + row as usize, &mut name) {
         Ok(value) if value != 0 => value,
         _ => return true,
     };
@@ -376,6 +377,7 @@ fn file_manager_click(pointer_x: u64, pointer_y: u64, window_x: u64, window_y: u
     match crate::vfs::stat(&child[..child_length]) {
         Ok(metadata) if metadata.node_type == crate::vfs::NodeType::Directory => {
             set_file_manager_path(&child[..child_length]);
+            FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
             draw_desktop();
         }
         Ok(_) => {
@@ -661,6 +663,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
 fn launch_app(app: u8) {
     if app == 4 {
         set_file_manager_path(b"/fat32");
+        FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
     }
     MENU_OPEN.store(0, Ordering::Release);
     ACTIVE_APP.store(u64::from(app), Ordering::Release);
