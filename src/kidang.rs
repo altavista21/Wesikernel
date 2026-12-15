@@ -149,7 +149,11 @@ pub fn fetch_http(url: &[u8], output: &mut [u8]) -> Result<usize, BrowserError> 
                 .content_length
                 .is_some_and(|n| parsed_response.body.len() >= n);
             let chunked_complete = parsed_response.chunked
-                && crate::http::decode_chunked(parsed_response.body, &mut [0_u8; RESPONSE_CAPACITY]).is_ok();
+                && crate::http::decode_chunked(
+                    parsed_response.body,
+                    &mut [0_u8; RESPONSE_CAPACITY],
+                )
+                .is_ok();
             if fixed_complete || chunked_complete {
                 break;
             }
@@ -253,7 +257,10 @@ pub fn html_to_text(input: &[u8], output: &mut [u8]) -> Result<usize, BrowserErr
                 tag_done = false;
             } else if byte.is_ascii_whitespace() {
                 tag_done = true;
-            } else if !tag_done && tag_len < tag.len() && (byte.is_ascii_alphanumeric() || (byte == b'/' && tag_len == 0)) {
+            } else if !tag_done
+                && tag_len < tag.len()
+                && (byte.is_ascii_alphanumeric() || (byte == b'/' && tag_len == 0))
+            {
                 tag[tag_len] = byte.to_ascii_lowercase();
                 tag_len += 1;
             }

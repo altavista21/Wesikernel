@@ -163,16 +163,18 @@ pub fn parse_response(bytes: &[u8]) -> Result<HttpResponse<'_>, HttpError> {
     })
 }
 
-
 /// Decodes a complete HTTP chunked body into a caller-owned bounded buffer.
 pub fn decode_chunked(input: &[u8], output: &mut [u8]) -> Result<usize, HttpError> {
     let mut cursor = 0_usize;
     let mut written = 0_usize;
     loop {
-        let line_end = find_bytes(&input[cursor..], b"\r\n")
-            .ok_or(HttpError::InvalidResponse)? + cursor;
+        let line_end =
+            find_bytes(&input[cursor..], b"\r\n").ok_or(HttpError::InvalidResponse)? + cursor;
         let line = &input[cursor..line_end];
-        let size_end = line.iter().position(|byte| *byte == b';').unwrap_or(line.len());
+        let size_end = line
+            .iter()
+            .position(|byte| *byte == b';')
+            .unwrap_or(line.len());
         let size_text = trim_ascii(&line[..size_end]);
         if size_text.is_empty() || size_text.len() > 16 {
             return Err(HttpError::InvalidResponse);
@@ -183,12 +185,20 @@ pub fn decode_chunked(input: &[u8], output: &mut [u8]) -> Result<usize, HttpErro
             .ok_or(HttpError::InvalidResponse)?;
         cursor = line_end + 2;
         if size == 0 {
-            if input.get(cursor..cursor + 2).is_some_and(|bytes| bytes == b"\r\n") {
+            if input
+                .get(cursor..cursor + 2)
+                .is_some_and(|bytes| bytes == b"\r\n")
+            {
                 return Ok(written);
             }
             let trailer_end = find_bytes(&input[cursor..], b"\r\n\r\n")
-                .ok_or(HttpError::InvalidResponse)? + cursor;
-            return if trailer_end <= input.len() { Ok(written) } else { Err(HttpError::InvalidResponse) };
+                .ok_or(HttpError::InvalidResponse)?
+                + cursor;
+            return if trailer_end <= input.len() {
+                Ok(written)
+            } else {
+                Err(HttpError::InvalidResponse)
+            };
         }
         let end = cursor.checked_add(size).ok_or(HttpError::BodyTooLarge)?;
         let framed_end = end.checked_add(2).ok_or(HttpError::BodyTooLarge)?;
@@ -198,7 +208,9 @@ pub fn decode_chunked(input: &[u8], output: &mut [u8]) -> Result<usize, HttpErro
         {
             return Err(HttpError::InvalidResponse);
         }
-        let output_end = written.checked_add(size).filter(|value| *value <= output.len())
+        let output_end = written
+            .checked_add(size)
+            .filter(|value| *value <= output.len())
             .ok_or(HttpError::BodyTooLarge)?;
         output[written..output_end].copy_from_slice(&input[cursor..end]);
         written = output_end;
@@ -231,7 +243,8 @@ mod tests {
 
     #[test]
     fn decodes_chunked_body() {
-        let response = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+        let response =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
         let parsed = parse_response(response).unwrap();
         assert!(parsed.chunked);
         let mut output = [0_u8; 16];

@@ -864,7 +864,6 @@ fn draw_text(x: u64, y: u64, text: &str, color: u32) {
     }
 }
 
-
 /// Publishes a fetched Kidang page into its desktop window.
 pub fn show_browser_page(url: &[u8], page: &[u8]) {
     let url_len = url.len().min(256);
@@ -880,8 +879,16 @@ pub fn show_browser_page(url: &[u8], page: &[u8]) {
     let (window_width, window_height) = window_dimensions();
     let _ = crate::window_manager::open(
         6,
-        56.min(WIDTH.load(Ordering::Acquire).saturating_sub(window_width + 8)),
-        72.min(HEIGHT.load(Ordering::Acquire).saturating_sub(window_height + TASKBAR_HEIGHT + 8)),
+        56.min(
+            WIDTH
+                .load(Ordering::Acquire)
+                .saturating_sub(window_width + 8),
+        ),
+        72.min(
+            HEIGHT
+                .load(Ordering::Acquire)
+                .saturating_sub(window_height + TASKBAR_HEIGHT + 8),
+        ),
     );
     sync_active_window();
     draw_desktop();
@@ -1065,7 +1072,9 @@ fn draw_window() {
             *byte = KIDANG_URL[index].load(Ordering::Relaxed);
         }
         if let Ok(address) = core::str::from_utf8(&url[..url_len]) {
-            let visible = address.get(..address.len().min(((window_width - 40) / 8) as usize)).unwrap_or(address);
+            let visible = address
+                .get(..address.len().min(((window_width - 40) / 8) as usize))
+                .unwrap_or(address);
             draw_text(x + 20, y + 70, visible, 0x001a303d);
         } else {
             draw_text(x + 20, y + 70, "Alamat belum dimuat", 0x00556870);
@@ -1088,12 +1097,26 @@ fn draw_window() {
             if let Ok(line) = core::str::from_utf8(&page[start..end]) {
                 draw_text(x + 14, y + 108 + row as u64 * 12, line, 0x001a303d);
             }
-            start = if end < page_len && page[end] == b'\n' { end + 1 } else { end };
+            start = if end < page_len && page[end] == b'\n' {
+                end + 1
+            } else {
+                end
+            };
             row += 1;
         }
         if page_len == 0 {
-            draw_text(x + 14, y + 116, "Ketik browser http://alamat di terminal.", 0x00556870);
-            draw_text(x + 14, y + 134, "HTTPS menunggu TLS tervalidasi.", 0x00834b32);
+            draw_text(
+                x + 14,
+                y + 116,
+                "Ketik browser http://alamat di terminal.",
+                0x00556870,
+            );
+            draw_text(
+                x + 14,
+                y + 134,
+                "HTTPS menunggu TLS tervalidasi.",
+                0x00834b32,
+            );
         }
         return;
     }
