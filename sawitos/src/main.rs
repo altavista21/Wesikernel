@@ -67,7 +67,7 @@ fn read_file(path: &str, offset: u64, output: &mut [u8]) -> Result<usize, u64> {
 }
 
 fn read_directory(path: &str, index: usize, name: &mut [u8]) -> Result<usize, u64> {
-    if path.is_empty() || path.len() > 256 || name.is_empty() || name.len() > 128 {
+    if path.is_empty() || path.len() > 256 || name.is_empty() || name.len() > 255 {
         return Err((-22_i64) as u64);
     }
     let result = syscall5(
@@ -121,7 +121,7 @@ fn list_directory(path: &str) {
     print("JENIS       UKURAN       NAMA\r\n");
     let mut index = 0_usize;
     let mut shown = 0_usize;
-    let mut name = [0_u8; 128];
+    let mut name = [0_u8; 255];
     loop {
         let count = match read_directory(path, index, &mut name) {
             Ok(value) => value,
