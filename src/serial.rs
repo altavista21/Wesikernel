@@ -74,6 +74,7 @@ pub fn initialize() -> bool {
 
 /// Writes a string to COM1. Returns false if the UART is unavailable.
 pub fn write_str(message: &str) -> bool {
+    crate::display::write_str(message);
     if !INITIALIZED.load(Ordering::Acquire) {
         return false;
     }
