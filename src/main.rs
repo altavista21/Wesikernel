@@ -2112,26 +2112,72 @@ fn run_sawitos_shell() -> ! {
     const STACK_TOP: u64 = 0x0080_0000;
     let mut address_space = match vmm::create_address_space() {
         Ok(value) => value,
-        Err(error) => { let _ = writeln!(serial::SerialWriter, "ERROR: SawitOS address space: {:?}", error); halt_forever(); }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: SawitOS address space: {:?}",
+                error
+            );
+            halt_forever();
+        }
     };
     let loaded = match unsafe { user_elf::load(SAWITOS_SHELL_ELF, &address_space) } {
         Ok(value) => value,
-        Err(error) => { let _ = writeln!(serial::SerialWriter, "ERROR: SawitOS shell ELF load: {:?}", error); halt_forever(); }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: SawitOS shell ELF load: {:?}",
+                error
+            );
+            halt_forever();
+        }
     };
     let stack_frame = allocate_ring3_test_frame("SawitOS shell stack");
-    if let Err(error) = unsafe { address_space.map_page(STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA) } {
-        let _ = writeln!(serial::SerialWriter, "ERROR: SawitOS shell stack mapping: {:?}", error); halt_forever();
+    if let Err(error) =
+        unsafe { address_space.map_page(STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA) }
+    {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: SawitOS shell stack mapping: {:?}",
+            error
+        );
+        halt_forever();
     }
-    let task = match unsafe { scheduler::spawn_user_in_address_space(loaded.entry, STACK_TOP, &address_space) } {
+    let task = match unsafe {
+        scheduler::spawn_user_in_address_space(loaded.entry, STACK_TOP, &address_space)
+    } {
         Ok(value) => value,
-        Err(error) => { let _ = writeln!(serial::SerialWriter, "ERROR: SawitOS shell task creation: {:?}", error); halt_forever(); }
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: SawitOS shell task creation: {:?}",
+                error
+            );
+            halt_forever();
+        }
     };
     let _ = serial::write_line("[OK] SawitOS shell: Ring 3 process launched; COM1 console ready");
-    if let Err(error) = scheduler::run() { let _ = writeln!(serial::SerialWriter, "ERROR: SawitOS shell scheduler: {:?}", error); halt_forever(); }
-    if scheduler::reap_finished(task).is_err() { let _ = serial::write_line("ERROR: SawitOS shell task reaping failed"); halt_forever(); }
-    if unsafe { user_elf::unload(SAWITOS_SHELL_ELF, &address_space, loaded) }.is_err() { let _ = serial::write_line("ERROR: SawitOS shell ELF cleanup failed"); halt_forever(); }
+    if let Err(error) = scheduler::run() {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: SawitOS shell scheduler: {:?}",
+            error
+        );
+        halt_forever();
+    }
+    if scheduler::reap_finished(task).is_err() {
+        let _ = serial::write_line("ERROR: SawitOS shell task reaping failed");
+        halt_forever();
+    }
+    if unsafe { user_elf::unload(SAWITOS_SHELL_ELF, &address_space, loaded) }.is_err() {
+        let _ = serial::write_line("ERROR: SawitOS shell ELF cleanup failed");
+        halt_forever();
+    }
     unmap_ring3_test_page(&address_space, STACK_PAGE, stack_frame);
-    if unsafe { address_space.destroy() }.is_err() || pmm::free_frame(stack_frame).is_err() { let _ = serial::write_line("ERROR: SawitOS shell memory cleanup failed"); halt_forever(); }
+    if unsafe { address_space.destroy() }.is_err() || pmm::free_frame(stack_frame).is_err() {
+        let _ = serial::write_line("ERROR: SawitOS shell memory cleanup failed");
+        halt_forever();
+    }
     halt_forever()
 }
 
