@@ -2434,10 +2434,12 @@ pub fn map_dma_page_after_quiesce(
     Ok(())
 }
 
-/// Grants one explicitly owned, pinned page to an active PCI requester domain.
-/// The IOVA must be new and the caller must not expose it to the device until
-/// this function returns after the IOTLB completion fence.
-pub fn map_dma_page_for_requester(
+/// Maps one explicitly owned, pinned page into an active PCI requester domain.
+/// The caller must stop the specific device engine/queue that will use this IOVA
+/// and must not expose the new IOVA until this function returns after its IOTLB
+/// completion fence. Independent queues belonging to the same PCI requester may
+/// remain active; the IOMMU domain is shared by the PCI function.
+pub(crate) fn map_dma_page_for_requester(
     requester: crate::pci::PciAddress,
     io_virtual_address: u64,
     physical_address: u64,
