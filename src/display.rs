@@ -79,6 +79,9 @@ static ACTIVE_APP: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static FILE_MANAGER_PATH_LEN: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_PAGE_OFFSET: AtomicU64 = AtomicU64::new(0);
+static FILE_MANAGER_SELECTED: [AtomicU8; 255] = [const { AtomicU8::new(0) }; 255];
+static FILE_MANAGER_SELECTED_LEN: AtomicU64 = AtomicU64::new(0);
+static FILE_MANAGER_DELETE_ARMED: AtomicU64 = AtomicU64::new(0);
 static POINTER_X: AtomicU64 = AtomicU64::new(20);
 static POINTER_Y: AtomicU64 = AtomicU64::new(80);
 static POINTER_DRAWN: AtomicU64 = AtomicU64::new(0);
@@ -314,7 +317,7 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     draw_text(x + 64, y + 42, path_text, 0x001a303d);
     fill_rect(x + 8, y + 54, window_width - 16, 1, 0x00c8d2d5);
     fill_rect(x + 8, y + 58, window_width - 16, 14, 0x00e2e9eb);
-    draw_text(x + 14, y + 62, "UP  PREV  NEXT  BARU", 0x00223640);
+    draw_text(x + 14, y + 62, "UP PREV NEXT BARU HAPUS", 0x00223640);
 
     let mut index = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire) as usize;
     let mut row = 0_usize;
@@ -356,7 +359,9 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
             Err(_) => ("----", 0x00805050),
         };
         let row_y = y + 78 + row as u64 * 14;
-        if row % 2 == 0 {
+        if file_manager_selection_matches(&name[..count]) {
+            fill_rect(x + 8, row_y - 2, window_width - 16, 13, 0x00c8dce2);
+        } else if row % 2 == 0 {
             fill_rect(x + 8, row_y - 2, window_width - 16, 13, 0x00edf1f2);
         }
         draw_text(x + 14, row_y, kind, color);
@@ -372,6 +377,51 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
         "KLIK FOLDER / FILE UNTUK MEMBUKA",
         0x00556870,
     );
+}
+
+fn set_file_manager_selection(name: &[u8]) {
+    if name.is_empty() || name.len() > 255 {
+        return;
+    }
+    for (index, byte) in name.iter().copied().enumerate() {
+        FILE_MANAGER_SELECTED[index].store(byte, Ordering::Relaxed);
+    }
+    FILE_MANAGER_SELECTED_LEN.store(name.len() as u64, Ordering::Release);
+    FILE_MANAGER_DELETE_ARMED.store(0, Ordering::Release);
+}
+
+fn file_manager_selection_matches(name: &[u8]) -> bool {
+    let length = FILE_MANAGER_SELECTED_LEN.load(Ordering::Acquire) as usize;
+    if length != name.len() || length == 0 {
+        return false;
+    }
+    name.iter().enumerate().all(|(index, byte)| {
+        FILE_MANAGER_SELECTED[index].load(Ordering::Relaxed) == *byte
+    })
+}
+
+fn file_manager_selected_path(output: &mut [u8; 256]) -> Option<usize> {
+    let mut parent = [0_u8; 256];
+    let parent_len = get_file_manager_path(&mut parent);
+    let name_len = FILE_MANAGER_SELECTED_LEN.load(Ordering::Acquire) as usize;
+    if parent_len == 0 || name_len == 0 || name_len > 255 {
+        return None;
+    }
+    let separator = usize::from(parent[parent_len - 1] != b'/');
+    let length = parent_len + separator + name_len;
+    if length > output.len() {
+        return None;
+    }
+    output[..parent_len].copy_from_slice(&parent[..parent_len]);
+    let mut cursor = parent_len;
+    if separator != 0 {
+        output[cursor] = b'/';
+        cursor += 1;
+    }
+    for index in 0..name_len {
+        output[cursor + index] = FILE_MANAGER_SELECTED[index].load(Ordering::Relaxed);
+    }
+    Some(length)
 }
 
 fn create_file_manager_directory() -> bool {
@@ -470,6 +520,16 @@ fn file_manager_click(
         } else if pointer_x < window_x + 170 {
             let _ = create_file_manager_directory();
             draw_desktop();
+        } else if pointer_x < window_x + 245 {
+            if FILE_MANAGER_DELETE_ARMED.swap(1, Ordering::AcqRel) != 0 {
+                let mut selected = [0_u8; 256];
+                if let Some(length) = file_manager_selected_path(&mut selected) {
+                    let _ = crate::vfs::remove(&selected[..length]);
+                }
+                FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
+                FILE_MANAGER_DELETE_ARMED.store(0, Ordering::Release);
+            }
+            draw_desktop();
         }
         return true;
     }
@@ -498,10 +558,16 @@ fn file_manager_click(
         cursor += 1;
     }
     child[cursor..cursor + count].copy_from_slice(&name[..count]);
+    if !file_manager_selection_matches(&name[..count]) {
+        set_file_manager_selection(&name[..count]);
+        draw_desktop();
+        return true;
+    }
     match crate::vfs::stat(&child[..child_length]) {
         Ok(metadata) if metadata.node_type == crate::vfs::NodeType::Directory => {
             set_file_manager_path(&child[..child_length]);
             FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
+            FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
             draw_desktop();
         }
         Ok(_) => {
