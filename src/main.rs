@@ -18,6 +18,7 @@ pub mod gdt;
 pub mod gpt;
 mod hhdm;
 pub mod http;
+pub mod kidang;
 pub mod idt;
 mod ioapic;
 pub mod ipc;
