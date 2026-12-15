@@ -226,6 +226,9 @@ fn draw_desktop() {
     {
         draw_window();
     }
+    if POINTER_DRAWN.load(Ordering::Acquire) != 0 {
+        toggle_pointer(POINTER_X.load(Ordering::Relaxed), POINTER_Y.load(Ordering::Relaxed));
+    }
 }
 
 fn draw_text(x: u64, y: u64, text: &str, color: u32) {
@@ -276,6 +279,8 @@ fn draw_window() {
         _ => draw_text(x + 14, y + 62, "Terminal administrasi SawitOS.", 0x001a303d),
     }
     draw_text(x + 14, y + 82, "Gunakan keyboard untuk mengisi dan mengedit.", 0x001a303d);
+    CURSOR_X.store(x + 14, Ordering::Release);
+    CURSOR_Y.store(y + 108, Ordering::Release);
 }
 
 fn toggle_pointer(x: u64, y: u64) {
