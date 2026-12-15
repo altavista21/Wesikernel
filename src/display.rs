@@ -14,8 +14,9 @@ const FRAMEBUFFER_REQUEST_ID: [u64; 4] = [
 ];
 const RGB_MEMORY_MODEL: u8 = 1;
 const MAX_FRAMEBUFFER_BYTES: u64 = 64 * 1024 * 1024;
-const BAR_HEIGHT: u64 = 34;
-const TASKBAR_HEIGHT: u64 = 48;
+const TOP_PANEL_HEIGHT: u64 = 30;
+const TASKBAR_HEIGHT: u64 = 44;
+const MENU_OPEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 #[repr(C)]
 struct FramebufferRequest {
@@ -67,8 +68,8 @@ static PITCH: AtomicU64 = AtomicU64::new(0);
 static CURSOR_X: AtomicU64 = AtomicU64::new(16);
 static CURSOR_Y: AtomicU64 = AtomicU64::new(52);
 static ESCAPE_STATE: AtomicU64 = AtomicU64::new(0);
-static WINDOW_X: AtomicU64 = AtomicU64::new(72);
-static WINDOW_Y: AtomicU64 = AtomicU64::new(180);
+static WINDOW_X: AtomicU64 = AtomicU64::new(56);
+static WINDOW_Y: AtomicU64 = AtomicU64::new(72);
 static WINDOW_OPEN: AtomicU64 = AtomicU64::new(0);
 static WINDOW_MINIMIZED: AtomicU64 = AtomicU64::new(0);
 static WINDOW_DRAGGING: AtomicU64 = AtomicU64::new(0);
@@ -190,59 +191,111 @@ pub fn write_str(message: &str) {
 fn draw_desktop() {
     let width = WIDTH.load(Ordering::Relaxed);
     let height = HEIGHT.load(Ordering::Relaxed);
-    fill_rect(0, 0, width, height, 0x002b5266);
-    fill_rect(0, 0, width, BAR_HEIGHT, 0x001a303d);
-    fill_rect(
-        0,
-        height - TASKBAR_HEIGHT,
-        width,
-        TASKBAR_HEIGHT,
-        0x0015222c,
-    );
-    fill_rect(14, 46, width - 28, height - TASKBAR_HEIGHT - 58, 0x00f4f6f8);
-    fill_rect(20, 52, width - 40, 2, 0x00d6dee3);
+
+    // Calm two-tone workspace with restrained highlights.
+    fill_rect(0, 0, width, height, 0x002d5360);
+    fill_rect(0, TOP_PANEL_HEIGHT, width, height.saturating_sub(TOP_PANEL_HEIGHT + TASKBAR_HEIGHT), 0x00365f6b);
+    fill_rect(0, 0, width, TOP_PANEL_HEIGHT, 0x001b2b34);
+    fill_rect(0, height.saturating_sub(TASKBAR_HEIGHT), width, TASKBAR_HEIGHT, 0x001b2b34);
+    fill_rect(0, TOP_PANEL_HEIGHT, width, 1, 0x005b8790);
+    fill_rect(0, height.saturating_sub(TASKBAR_HEIGHT + 1), width, 1, 0x005b8790);
+
+    // Top panel: system menu, workspace name, and a quiet status indicator.
+    fill_rect(8, 5, 82, 20, 0x003b6572);
+    draw_text(17, 12, "SAWITOS", 0x00ffffff);
+    draw_text(112, 12, "DESKTOP", 0x00dce8e9);
+    draw_text(width.saturating_sub(82), 12, "SISTEM", 0x00dce8e9);
 
     let colors = [0x003b82a0, 0x006a8f62, 0x008b735b, 0x006d7390];
     let labels = ["TERMINAL", "SURAT", "NOTULEN", "DATA CSV"];
     for index in 0..4 {
         let (x, tile_y, tile_size) = tile_bounds(index as u64);
         let color = colors[index];
+        // Soft tile shadow and simple document-style glyph.
+        fill_rect(x + 2, tile_y + 3, tile_size, tile_size, 0x00213f49);
         fill_rect(x, tile_y, tile_size, tile_size, color);
-        fill_rect(
-            x + 10,
-            tile_y + 10,
-            tile_size - 20,
-            tile_size - 20,
-            0x00ffffff,
-        );
-        fill_rect(x + 16, tile_y + 18, tile_size - 32, 4, color);
-        fill_rect(x + 16, tile_y + 27, tile_size - 36, 4, color);
-        fill_rect(x + 16, tile_y + 36, tile_size - 34, 4, color);
-        draw_text(x.saturating_sub(2), tile_y + tile_size + 6, labels[index], 0x00ffffff);
+        fill_rect(x + 9, tile_y + 8, tile_size - 18, tile_size - 16, 0x00f4f6f8);
+        fill_rect(x + 15, tile_y + 17, tile_size - 30, 3, color);
+        fill_rect(x + 15, tile_y + 25, tile_size - 34, 3, color);
+        fill_rect(x + 15, tile_y + 33, tile_size - 32, 3, color);
+        draw_text(x.saturating_sub(3), tile_y + tile_size + 8, labels[index], 0x00ffffff);
     }
-    fill_rect(20, height - 34, 26, 22, 0x003b82a0);
-    draw_text(58, height - 29, "SAWITOS", 0x00ffffff);
-    fill_rect(148, height - 29, 120, 12, 0x00374b58);
-    draw_text(154, height - 29, "APLIKASI", 0x00ffffff);
+
+    // Bottom panel with application menu, active task, and system state.
+    fill_rect(10, height.saturating_sub(36), 92, 27, 0x003b6572);
+    draw_text(21, height.saturating_sub(27), "MENU", 0x00ffffff);
+    if WINDOW_OPEN.load(Ordering::Acquire) != 0 {
+        fill_rect(116, height.saturating_sub(36), 142, 27, 0x00304752);
+        draw_text(126, height.saturating_sub(27), active_app_title(), 0x00ffffff);
+    }
+    draw_text(width.saturating_sub(76), height.saturating_sub(27), "SIAP", 0x00b9d7c5);
+
     CURSOR_X.store(16, Ordering::Release);
-    CURSOR_Y.store(52, Ordering::Release);
+    CURSOR_Y.store(TOP_PANEL_HEIGHT + 18, Ordering::Release);
     if WINDOW_OPEN.load(Ordering::Acquire) != 0
         && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0
     {
         draw_window();
+    }
+    if MENU_OPEN.load(Ordering::Acquire) != 0 {
+        draw_application_menu();
     }
     if POINTER_DRAWN.load(Ordering::Acquire) != 0 {
         toggle_pointer(POINTER_X.load(Ordering::Relaxed), POINTER_Y.load(Ordering::Relaxed));
     }
 }
 
+fn active_app_title() -> &'static str {
+    match ACTIVE_APP.load(Ordering::Acquire) {
+        1 => "SURAT",
+        2 => "NOTULEN",
+        3 => "DATA CSV",
+        _ => "TERMINAL",
+    }
+}
+
+fn draw_application_menu() {
+    let width = WIDTH.load(Ordering::Acquire);
+    let height = HEIGHT.load(Ordering::Acquire);
+    let compact = height < 360;
+    let row_height = if compact { 30 } else { 36 };
+    let menu_width = width.min(224);
+    let menu_height = row_height * 4 + 42;
+    let x = 8;
+    let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
+    fill_rect(x + 3, y + 3, menu_width, menu_height, 0x0015232b);
+    fill_rect(x, y, menu_width, menu_height, 0x00e9eff0);
+    fill_rect(x, y, menu_width, 30, 0x002b4651);
+    draw_text(x + 12, y + 11, "APLIKASI", 0x00ffffff);
+    let labels = ["TERMINAL", "SURAT RESMI", "NOTULEN RAPAT", "DATA CSV"];
+    for (index, label) in labels.iter().enumerate() {
+        let row_y = y + 34 + index as u64 * row_height;
+        if index % 2 == 0 {
+            fill_rect(x + 4, row_y - 4, menu_width - 8, row_height, 0x00f5f7f7);
+        }
+        draw_text(x + 14, row_y + 4, label, 0x00223640);
+    }
+}
+
+fn menu_bounds() -> (u64, u64, u64, u64, u64) {
+    let height = HEIGHT.load(Ordering::Acquire);
+    let compact = height < 360;
+    let row_height = if compact { 30 } else { 36 };
+    let menu_height = row_height * 4 + 42;
+    let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
+    (8, y, WIDTH.load(Ordering::Acquire).min(224), menu_height, row_height)
+}
+
 fn tile_bounds(index: u64) -> (u64, u64, u64) {
     let compact = WIDTH.load(Ordering::Acquire) < 480;
-    let size = if compact { 56 } else { 68 };
-    let spacing = if compact { 74 } else { 104 };
-    let start = if compact { 14 } else { 28 };
-    let y = if HEIGHT.load(Ordering::Acquire) < 320 { 76 } else { 88 };
-    (start + index * spacing, y, size)
+    let size = if compact { 48 } else { 60 };
+    let column_gap = if compact { 86 } else { 112 };
+    let row_gap = if compact { 92 } else { 108 };
+    let start_x = if compact { 18 } else { 32 };
+    let start_y = if HEIGHT.load(Ordering::Acquire) < 360 { 54 } else { 68 };
+    let column = index % 2;
+    let row = index / 2;
+    (start_x + column * column_gap, start_y + row * row_gap, size)
 }
 
 fn draw_text(x: u64, y: u64, text: &str, color: u32) {
@@ -373,6 +426,22 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         return;
     }
 
+    if MENU_OPEN.load(Ordering::Acquire) != 0 {
+        let (mx, my, mw, mh, row_height) = menu_bounds();
+        if x >= mx && x < mx + mw && y >= my && y < my + mh {
+            let row = y.saturating_sub(my + 34) / row_height;
+            MENU_OPEN.store(0, Ordering::Release);
+            if row < 4 {
+                launch_app(row as u8);
+            } else {
+                draw_desktop();
+            }
+            return;
+        }
+        MENU_OPEN.store(0, Ordering::Release);
+        draw_desktop();
+    }
+
     if WINDOW_OPEN.load(Ordering::Acquire) != 0
         && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0
     {
@@ -404,26 +473,26 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         if x >= tile_x
             && x < tile_x + tile_size
             && y >= tile_y
-            && y < tile_y + tile_size + 18
+            && y < tile_y + tile_size + 22
         {
             launch_app(index as u8);
             return;
         }
     }
-    if y >= height.saturating_sub(TASKBAR_HEIGHT) && x < 280 {
-        let app = if x < 48 {
-            0
-        } else {
-            ACTIVE_APP.load(Ordering::Acquire)
-        };
+    if y >= height.saturating_sub(TASKBAR_HEIGHT) && x < 108 {
+        MENU_OPEN.store(1, Ordering::Release);
+        draw_desktop();
+        return;
+    }
+    if y >= height.saturating_sub(TASKBAR_HEIGHT) && x >= 112 && x < 270 {
         WINDOW_OPEN.store(1, Ordering::Release);
         WINDOW_MINIMIZED.store(0, Ordering::Release);
-        ACTIVE_APP.store(app, Ordering::Release);
         draw_desktop();
     }
 }
 
 fn launch_app(app: u8) {
+    MENU_OPEN.store(0, Ordering::Release);
     ACTIVE_APP.store(u64::from(app), Ordering::Release);
     WINDOW_OPEN.store(1, Ordering::Release);
     WINDOW_MINIMIZED.store(0, Ordering::Release);
