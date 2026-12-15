@@ -912,7 +912,7 @@ fn submit_kidang_address() -> bool {
     for (index, byte) in command[8..8 + length].iter_mut().enumerate() {
         *byte = KIDANG_INPUT[index].load(Ordering::Relaxed);
     }
-    command[8 + length] = b'\\n';
+    command[8 + length] = b'\n';
     if !crate::keyboard::queue_text(&command[..9 + length]) {
         return false;
     }
@@ -926,7 +926,7 @@ pub fn kidang_key(byte: u8) -> bool {
     if KIDANG_INPUT_FOCUSED.load(Ordering::Acquire) == 0 {
         return false;
     }
-    if byte == b'\\n' || byte == b'\\r' {
+    if byte == b'\n' || byte == b'\\r' {
         let _ = submit_kidang_address();
         return true;
     }
