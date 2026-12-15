@@ -119,8 +119,14 @@ fn move_path(source: &str, destination: &str) -> Result<(), u64> {
     if source.is_empty() || destination.is_empty() || source.len() > 256 || destination.len() > 256 {
         return Err((-22_i64) as u64);
     }
-    let result = syscall5(SYS_FS_RENAME, source.as_ptr() as u64, source.len() as u64,
-        destination.as_ptr() as u64, destination.len() as u64, destination.len() as u64);
+    let result = syscall5(
+        SYS_FS_RENAME,
+        source.as_ptr() as u64,
+        source.len() as u64,
+        0,
+        destination.as_ptr() as u64,
+        destination.len() as u64,
+    );
     if (result as i64) < 0 { Err(result) } else { Ok(()) }
 }
 
