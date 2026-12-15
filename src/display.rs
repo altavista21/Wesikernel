@@ -326,7 +326,7 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     if row == 0 {
         draw_text(x + 14, y + 82, "FOLDER KOSONG", 0x00556870);
     }
-    draw_text(x + 12, y + window_height - 18, "KLIK FOLDER UNTUK MEMBUKA", 0x00556870);
+    draw_text(x + 12, y + window_height - 18, "KLIK FOLDER / FILE UNTUK MEMBUKA", 0x00556870);
 }
 
 fn file_manager_click(pointer_x: u64, pointer_y: u64, window_x: u64, window_y: u64, window_width: u64, window_height: u64) -> bool {
@@ -341,23 +341,36 @@ fn file_manager_click(pointer_x: u64, pointer_y: u64, window_x: u64, window_y: u
         Ok(value) => value,
         Err(_) => return true,
     };
+
     if pointer_y < window_y + 76 {
         if pointer_x < window_x + 42 {
             if path_text.len() > 6 {
-            let mut parent_length = path_text.len();
-            while parent_length > 6 && path_text.as_bytes()[parent_length - 1] != b'/' {
-                parent_length -= 1;
+                let mut parent_length = path_text.len();
+                while parent_length > 6 && path_text.as_bytes()[parent_length - 1] != b'/' {
+                    parent_length -= 1;
+                }
+                if parent_length > 6 {
+                    parent_length -= 1;
+                }
+                set_file_manager_path(&path[..parent_length]);
+                FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
+                draw_desktop();
             }
-            if parent_length > 6 {
-                parent_length -= 1;
-            }
-            set_file_manager_path(&path[..parent_length]);
+        } else if pointer_x < window_x + 84 {
+            let current = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire);
+            FILE_MANAGER_PAGE_OFFSET.store(current.saturating_sub(8), Ordering::Release);
+            draw_desktop();
+        } else if pointer_x < window_x + 132 {
+            FILE_MANAGER_PAGE_OFFSET.fetch_add(8, Ordering::AcqRel);
             draw_desktop();
         }
         return true;
     }
+
+    let row = pointer_y.saturating_sub(window_y + 78) / 14;
+    let index = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire) as usize + row as usize;
     let mut name = [0_u8; 255];
-    let count = match crate::vfs::read_dir(path_text.as_bytes(), FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire) as usize + row as usize, &mut name) {
+    let count = match crate::vfs::read_dir(path_text.as_bytes(), index, &mut name) {
         Ok(value) if value != 0 => value,
         _ => return true,
     };
