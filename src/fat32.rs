@@ -1131,7 +1131,9 @@ fn directory_is_empty(device: u32, geometry: &Geometry, first_cluster: u32) -> R
 }
 
 fn create_directory(volume: &Fat32Volume, device: u32, geometry: &Geometry, path: &[u8]) -> Result<(), VfsError> {
+    if path.is_empty() || resolve_path(device, geometry, path).is_ok() { return Err(VfsError::PermissionDenied); }
     create_file(volume, device, geometry, path)?;
+    let _guard = WriteGuard::acquire(&volume.write_lock);
     let (parent, _) = parent_directory(device, geometry, path).map_err(map_error)?;
     let entry = resolve_path(device, geometry, path).map_err(map_error)?;
     let cluster = allocate_cluster(device, geometry).map_err(map_error)?;
@@ -1170,6 +1172,7 @@ fn vfs_mkdir(context: usize, path: &[u8]) -> Result<(), VfsError> {
 fn vfs_remove(context: usize, path: &[u8]) -> Result<(), VfsError> {
     let volume = volume_from_context(context).map_err(map_error)?;
     let (device, geometry) = volume.geometry().map_err(map_error)?;
+    if path.is_empty() { return Err(VfsError::PermissionDenied); }
     if block::info(device as usize).map_err(|_| VfsError::Io)?.read_only {
         return Err(VfsError::PermissionDenied);
     }
@@ -1188,7 +1191,7 @@ fn vfs_rename(context: usize, source: &[u8], destination: &[u8]) -> Result<(), V
     if block::info(device as usize).map_err(|_| VfsError::Io)?.read_only {
         return Err(VfsError::PermissionDenied);
     }
-    if source == destination || destination.starts_with(source) && destination.get(source.len()) == Some(&b'/') {
+    if source.is_empty() || destination.is_empty() || source == destination || destination.starts_with(source) && destination.get(source.len()) == Some(&b'/') {
         return Err(VfsError::InvalidPath);
     }
     let source_entry = resolve_path(device, &geometry, source).map_err(map_error)?;
@@ -1198,6 +1201,8 @@ fn vfs_rename(context: usize, source: &[u8], destination: &[u8]) -> Result<(), V
         return Err(VfsError::PermissionDenied);
     }
     create_file(volume, device, &geometry, destination)?;
+    let _guard = WriteGuard::acquire(&volume.write_lock);
+    let source_entry = resolve_path(device, &geometry, source).map_err(map_error)?;
     let destination_entry = resolve_path(device, &geometry, destination).map_err(map_error)?;
     update_directory_entry(device, destination_entry, source_entry.first_cluster, source_entry.size).map_err(map_error)?;
     update_entry_attributes(device, destination_entry, source_entry.attributes)?;
