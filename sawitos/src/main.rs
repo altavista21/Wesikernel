@@ -17,8 +17,8 @@ const SYS_FS_MKDIR: u64 = 19;
 const SYS_FS_REMOVE: u64 = 20;
 const SYS_FS_RENAME: u64 = 21;
 const EAGAIN: u64 = (-11_i64) as u64;
-const LINE_CAPACITY: usize = 128;
-const MAX_DOCUMENT_BYTES: usize = 4096;
+const LINE_CAPACITY: usize = 512;
+const MAX_DOCUMENT_BYTES: usize = 16 * 1024;
 
 static DATA: [u8; 8] = [0; 8];
 
@@ -282,7 +282,7 @@ fn edit_document(path: &str) {
         print("Format: edit /fat32/NAMA.TXT\r\n");
         return;
     }
-    print("Editor teks sederhana. Akhiri dengan satu titik (.) pada baris sendiri.\r\n");
+    print("Editor teks 16 KiB. Maksimum 512 byte per baris. Akhiri dengan titik (.) pada baris sendiri.\r\n");
     let mut content = [0_u8; MAX_DOCUMENT_BYTES];
     let mut content_length = 0_usize;
     let mut line = [0_u8; LINE_CAPACITY];
@@ -312,7 +312,7 @@ fn edit_document(path: &str) {
             break;
         }
         if content_length + line_length + 1 > content.len() {
-            print("Batas dokumen 4096 byte tercapai. Menyimpan isi yang sudah masuk.\r\n");
+            print("Batas dokumen 16384 byte tercapai. Menyimpan isi yang sudah masuk.\r\n");
             break;
         }
         content[content_length..content_length + line_length].copy_from_slice(&line[..line_length]);
@@ -644,7 +644,7 @@ fn execute(line: &str) -> bool {
     let mut words = input.split_ascii_whitespace();
     match words.next().unwrap_or("") {
         "help" => print(
-            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 4096 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  browser PATH      Baca halaman HTML lokal\r\n  files PATH        Jelajahi folder dan file\r\n  mkdir PATH        Buat folder\r\n  rm PATH           Hapus file/folder kosong\r\n  mv SRC DEST       Pindahkan atau ubah nama\r\n  ren SRC DEST      Ubah nama atau pindahkan\r\n  exit              Keluar\r\n",
+            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 16384 byte, 512 byte/baris)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  browser PATH      Baca halaman HTML lokal\r\n  files PATH        Jelajahi folder dan file\r\n  mkdir PATH        Buat folder\r\n  rm PATH           Hapus file/folder kosong\r\n  mv SRC DEST       Pindahkan atau ubah nama\r\n  ren SRC DEST      Ubah nama atau pindahkan\r\n  exit              Keluar\r\n",
         ),
         "about" => {
             print("SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n")
