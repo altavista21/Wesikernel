@@ -638,6 +638,15 @@ fn encode_nonpresent_context_high(domain_id: u16, address_width: u8) -> Result<u
     Ok((u64::from(domain_id) << 8) | u64::from(address_width))
 }
 
+/// PCI Bus Master Enable must remain clear while a new DMA translation is
+/// installed. The device-specific engine is quiesced by its caller; this
+/// independent config-space read prevents accidental live-domain remapping.
+fn requester_bus_mastering_disabled(requester: crate::pci::PciAddress) -> Result<bool, VtdError> {
+    let command = crate::pci::read_config(requester, 0x04)
+        .ok_or(VtdError::DmaDomainUnavailable)? as u16;
+    Ok(command & (1 << 2) == 0)
+}
+
 fn requester_key(requester: PciRequesterId) -> Result<u64, VtdError> {
     if requester.segment != 0 || requester.device >= 32 || requester.function >= 8 {
         return Err(VtdError::InvalidRequester);
@@ -2450,6 +2459,7 @@ pub fn map_dma_page_for_requester(
         || physical_address == 0
         || physical_address & PAGE_MASK != 0
         || (!readable && !writable)
+        || !requester_bus_mastering_disabled(requester)?
     {
         return Err(VtdError::DmaDomainUnavailable);
     }
@@ -2476,6 +2486,7 @@ pub fn map_dma_page_for_requester(
     let _guard = DmaMappingGuard::acquire();
     if !VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire)
         || !VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire)
+        || !requester_bus_mastering_disabled(requester)?
     {
         return Err(VtdError::DmaDomainUnavailable);
     }
