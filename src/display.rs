@@ -319,7 +319,7 @@ pub fn mouse_byte(byte: u8) {
             return;
         }
         let dx = MOUSE_PACKET[1].load(Ordering::Relaxed) as i8;
-        let dy = -(MOUSE_PACKET[2].load(Ordering::Relaxed) as i8);
+        let dy = (MOUSE_PACKET[2].load(Ordering::Relaxed) as i8).wrapping_neg();
         mouse_event(dx, dy, flags & 0x07);
     }
 }
@@ -345,8 +345,10 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
 
     let previous = LAST_BUTTONS.swap(u64::from(buttons), Ordering::AcqRel) as u8;
     if WINDOW_DRAGGING.load(Ordering::Acquire) != 0 && buttons & 1 != 0 {
-        WINDOW_X.store(x.saturating_sub(DRAG_OFFSET_X.load(Ordering::Relaxed)), Ordering::Release);
-        WINDOW_Y.store(y.saturating_sub(DRAG_OFFSET_Y.load(Ordering::Relaxed)), Ordering::Release);
+        let window_x = x.saturating_sub(DRAG_OFFSET_X.load(Ordering::Relaxed));
+        let window_y = y.saturating_sub(DRAG_OFFSET_Y.load(Ordering::Relaxed));
+        WINDOW_X.store(window_x, Ordering::Release);
+        WINDOW_Y.store(window_y, Ordering::Release);
         draw_desktop();
         return;
     }
@@ -357,7 +359,9 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         return;
     }
 
-    if WINDOW_OPEN.load(Ordering::Acquire) != 0 && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0 {
+    if WINDOW_OPEN.load(Ordering::Acquire) != 0
+        && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0
+    {
         let wx = WINDOW_X.load(Ordering::Acquire);
         let wy = WINDOW_Y.load(Ordering::Acquire);
         let ww = width.saturating_sub(48).min(420).max(260);
@@ -390,7 +394,11 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         }
     }
     if y >= height.saturating_sub(TASKBAR_HEIGHT) && x < 280 {
-        let app = if x < 48 { 0 } else { ACTIVE_APP.load(Ordering::Acquire) };
+        let app = if x < 48 {
+            0
+        } else {
+            ACTIVE_APP.load(Ordering::Acquire)
+        };
         WINDOW_OPEN.store(1, Ordering::Release);
         WINDOW_MINIMIZED.store(0, Ordering::Release);
         ACTIVE_APP.store(app, Ordering::Release);
@@ -425,7 +433,12 @@ fn terminal_bounds() -> (u64, u64, u64, u64) {
         let window_height = height.saturating_sub(120).min(220).max(160);
         (x + 14, y + 108, x + window_width - 12, y + window_height - 10)
     } else {
-        (16, 52, width.saturating_sub(12), height.saturating_sub(TASKBAR_HEIGHT + 4))
+        (
+            16,
+            52,
+            width.saturating_sub(12),
+            height.saturating_sub(TASKBAR_HEIGHT + 4),
+        )
     }
 }
 
