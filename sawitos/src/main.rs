@@ -15,14 +15,7 @@ const LINE_CAPACITY: usize = 128;
 static DATA: [u8; 8] = [0; 8];
 
 #[inline]
-fn syscall5(
-    number: u64,
-    first: u64,
-    second: u64,
-    third: u64,
-    fourth: u64,
-    fifth: u64,
-) -> u64 {
+fn syscall5(number: u64, first: u64, second: u64, third: u64, fourth: u64, fifth: u64) -> u64 {
     let result: u64;
     // SAFETY: The kernel validates every user pointer and transfer bound.
     unsafe {
@@ -94,11 +87,7 @@ struct Console;
 impl Write for Console {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         for chunk in text.as_bytes().chunks(256) {
-            let written = syscall(
-                SYS_CONSOLE_WRITE,
-                chunk.as_ptr() as u64,
-                chunk.len() as u64,
-            );
+            let written = syscall(SYS_CONSOLE_WRITE, chunk.as_ptr() as u64, chunk.len() as u64);
             if written != chunk.len() as u64 {
                 return Err(fmt::Error);
             }
