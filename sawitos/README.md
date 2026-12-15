@@ -71,3 +71,16 @@ Skrip smoke test mencakup operasi filesystem Ring 3, nama panjang ASCII, pertumb
 - Mouse memakai pengendali PS/2 dan dipoll saat shell menunggu input.
 - QEMU belum menggantikan validasi pada hardware fisik.
 - ISO saat ini adalah ISO boot Wesikernel dengan shell SawitOS tertanam, bukan installer mandiri SawitOS.
+
+
+### Pengelolaan file dan folder
+
+SawitOS menyediakan perintah filesystem berikut pada terminal:
+
+- `files /fat32` untuk melihat isi folder.
+- `mkdir /fat32/Nama Folder` untuk membuat folder.
+- `rm /fat32/FILE.TXT` untuk menghapus file atau folder kosong. Folder berisi data ditolak.
+- `mv /fat32/lama.txt /fat32/folder/baru.txt` untuk mengganti nama atau memindahkan file maupun folder pada volume FAT32 yang sama.
+- `ren` merupakan alias `mv`.
+
+Nama tujuan tidak boleh sudah digunakan. Root volume tidak dapat dihapus. Operasi rename/move mempertahankan cluster data dan memperbarui parent entry untuk direktori.

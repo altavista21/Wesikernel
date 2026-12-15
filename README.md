@@ -281,3 +281,16 @@ SawitOS dibangun di atas Wesikernel. Dokumentasi teknis kernel dipisahkan dari p
 
 **SawitOS**  
 *Lingkungan administrasi ringan yang sedang dibangun, lapis demi lapis.*
+
+
+### Pengelolaan file dan folder
+
+SawitOS menyediakan perintah filesystem berikut pada terminal:
+
+- `files /fat32` untuk melihat isi folder.
+- `mkdir /fat32/Nama Folder` untuk membuat folder.
+- `rm /fat32/FILE.TXT` untuk menghapus file atau folder kosong. Folder berisi data ditolak.
+- `mv /fat32/lama.txt /fat32/folder/baru.txt` untuk mengganti nama atau memindahkan file maupun folder pada volume FAT32 yang sama.
+- `ren` merupakan alias `mv`.
+
+Nama tujuan tidak boleh sudah digunakan. Root volume tidak dapat dihapus. Operasi rename/move mempertahankan cluster data dan memperbarui parent entry untuk direktori.
