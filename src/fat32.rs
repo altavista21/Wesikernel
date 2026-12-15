@@ -879,7 +879,7 @@ fn create_file(
     slot.fill(0);
     slot[..11].copy_from_slice(&short);
     slot[11] = 0x20;
-    block::write(device as usize, lba, 1, &sector).map_err(map_error)?;
+    block::write(device as usize, lba, 1, &sector).map_err(|_| VfsError::Io)?;
     Ok(())
 }
 
