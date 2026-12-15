@@ -13,6 +13,9 @@ const SYS_FS_TRUNCATE: u64 = 15;
 const SYS_FS_APPEND: u64 = 16;
 const SYS_FS_READDIR: u64 = 17;
 const SYS_FS_STAT: u64 = 18;
+const SYS_FS_MKDIR: u64 = 19;
+const SYS_FS_REMOVE: u64 = 20;
+const SYS_FS_RENAME: u64 = 21;
 const EAGAIN: u64 = (-11_i64) as u64;
 const LINE_CAPACITY: usize = 128;
 const MAX_DOCUMENT_BYTES: usize = 4096;
@@ -97,6 +100,28 @@ fn file_metadata(path: &str) -> Result<(bool, u64), u64> {
     } else {
         Ok((result & (1_u64 << 62) != 0, result & !(1_u64 << 62)))
     }
+}
+
+
+fn create_directory(path: &str) -> Result<(), u64> {
+    if path.is_empty() || path.len() > 256 { return Err((-22_i64) as u64); }
+    let result = syscall(SYS_FS_MKDIR, path.as_ptr() as u64, path.len() as u64);
+    if (result as i64) < 0 { Err(result) } else { Ok(()) }
+}
+
+fn remove_path(path: &str) -> Result<(), u64> {
+    if path.is_empty() || path.len() > 256 { return Err((-22_i64) as u64); }
+    let result = syscall(SYS_FS_REMOVE, path.as_ptr() as u64, path.len() as u64);
+    if (result as i64) < 0 { Err(result) } else { Ok(()) }
+}
+
+fn move_path(source: &str, destination: &str) -> Result<(), u64> {
+    if source.is_empty() || destination.is_empty() || source.len() > 256 || destination.len() > 256 {
+        return Err((-22_i64) as u64);
+    }
+    let result = syscall5(SYS_FS_RENAME, source.as_ptr() as u64, source.len() as u64,
+        destination.as_ptr() as u64, destination.len() as u64, destination.len() as u64);
+    if (result as i64) < 0 { Err(result) } else { Ok(()) }
 }
 
 fn list_directory(path: &str) {
@@ -605,7 +630,7 @@ fn execute(line: &str) -> bool {
     let mut words = input.split_ascii_whitespace();
     match words.next().unwrap_or("") {
         "help" => print(
-            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 4096 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  browser PATH      Baca halaman HTML lokal\r\n  files PATH        Jelajahi folder dan file\r\n  exit              Keluar\r\n",
+            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 4096 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  browser PATH      Baca halaman HTML lokal\r\n  files PATH        Jelajahi folder dan file\r\n  mkdir PATH        Buat folder\r\n  rm PATH           Hapus file/folder kosong\r\n  mv SRC DEST       Pindahkan atau ubah nama\r\n  ren SRC DEST      Ubah nama atau pindahkan\r\n  exit              Keluar\r\n",
         ),
         "about" => {
             print("SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n")
@@ -694,6 +719,32 @@ fn execute(line: &str) -> bool {
         "csv" => print_csv(path_and_rest(input, "csv").0),
         "browser" => browse_local_html(path_and_rest(input, "browser").0),
         "files" => list_directory(path_and_rest(input, "files").0),
+        "mkdir" => {
+            let (path, _) = path_and_rest(input, "mkdir");
+            match create_directory(path) {
+                Ok(()) => print("Folder berhasil dibuat.\\r\\n"),
+                Err(_) => print("Gagal membuat folder. Periksa path, nama, dan izin filesystem.\\r\\n"),
+            }
+        }
+        "rm" => {
+            let (path, _) = path_and_rest(input, "rm");
+            match remove_path(path) {
+                Ok(()) => print("File/folder berhasil dihapus.\\r\\n"),
+                Err(_) => print("Gagal menghapus. Folder harus kosong dan root tidak dapat dihapus.\\r\\n"),
+            }
+        }
+        "mv" | "ren" => {
+            let command = words.next().unwrap_or("");
+            let destination = words.next().unwrap_or("");
+            if command.is_empty() || destination.is_empty() || words.next().is_some() {
+                print("Format: mv /fat32/sumber /fat32/tujuan\\r\\n");
+            } else {
+                match move_path(command, destination) {
+                    Ok(()) => print("File/folder berhasil dipindahkan atau diubah namanya.\\r\\n"),
+                    Err(_) => print("Gagal memindahkan. Periksa sumber, tujuan, dan filesystem.\\r\\n"),
+                }
+            }
+        }
         "csv-buat" => {
             let (path, header) = path_and_rest(input, "csv-buat");
             if path.is_empty() || header.is_empty() || header.len() + 1 > 512 {
