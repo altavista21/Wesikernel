@@ -3470,8 +3470,8 @@ fn stage_rmrr_identity_model(
     if pages == 0 || pages > MAX_RMRR_IDENTITY_PAGES {
         return Err(VtdError::TableAllocation);
     }
-    let first_index = usize::try_from((base - model_base) / PAGE_SIZE)
-        .map_err(|_| VtdError::TableAllocation)?;
+    let first_index =
+        usize::try_from((base - model_base) / PAGE_SIZE).map_err(|_| VtdError::TableAllocation)?;
 
     let mut new_pages = 0_usize;
     for index in 0..pages as usize {
@@ -4993,8 +4993,7 @@ pub fn self_check() -> bool {
     // conflicting firmware ranges, and an injected preflight failure. A failed
     // preflight must leave every page untouched.
     let mut rmrr_model = [0_u64; 4];
-    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_0000, 0x20_3000, None)
-        != Ok(3)
+    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_0000, 0x20_3000, None) != Ok(3)
         || rmrr_model[0] != (0x20_0000 | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
         || rmrr_model[1] != (0x20_1000 | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
         || rmrr_model[2] != (0x20_2000 | SECOND_LEVEL_READ | SECOND_LEVEL_WRITE)
@@ -5005,16 +5004,14 @@ pub fn self_check() -> bool {
         return false;
     }
     let preserved_rmrr_model = rmrr_model;
-    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_0000, 0x20_4000, Some(2))
-        .is_ok()
+    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_0000, 0x20_4000, Some(2)).is_ok()
         || rmrr_model != preserved_rmrr_model
     {
         return false;
     }
     rmrr_model[3] = 0xdead_0000 | SECOND_LEVEL_READ;
     let conflicting_rmrr_model = rmrr_model;
-    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_0000, 0x20_4000, None)
-        .is_ok()
+    if stage_rmrr_identity_model(&mut rmrr_model, 0x20_0000, 0x20_0000, 0x20_4000, None).is_ok()
         || rmrr_model != conflicting_rmrr_model
     {
         return false;
