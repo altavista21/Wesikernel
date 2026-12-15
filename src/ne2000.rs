@@ -317,7 +317,15 @@ pub fn receive(output: &mut [u8]) -> Result<Option<usize>, Ne2000Error> {
         return Err(Ne2000Error::DeviceNotReady);
     }
     let _guard = Guard::acquire();
-    let current = CURRENT_PAGE.load(Ordering::Acquire);
+    // CURR is a hardware-owned register on page 1. Never trust a cached
+    // software copy: the NIC advances CURR asynchronously as frames arrive.
+    write_register(CR, 0x62);
+    let current = read_register(7);
+    write_register(CR, 0x22);
+    if !(RX_START_PAGE + 1..RX_STOP_PAGE).contains(&current) {
+        return Err(Ne2000Error::InvalidFrame);
+    }
+    CURRENT_PAGE.store(current, Ordering::Release);
     let boundary = read_register(BNRY);
     let next_boundary = if boundary + 1 >= RX_STOP_PAGE {
         RX_START_PAGE
