@@ -137,7 +137,7 @@ fn audit_requester_inventory(summary: &VtdSummary) {
     );
     if complete {
         let _ = crate::serial::write_emergency(
-            "[OK] VT-d requester inventory complete: all enumerated PCI functions have unique prepared domains\\n",
+            "[OK] VT-d requester inventory complete: all enumerated PCI functions have unique prepared domains\n",
         );
     } else {
         let _ = writeln!(
