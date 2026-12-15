@@ -2161,9 +2161,9 @@ pub extern "C" fn _start() -> ! {
 }
 
 fn run_sawitos_shell() -> ! {
-    const STACK_BASE: u64 = 0x007c_0000;
     const STACK_TOP: u64 = 0x0080_0000;
     const STACK_PAGES: u64 = 4;
+    const STACK_BASE: u64 = STACK_TOP - STACK_PAGES * 4096;
     let mut address_space = match vmm::create_address_space() {
         Ok(value) => value,
         Err(error) => {
