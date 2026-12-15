@@ -73,6 +73,7 @@ static WINDOW_Y: AtomicU64 = AtomicU64::new(72);
 static WINDOW_OPEN: AtomicU64 = AtomicU64::new(0);
 static WINDOW_MINIMIZED: AtomicU64 = AtomicU64::new(0);
 static WINDOW_DRAGGING: AtomicU64 = AtomicU64::new(0);
+static DRAG_SLOT: AtomicU64 = AtomicU64::new(0);
 static DRAG_OFFSET_X: AtomicU64 = AtomicU64::new(0);
 static DRAG_OFFSET_Y: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_APP: AtomicU64 = AtomicU64::new(0);
@@ -294,9 +295,7 @@ fn draw_desktop() {
 
     CURSOR_X.store(16, Ordering::Release);
     CURSOR_Y.store(52, Ordering::Release);
-    if WINDOW_OPEN.load(Ordering::Acquire) != 0 && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0 {
-        draw_window();
-    }
+    draw_managed_windows();
     if MENU_OPEN.load(Ordering::Acquire) != 0 {
         draw_application_menu();
     }
@@ -708,6 +707,65 @@ fn draw_text(x: u64, y: u64, text: &str, color: u32) {
     }
 }
 
+fn sync_active_window() {
+    if let Some(window) = crate::window_manager::active() {
+        ACTIVE_APP.store(u64::from(window.app), Ordering::Release);
+        WINDOW_X.store(window.x, Ordering::Release);
+        WINDOW_Y.store(window.y, Ordering::Release);
+        WINDOW_OPEN.store(1, Ordering::Release);
+        WINDOW_MINIMIZED.store(u64::from(window.minimized), Ordering::Release);
+    } else {
+        WINDOW_OPEN.store(0, Ordering::Release);
+        WINDOW_MINIMIZED.store(0, Ordering::Release);
+    }
+}
+
+fn draw_managed_windows() {
+    use crate::window_manager::{self, Window, MAX_WINDOWS};
+
+    let mut ordered: [Option<Window>; MAX_WINDOWS] = [None; MAX_WINDOWS];
+    let mut count = 0;
+    for slot in 0..MAX_WINDOWS {
+        if let Some(window) = window_manager::get(slot) {
+            if !window.minimized {
+                let mut position = count;
+                while position > 0
+                    && ordered[position - 1].is_some_and(|previous| previous.z_order > window.z_order)
+                {
+                    ordered[position] = ordered[position - 1];
+                    position -= 1;
+                }
+                ordered[position] = Some(window);
+                count += 1;
+            }
+        }
+    }
+
+    let saved_app = ACTIVE_APP.load(Ordering::Acquire);
+    let saved_x = WINDOW_X.load(Ordering::Acquire);
+    let saved_y = WINDOW_Y.load(Ordering::Acquire);
+    for entry in ordered[..count].iter().flatten() {
+        ACTIVE_APP.store(u64::from(entry.app), Ordering::Release);
+        WINDOW_X.store(entry.x, Ordering::Release);
+        WINDOW_Y.store(entry.y, Ordering::Release);
+        draw_window();
+        let x = WINDOW_X.load(Ordering::Acquire);
+        let y = WINDOW_Y.load(Ordering::Acquire);
+        let _ = window_manager::move_to(entry.slot, x, y);
+    }
+    ACTIVE_APP.store(saved_app, Ordering::Release);
+    WINDOW_X.store(saved_x, Ordering::Release);
+    WINDOW_Y.store(saved_y, Ordering::Release);
+    sync_active_window();
+}
+
+fn window_dimensions() -> (u64, u64) {
+    (
+        WIDTH.load(Ordering::Acquire).saturating_sub(48).min(420).max(260),
+        HEIGHT.load(Ordering::Acquire).saturating_sub(120).min(220).max(160),
+    )
+}
+
 fn draw_window() {
     let x = WINDOW_X.load(Ordering::Acquire);
     let y = WINDOW_Y.load(Ordering::Acquire);
@@ -875,8 +933,14 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
     if WINDOW_DRAGGING.load(Ordering::Acquire) != 0 && buttons & 1 != 0 {
         let window_x = x.saturating_sub(DRAG_OFFSET_X.load(Ordering::Relaxed));
         let window_y = y.saturating_sub(DRAG_OFFSET_Y.load(Ordering::Relaxed));
-        WINDOW_X.store(window_x, Ordering::Release);
-        WINDOW_Y.store(window_y, Ordering::Release);
+        let slot = DRAG_SLOT.load(Ordering::Acquire) as usize;
+        let (ww, wh) = window_dimensions();
+        let max_x = width.saturating_sub(ww + 8);
+        let max_y = height.saturating_sub(wh + TASKBAR_HEIGHT + 8);
+        let window_x = window_x.min(max_x);
+        let window_y = window_y.min(max_y);
+        let _ = crate::window_manager::move_to(slot, window_x, window_y);
+        sync_active_window();
         draw_desktop();
         return;
     }
@@ -905,50 +969,43 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         draw_desktop();
     }
 
-    if WINDOW_OPEN.load(Ordering::Acquire) != 0 && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0 {
-        let wx = WINDOW_X.load(Ordering::Acquire);
-        let wy = WINDOW_Y.load(Ordering::Acquire);
-        let ww = width.saturating_sub(48).min(420).max(260);
-        if ACTIVE_APP.load(Ordering::Acquire) == 5
-            && x >= wx + 8
-            && x < wx + ww - 8
-            && y >= wy + 54
-            && y < wy + 94
-        {
-            LIGHT_THEME.fetch_xor(1, Ordering::AcqRel);
-            draw_desktop();
-            return;
-        }
-        if ACTIVE_APP.load(Ordering::Acquire) == 4
-            && file_manager_click(
-                x,
-                y,
-                wx,
-                wy,
-                ww,
-                height.saturating_sub(120).min(220).max(160),
-            )
-        {
-            return;
-        }
+    if let Some(window) = topmost_window_at(x, y) {
+        let _ = crate::window_manager::focus(window.slot);
+        sync_active_window();
+        let (ww, wh) = window_dimensions();
+        let wx = window.x;
+        let wy = window.y;
         if x >= wx && x < wx + ww && y >= wy && y < wy + 30 {
             if x >= wx + ww - 26 {
-                WINDOW_OPEN.store(0, Ordering::Release);
+                let _ = crate::window_manager::close(window.slot);
                 WINDOW_DRAGGING.store(0, Ordering::Release);
+                sync_active_window();
                 draw_desktop();
                 return;
             }
             if x >= wx + ww - 48 {
-                WINDOW_MINIMIZED.store(1, Ordering::Release);
+                let _ = crate::window_manager::minimize(window.slot);
                 WINDOW_DRAGGING.store(0, Ordering::Release);
+                sync_active_window();
                 draw_desktop();
                 return;
             }
+            DRAG_SLOT.store(window.slot as u64, Ordering::Release);
             DRAG_OFFSET_X.store(x - wx, Ordering::Release);
             DRAG_OFFSET_Y.store(y - wy, Ordering::Release);
             WINDOW_DRAGGING.store(1, Ordering::Release);
             return;
         }
+        if window.app == 5 && x >= wx + 8 && x < wx + ww - 8 && y >= wy + 54 && y < wy + 94 {
+            LIGHT_THEME.fetch_xor(1, Ordering::AcqRel);
+            draw_desktop();
+            return;
+        }
+        if window.app == 4 && file_manager_click(x, y, wx, wy, ww, wh) {
+            return;
+        }
+        draw_desktop();
+        return;
     }
 
     for index in 0..6 {
@@ -970,15 +1027,39 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
     }
 }
 
+fn topmost_window_at(x: u64, y: u64) -> Option<crate::window_manager::Window> {
+    use crate::window_manager::{self, MAX_WINDOWS};
+    let mut selected = None;
+    for slot in 0..MAX_WINDOWS {
+        if let Some(window) = window_manager::get(slot) {
+            if window.minimized {
+                continue;
+            }
+            let (ww, wh) = window_dimensions();
+            if x >= window.x && x < window.x + ww && y >= window.y && y < window.y + wh {
+                if selected.is_none_or(|current: crate::window_manager::Window| window.z_order > current.z_order) {
+                    selected = Some(window);
+                }
+            }
+        }
+    }
+    selected
+}
+
 fn launch_app(app: u8) {
     if app == 4 {
         set_file_manager_path(b"/fat32");
         FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
     }
     MENU_OPEN.store(0, Ordering::Release);
-    ACTIVE_APP.store(u64::from(app), Ordering::Release);
-    WINDOW_OPEN.store(1, Ordering::Release);
-    WINDOW_MINIMIZED.store(0, Ordering::Release);
+    let (ww, wh) = window_dimensions();
+    let offset = (crate::window_manager::count() as u64 * 24) % 120;
+    let x = 56 + offset;
+    let y = 72 + offset;
+    if crate::window_manager::open(app, x.min(WIDTH.load(Ordering::Acquire).saturating_sub(ww + 8)), y.min(HEIGHT.load(Ordering::Acquire).saturating_sub(wh + TASKBAR_HEIGHT + 8))).is_none() {
+        return;
+    }
+    sync_active_window();
     WINDOW_DRAGGING.store(0, Ordering::Release);
     draw_desktop();
     let command: &[u8] = match app {
