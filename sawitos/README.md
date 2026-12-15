@@ -13,7 +13,8 @@ Dokumen ini berisi catatan implementasi untuk pengembang. Panduan instalasi, spe
 - Filesystem syscall yang dibatasi per transfer 512 byte.
 - FAT32 dengan nama panjang ASCII, alias 8.3, dan pertumbuhan cluster direktori.
 - Editor teks berbasis baris dengan batas 4.096 byte.
-- Pembacaan CSV streaming melewati batas 512 byte.\n- Mini Browser Ring 3 untuk membaca HTML lokal dari FAT32 dan menampilkan teks serta jeda paragraf dasar.
+- Pembacaan CSV streaming melewati batas 512 byte. 
+- Mini Browser Ring 3 untuk membaca HTML lokal dari FAT32 dan menampilkan teks serta jeda paragraf dasar.
 
 ## Perintah shell
 
@@ -28,7 +29,8 @@ Dokumen ini berisi catatan implementasi untuk pengembang. Panduan instalasi, spe
 | `agenda PATH` | Template notulen |
 | `csv PATH` | Tampilkan CSV |
 | `csv-buat PATH HEADER` | Buat CSV |
-| `csv-tambah PATH BARIS` | Tambah baris CSV |\n| `browser PATH` | Baca dan tampilkan HTML lokal dalam bentuk teks |
+| `csv-tambah PATH BARIS` | Tambah baris CSV | 
+| `browser PATH` | Baca dan tampilkan HTML lokal dalam bentuk teks |
 | `hitung A OP B` | Kalkulator |
 | `clear` | Bersihkan terminal |
 | `exit` | Keluar dari shell |
@@ -59,7 +61,8 @@ Skrip smoke test mencakup operasi filesystem Ring 3, nama panjang ASCII, pertumb
 - File dibuat di direktori yang sudah ada; perintah `mkdir` belum tersedia.
 - Editor membatasi dokumen hingga 4.096 byte dan input baris hingga 128 byte.
 - Satu syscall filesystem mentransfer maksimal 512 byte; file lebih besar memakai operasi offset berulang.
-- Mini Browser baru mendukung HTML lokal sebagai teks sederhana; CSS, JavaScript, gambar, tautan interaktif, HTTP/HTTPS, DNS, dan TLS belum tersedia.\n- CSV masih berupa tampilan terminal sederhana, tanpa formula atau grid editor.
+- Mini Browser baru mendukung HTML lokal sebagai teks sederhana; CSS, JavaScript, gambar, tautan interaktif, HTTP/HTTPS, DNS, dan TLS belum tersedia. 
+- CSV masih berupa tampilan terminal sederhana, tanpa formula atau grid editor.
 - Desktop bergaya XFCE ini masih mengelola satu jendela aktif, belum multi-window.
 - Mouse memakai pengendali PS/2 dan dipoll saat shell menunggu input.
 - QEMU belum menggantikan validasi pada hardware fisik.
