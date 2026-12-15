@@ -341,6 +341,20 @@ fn calculate(left: &str, operator: &str, right: &str) -> Option<i64> {
     }
 }
 
+fn path_and_rest<'a>(input: &'a str, command: &str) -> (&'a str, &'a str) {
+    let rest = input.strip_prefix(command).unwrap_or("").trim_start();
+    if let Some(quoted) = rest.strip_prefix('"') {
+        if let Some(end) = quoted.find('"') {
+            return (&quoted[..end], quoted[end + 1..].trim_start());
+        }
+        return ("", "");
+    }
+    let end = rest
+        .find(|character: char| character.is_ascii_whitespace())
+        .unwrap_or(rest.len());
+    (&rest[..end], rest[end..].trim_start())
+}
+
 fn execute(line: &str) -> bool {
     let input = line.trim();
     if input.is_empty() {
@@ -349,7 +363,7 @@ fn execute(line: &str) -> bool {
     let mut words = input.split_ascii_whitespace();
     match words.next().unwrap_or("") {
         "help" => print(
-            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file\r\n  edit PATH         Editor teks (maks. 4096 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  exit              Keluar\r\n",
+            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 4096 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  exit              Keluar\r\n",
         ),
         "about" => {
             print("SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n")
@@ -360,7 +374,7 @@ fn execute(line: &str) -> bool {
         }
         "clear" => print("\x1b[2J\x1b[H"),
         "baca" => {
-            let path = words.next().unwrap_or("");
+            let (path, _) = path_and_rest(input, "baca");
             let mut output = [0_u8; 512];
             match read_file(path, 0, &mut output) {
                 Ok(0) => print("File kosong atau posisi baca sudah di akhir.\r\n"),
@@ -377,12 +391,7 @@ fn execute(line: &str) -> bool {
             }
         }
         "tulis" => {
-            let path = words.next().unwrap_or("");
-            let content_start = input
-                .find(path)
-                .map(|index| index + path.len())
-                .unwrap_or(input.len());
-            let content = input[content_start..].trim_start();
+            let (path, content) = path_and_rest(input, "tulis");
             if content.is_empty() {
                 print("Format: tulis /fat32/FILE.TXT teks baru\r\n");
             } else {
@@ -413,10 +422,11 @@ fn execute(line: &str) -> bool {
                 print("Format: hitung 125 + 75\r\n");
             }
         }
-        "edit" => edit_document(words.next().unwrap_or("")),
+        "edit" => edit_document(path_and_rest(input, "edit").0),
         "surat" => {
             const TEMPLATE: &str = "TEMPLATE SURAT RESMI\r\nNomor: \r\nLampiran: \r\nPerihal: \r\n\r\nYth. \r\nDi tempat\r\n\r\nDengan hormat,\r\n\r\n\r\nHormat kami,\r\nNama dan jabatan\r\n";
-            if let Some(path) = words.next() {
+            let (path, _) = path_and_rest(input, "surat");
+            if !path.is_empty() {
                 match replace_file(path, TEMPLATE.as_bytes()) {
                     Ok(_) => print("Template surat dibuat. Gunakan 'edit PATH' untuk mengisi.\r\n"),
                     Err(_) => print("Gagal menyimpan template surat.\r\n"),
@@ -427,7 +437,8 @@ fn execute(line: &str) -> bool {
         }
         "agenda" => {
             const TEMPLATE: &str = "TEMPLATE NOTULEN RAPAT\r\nHari/Tanggal: \r\nWaktu: \r\nTempat: \r\nPimpinan: \r\nPeserta: \r\n\r\nAgenda:\r\n1. \r\n\r\nHasil pembahasan:\r\n1. \r\n\r\nTindak lanjut | Penanggung jawab | Tenggat\r\n";
-            if let Some(path) = words.next() {
+            let (path, _) = path_and_rest(input, "agenda");
+            if !path.is_empty() {
                 match replace_file(path, TEMPLATE.as_bytes()) {
                     Ok(_) => {
                         print("Template notulen dibuat. Gunakan 'edit PATH' untuk mengisi.\r\n")
@@ -438,14 +449,9 @@ fn execute(line: &str) -> bool {
                 print(TEMPLATE);
             }
         }
-        "csv" => print_csv(words.next().unwrap_or("")),
+        "csv" => print_csv(path_and_rest(input, "csv").0),
         "csv-buat" => {
-            let path = words.next().unwrap_or("");
-            let header = input
-                .find(path)
-                .map(|index| index + path.len())
-                .unwrap_or(input.len());
-            let header = input[header..].trim_start();
+            let (path, header) = path_and_rest(input, "csv-buat");
             if path.is_empty() || header.is_empty() || header.len() + 1 > 512 {
                 print("Format: csv-buat /fat32/DATA.CSV id,nama,alamat\r\n");
             } else {
@@ -459,12 +465,7 @@ fn execute(line: &str) -> bool {
             }
         }
         "csv-tambah" => {
-            let path = words.next().unwrap_or("");
-            let row_start = input
-                .find(path)
-                .map(|index| index + path.len())
-                .unwrap_or(input.len());
-            let row = input[row_start..].trim_start();
+            let (path, row) = path_and_rest(input, "csv-tambah");
             if path.is_empty() || row.is_empty() || row.len() + 1 > 512 {
                 print("Format: csv-tambah /fat32/DATA.CSV 1,Nama,Alamat\r\n");
             } else {
