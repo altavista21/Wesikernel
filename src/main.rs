@@ -1456,6 +1456,21 @@ pub extern "C" fn _start() -> ! {
     if ne2000::mac_address().is_some() {
         match net_runtime::acquire_dhcp(100_000) {
             Some(lease) => {
+                if net_runtime::install_lease(lease) {
+                    let _ = serial::write_line("[OK] IPv4 configuration installed in the network runtime");
+                } else {
+                    let _ = serial::write_line("[WARN] DHCP ACK rejected: invalid network configuration");
+                }
+                if let Some(answer) = net_runtime::resolve_dns(b"example.com", 100_000) {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "[OK] DNS A lookup example.com: {}.{}.{}.{} (TTL {}s)",
+                        answer.address[0], answer.address[1], answer.address[2], answer.address[3],
+                        answer.ttl
+                    );
+                } else {
+                    let _ = serial::write_line("[WARN] DNS runtime lookup did not complete during bounded startup validation");
+                }
                 let _ = writeln!(
                     serial::SerialWriter,
                     "[OK] DHCPv4 lease acquired: {}.{}.{}.{}; router {}.{}.{}.{}; DNS {}.{}.{}.{}; lease {} seconds",

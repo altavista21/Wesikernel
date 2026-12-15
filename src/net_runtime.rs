@@ -156,3 +156,172 @@ mod tests {
         assert_eq!(&packet[260..261], &[255]);
     }
 }
+
+
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+
+static CONFIGURED: AtomicBool = AtomicBool::new(false);
+static LOCAL_IP: AtomicU32 = AtomicU32::new(0);
+static SUBNET_MASK: AtomicU32 = AtomicU32::new(0);
+static DEFAULT_ROUTER: AtomicU32 = AtomicU32::new(0);
+static DNS_SERVER: AtomicU32 = AtomicU32::new(0);
+static DNS_TRANSACTION: AtomicU16 = AtomicU16::new(0x4a31);
+
+fn pack_ipv4(address: [u8; 4]) -> u32 {
+    u32::from_be_bytes(address)
+}
+
+fn unpack_ipv4(address: u32) -> [u8; 4] {
+    address.to_be_bytes()
+}
+
+/// Publishes a DHCP ACK as the active IPv4 configuration.
+pub fn install_lease(lease: net::DhcpLease) -> bool {
+    if lease.message_type != 5 || lease.address == [0; 4] || lease.subnet_mask == [0; 4] {
+        return false;
+    }
+    LOCAL_IP.store(pack_ipv4(lease.address), Ordering::Relaxed);
+    SUBNET_MASK.store(pack_ipv4(lease.subnet_mask), Ordering::Relaxed);
+    DEFAULT_ROUTER.store(pack_ipv4(lease.router), Ordering::Relaxed);
+    DNS_SERVER.store(pack_ipv4(lease.dns), Ordering::Relaxed);
+    CONFIGURED.store(true, Ordering::Release);
+    true
+}
+
+/// Returns the active local IPv4 address, if DHCP configuration is installed.
+pub fn configured_ipv4() -> Option<[u8; 4]> {
+    if !CONFIGURED.load(Ordering::Acquire) {
+        return None;
+    }
+    Some(unpack_ipv4(LOCAL_IP.load(Ordering::Relaxed)))
+}
+
+fn local_network_config() -> Option<([u8; 4], [u8; 4], [u8; 4], [u8; 4])> {
+    if !CONFIGURED.load(Ordering::Acquire) {
+        return None;
+    }
+    Some((
+        unpack_ipv4(LOCAL_IP.load(Ordering::Relaxed)),
+        unpack_ipv4(SUBNET_MASK.load(Ordering::Relaxed)),
+        unpack_ipv4(DEFAULT_ROUTER.load(Ordering::Relaxed)),
+        unpack_ipv4(DNS_SERVER.load(Ordering::Relaxed)),
+    ))
+}
+
+/// Resolves one IPv4 neighbor using an ARP request and a bounded receive poll.
+pub fn resolve_arp(target_ip: [u8; 4], poll_budget: usize) -> Option<[u8; 6]> {
+    let (local_ip, _, _, _) = local_network_config()?;
+    let local_mac = ne2000::mac_address()?;
+    if target_ip == [0; 4] || target_ip == local_ip {
+        return None;
+    }
+    let request = net::ArpPacket {
+        operation: 1,
+        sender_mac: local_mac,
+        sender_ipv4: local_ip,
+        target_mac: [0; 6],
+        target_ipv4: target_ip,
+    };
+    let mut frame = [0_u8; 60];
+    frame[..6].fill(0xff);
+    frame[6..12].copy_from_slice(&local_mac);
+    frame[12..14].copy_from_slice(&0x0806_u16.to_be_bytes());
+    request.write(&mut frame[14..42]).ok()?;
+    ne2000::transmit(&frame).ok()?;
+
+    let mut received = [0_u8; FRAME_CAPACITY];
+    for _ in 0..poll_budget {
+        let length = match ne2000::receive(&mut received) {
+            Ok(Some(length)) => length,
+            Ok(None) => continue,
+            Err(_) => continue,
+        };
+        let ethernet = match net::EthernetFrame::parse(&received[..length]) {
+            Ok(packet) if packet.ether_type == 0x0806 && packet.destination == local_mac => packet,
+            _ => continue,
+        };
+        let arp = match net::ArpPacket::parse(ethernet.payload) {
+            Ok(packet) => packet,
+            Err(_) => continue,
+        };
+        if arp.operation == 2
+            && arp.sender_ipv4 == target_ip
+            && arp.target_ipv4 == local_ip
+            && arp.target_mac == local_mac
+            && arp.sender_mac == ethernet.source
+            && arp.sender_mac != [0; 6]
+        {
+            return Some(arp.sender_mac);
+        }
+    }
+    None
+}
+
+/// Performs a bounded DNS A lookup using the DHCP-provided resolver.
+pub fn resolve_dns(name: &[u8], poll_budget: usize) -> Option<net::DnsAnswer> {
+    let (local_ip, mask, router, dns) = local_network_config()?;
+    let local_mac = ne2000::mac_address()?;
+    if dns == [0; 4] {
+        return None;
+    }
+    let next_hop = if pack_ipv4(dns) & pack_ipv4(mask) == pack_ipv4(local_ip) & pack_ipv4(mask) {
+        dns
+    } else {
+        router
+    };
+    if next_hop == [0; 4] {
+        return None;
+    }
+    let destination_mac = resolve_arp(next_hop, poll_budget / 2)?;
+    let transaction_id = DNS_TRANSACTION.fetch_add(1, Ordering::Relaxed);
+    let mut query = [0_u8; 300];
+    let query_len = net::build_dns_a_query(name, transaction_id, &mut query).ok()?;
+
+    let mut frame = [0_u8; FRAME_CAPACITY];
+    frame[..6].copy_from_slice(&destination_mac);
+    frame[6..12].copy_from_slice(&local_mac);
+    frame[12..14].copy_from_slice(&0x0800_u16.to_be_bytes());
+    let udp_len = net::write_udp_datagram(
+        local_ip,
+        dns,
+        53000,
+        53,
+        &query[..query_len],
+        &mut frame[34..],
+    ).ok()?;
+    net::write_ipv4_header(
+        local_ip,
+        dns,
+        17,
+        transaction_id,
+        64,
+        udp_len,
+        &mut frame[14..34],
+    ).ok()?;
+    ne2000::transmit(&frame[..34 + udp_len]).ok()?;
+
+    let mut received = [0_u8; FRAME_CAPACITY];
+    for _ in 0..poll_budget {
+        let length = match ne2000::receive(&mut received) {
+            Ok(Some(length)) => length,
+            Ok(None) => continue,
+            Err(_) => continue,
+        };
+        let ethernet = match net::EthernetFrame::parse(&received[..length]) {
+            Ok(packet) if packet.ether_type == 0x0800 && packet.destination == local_mac => packet,
+            _ => continue,
+        };
+        let ipv4 = match net::Ipv4Packet::parse(ethernet.payload) {
+            Ok(packet) if packet.protocol == 17 && packet.source == dns && packet.destination == local_ip => packet,
+            _ => continue,
+        };
+        let udp = match net::UdpDatagram::parse(ipv4.payload) {
+            Ok(packet) if packet.source_port == 53 && packet.destination_port == 53000 => packet,
+            _ => continue,
+        };
+        if let Ok(answer) = net::parse_dns_a_response(udp.payload, transaction_id) {
+            return Some(answer);
+        }
+    }
+    None
+}
