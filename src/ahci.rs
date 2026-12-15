@@ -932,9 +932,15 @@ pub fn retire_quiesced_dma_resources(token: &AhciQuiesceToken) -> Result<usize, 
 
         // Success from VT-d teardown includes requester-context revocation,
         // leaf removal, and completion of the corresponding IOTLB invalidation.
-        crate::vtd::teardown_requester_dma_mappings_after_quiesce(token, &pages)
-            .map_err(AhciError::Vtd)?;
-        if !dma_retirement_release_authorized(token.is_still_quiesced(), true, true, true) {
+        let removed_mappings =
+            crate::vtd::teardown_requester_dma_mappings_after_quiesce(token, &pages)
+                .map_err(AhciError::Vtd)?;
+        if !dma_retirement_release_authorized(
+            token.is_still_quiesced(),
+            true,
+            removed_mappings == pages.len(),
+            true,
+        ) {
             return Err(AhciError::DmaQuarantined);
         }
 
