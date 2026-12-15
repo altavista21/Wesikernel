@@ -7,27 +7,86 @@ use core::fmt::{self, Write};
 const SYS_EXIT: u64 = 6;
 const SYS_CONSOLE_WRITE: u64 = 11;
 const SYS_CONSOLE_READ: u64 = 12;
+const SYS_FS_READ: u64 = 13;
+const SYS_FS_WRITE: u64 = 14;
 const EAGAIN: u64 = (-11_i64) as u64;
 const LINE_CAPACITY: usize = 128;
 
 static DATA: [u8; 8] = [0; 8];
 
 #[inline]
-fn syscall(number: u64, first: u64, second: u64) -> u64 {
+fn syscall5(
+    number: u64,
+    first: u64,
+    second: u64,
+    third: u64,
+    fourth: u64,
+    fifth: u64,
+) -> u64 {
     let result: u64;
-    // SAFETY: The kernel validates all pointers and bounds console operations.
+    // SAFETY: The kernel validates every user pointer and transfer bound.
     unsafe {
         asm!(
             "int 0x80",
             inlateout("rax") number => result,
             in("rdi") first,
             in("rsi") second,
-            lateout("rcx") _,
+            in("rdx") third,
+            inlateout("rcx") fourth => _,
+            inlateout("r8") fifth => _,
             lateout("r11") _,
             options(nostack)
         );
     }
     result
+}
+
+#[inline]
+fn syscall(number: u64, first: u64, second: u64) -> u64 {
+    syscall5(number, first, second, 0, 0, 0)
+}
+
+fn read_file(path: &str, offset: u64, output: &mut [u8]) -> Result<usize, u64> {
+    if path.is_empty() || path.len() > 256 || output.is_empty() || output.len() > 512 {
+        return Err((-22_i64) as u64);
+    }
+    let result = syscall5(
+        SYS_FS_READ,
+        path.as_ptr() as u64,
+        path.len() as u64,
+        offset,
+        output.as_mut_ptr() as u64,
+        output.len() as u64,
+    );
+    if result > output.len() as u64 {
+        return Err((-5_i64) as u64);
+    }
+    if (result as i64) < 0 {
+        Err(result)
+    } else {
+        Ok(result as usize)
+    }
+}
+
+fn write_file(path: &str, offset: u64, input: &[u8]) -> Result<usize, u64> {
+    if path.is_empty() || path.len() > 256 || input.is_empty() || input.len() > 512 {
+        return Err((-22_i64) as u64);
+    }
+    let result = syscall5(
+        SYS_FS_WRITE,
+        path.as_ptr() as u64,
+        path.len() as u64,
+        offset,
+        input.as_ptr() as u64,
+        input.len() as u64,
+    );
+    if (result as i64) < 0 {
+        Err(result)
+    } else if result > input.len() as u64 {
+        Err((-5_i64) as u64)
+    } else {
+        Ok(result as usize)
+    }
 }
 
 struct Console;
@@ -114,7 +173,7 @@ fn execute(line: &str) -> bool {
     let mut words = input.split_ascii_whitespace();
     match words.next().unwrap_or("") {
         "help" => print(
-            "Perintah SawitOS:\r\n  help       Bantuan\r\n  about      Info sistem\r\n  echo teks  Tampilkan teks\r\n  clear      Bersihkan layar\r\n  hitung A OP B  Kalkulator (+ - * /)\r\n  surat      Template surat resmi\r\n  agenda     Template notulen rapat\r\n  exit       Keluar\r\n",
+            "Perintah SawitOS:\r\n  help       Bantuan\r\n  about      Info sistem\r\n  echo teks  Tampilkan teks\r\n  clear      Bersihkan layar\r\n  hitung A OP B  Kalkulator (+ - * /)\r\n  baca PATH  Baca file (maks. 512 byte)\r\n  tulis PATH TEKS  Timpa isi file yang sudah ada\r\n  surat      Template surat resmi\r\n  agenda     Template notulen rapat\r\n  exit       Keluar\r\n",
         ),
         "about" => print(
             "SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n",
@@ -124,6 +183,36 @@ fn execute(line: &str) -> bool {
             print("\r\n");
         }
         "clear" => print("\x1b[2J\x1b[H"),
+        "baca" => {
+            let path = words.next().unwrap_or("");
+            let mut output = [0_u8; 512];
+            match read_file(path, 0, &mut output) {
+                Ok(0) => print("File kosong atau posisi baca sudah di akhir.\\r\\n"),
+                Ok(count) => match core::str::from_utf8(&output[..count]) {
+                    Ok(text) => {
+                        print(text);
+                        print("\\r\\n");
+                    }
+                    Err(_) => print("Isi file bukan teks UTF-8 yang valid.\\r\\n"),
+                },
+                Err(_) => print("Gagal membaca file. Periksa path dan pastikan filesystem terpasang.\\r\\n"),
+            }
+        }
+        "tulis" => {
+            let path = words.next().unwrap_or("");
+            let content_start = input.find(path).map(|index| index + path.len()).unwrap_or(input.len());
+            let content = input[content_start..].trim_start();
+            if content.is_empty() {
+                print("Format: tulis /fat32/FILE.TXT teks baru\\r\\n");
+            } else {
+                match write_file(path, 0, content.as_bytes()) {
+                    Ok(count) if count == content.len() => print("Isi file berhasil ditimpa pada posisi awal.\\r\\n"),
+                    Ok(_) => print("Penulisan parsial. File tidak diperbesar.\\r\\n"),
+                    Err(_) => print("Gagal menulis. File harus sudah ada dan ruang tulis harus mencukupi.\\r\\n"),
+                }
+            }
+        }
+
         "hitung" => {
             let left = words.next();
             let operator = words.next();
