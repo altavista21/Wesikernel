@@ -2697,17 +2697,19 @@ pub fn teardown_requester_dma_mappings_after_quiesce(
     if !token.is_still_quiesced() {
         return Err(VtdError::DmaDomainUnavailable);
     }
-    if io_virtual_addresses.is_empty() {
-        return Ok(0);
-    }
-    if !VTD_INITIALIZED.load(Ordering::Acquire) {
-        return Ok(0);
+    if io_virtual_addresses.is_empty() || !VTD_INITIALIZED.load(Ordering::Acquire) {
+        return Err(VtdError::DmaDomainUnavailable);
     }
 
     let _guard = DmaMappingGuard::acquire();
     let requester = token.requester();
     let (unit_index, domain_id) =
         domain_for_pci_requester(requester).ok_or(VtdError::DmaDomainUnavailable)?;
+    if !VTD_TRANSLATION_ACTIVE[unit_index].load(Ordering::Acquire)
+        || !VTD_QI_ACTIVE[unit_index].load(Ordering::Acquire)
+    {
+        return Err(VtdError::DmaDomainUnavailable);
+    }
     let address_width =
         u8::try_from(VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire))
             .map_err(|_| VtdError::InvalidCapabilities)?;
@@ -2742,7 +2744,7 @@ pub fn teardown_requester_dma_mappings_after_quiesce(
             .ok_or(VtdError::DmaMappingRegistryFull)?;
     }
 
-    if !token.is_still_quiesced() {
+    if removed != io_virtual_addresses.len() || !token.is_still_quiesced() {
         return Err(VtdError::DmaDomainUnavailable);
     }
     Ok(removed)
