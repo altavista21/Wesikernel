@@ -225,7 +225,33 @@ pub fn read_dir(path: &[u8], index: usize, name: &mut [u8]) -> Result<usize, Vfs
     Ok(count)
 }
 
-/// Creates a directory on the mounted filesystem.\npub fn create_dir(path: &[u8]) -> Result<(), VfsError> {\n    validate_path(path)?;\n    let (mount, relative_path) = resolve(path)?;\n    (mount.ops.mkdir)(mount.context, relative_path)\n}\n\n/// Removes an empty directory or a regular file. Non-empty directories are rejected.\npub fn remove(path: &[u8]) -> Result<(), VfsError> {\n    validate_path(path)?;\n    let (mount, relative_path) = resolve(path)?;\n    (mount.ops.remove)(mount.context, relative_path)\n}\n\n/// Renames or moves an entry within the same mounted filesystem.\npub fn rename(source: &[u8], destination: &[u8]) -> Result<(), VfsError> {\n    validate_path(source)?;\n    validate_path(destination)?;\n    let (source_mount, source_relative) = resolve(source)?;\n    let (destination_mount, destination_relative) = resolve(destination)?;\n    if source_mount.context != destination_mount.context || !core::ptr::eq(source_mount.ops, destination_mount.ops) {\n        return Err(VfsError::PermissionDenied);\n    }\n    (source_mount.ops.rename)(source_mount.context, source_relative, destination_relative)\n}\n\n/// An opened file or device node. Handles are explicit and allocation-free.
+/// Creates a directory on the mounted filesystem.
+pub fn create_dir(path: &[u8]) -> Result<(), VfsError> {
+    validate_path(path)?;
+    let (mount, relative_path) = resolve(path)?;
+    (mount.ops.mkdir)(mount.context, relative_path)
+}
+
+/// Removes an empty directory or a regular file. Non-empty directories are rejected.
+pub fn remove(path: &[u8]) -> Result<(), VfsError> {
+    validate_path(path)?;
+    let (mount, relative_path) = resolve(path)?;
+    (mount.ops.remove)(mount.context, relative_path)
+}
+
+/// Renames or moves an entry within the same mounted filesystem.
+pub fn rename(source: &[u8], destination: &[u8]) -> Result<(), VfsError> {
+    validate_path(source)?;
+    validate_path(destination)?;
+    let (source_mount, source_relative) = resolve(source)?;
+    let (destination_mount, destination_relative) = resolve(destination)?;
+    if source_mount.context != destination_mount.context || !core::ptr::eq(source_mount.ops, destination_mount.ops) {
+        return Err(VfsError::PermissionDenied);
+    }
+    (source_mount.ops.rename)(source_mount.context, source_relative, destination_relative)
+}
+
+/// An opened file or device node. Handles are explicit and allocation-free.
 pub struct VfsFile {
     context: usize,
     handle: u64,

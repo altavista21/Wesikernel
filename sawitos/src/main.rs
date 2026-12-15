@@ -722,26 +722,26 @@ fn execute(line: &str) -> bool {
         "mkdir" => {
             let (path, _) = path_and_rest(input, "mkdir");
             match create_directory(path) {
-                Ok(()) => print("Folder berhasil dibuat.\\r\\n"),
-                Err(_) => print("Gagal membuat folder. Periksa path, nama, dan izin filesystem.\\r\\n"),
+                Ok(()) => print("Folder berhasil dibuat.\r\n"),
+                Err(_) => print("Gagal membuat folder. Periksa path, nama, dan izin filesystem.\r\n"),
             }
         }
         "rm" => {
             let (path, _) = path_and_rest(input, "rm");
             match remove_path(path) {
-                Ok(()) => print("File/folder berhasil dihapus.\\r\\n"),
-                Err(_) => print("Gagal menghapus. Folder harus kosong dan root tidak dapat dihapus.\\r\\n"),
+                Ok(()) => print("File/folder berhasil dihapus.\r\n"),
+                Err(_) => print("Gagal menghapus. Folder harus kosong dan root tidak dapat dihapus.\r\n"),
             }
         }
         "mv" | "ren" => {
             let command = words.next().unwrap_or("");
             let destination = words.next().unwrap_or("");
             if command.is_empty() || destination.is_empty() || words.next().is_some() {
-                print("Format: mv /fat32/sumber /fat32/tujuan\\r\\n");
+                print("Format: mv /fat32/sumber /fat32/tujuan\r\n");
             } else {
                 match move_path(command, destination) {
-                    Ok(()) => print("File/folder berhasil dipindahkan atau diubah namanya.\\r\\n"),
-                    Err(_) => print("Gagal memindahkan. Periksa sumber, tujuan, dan filesystem.\\r\\n"),
+                    Ok(()) => print("File/folder berhasil dipindahkan atau diubah namanya.\r\n"),
+                    Err(_) => print("Gagal memindahkan. Periksa sumber, tujuan, dan filesystem.\r\n"),
                 }
             }
         }
