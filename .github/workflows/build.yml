@@ -15,6 +15,7 @@ on:
       - "scripts/**"
       - ".github/workflows/build.yml"
       - "docs/**"
+      - "sawitos/**"
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -48,6 +49,9 @@ jobs:
 
       - name: Check formatting
         run: cargo fmt --all -- --check
+
+      - name: Check SawitOS shell formatting
+        run: rustfmt --edition 2024 --check sawitos/src/main.rs
 
       - name: Build standalone AHCI Ring 3 driver ELF
         run: |
