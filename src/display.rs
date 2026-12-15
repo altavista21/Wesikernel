@@ -373,18 +373,10 @@ fn draw_desktop() {
         );
     }
 
-    // Bottom panel with application menu, active task, and system state.
+    // Bottom panel: application menu and one task button per window slot.
     fill_rect(10, height.saturating_sub(36), 92, 27, 0x003b6572);
     draw_text(21, height.saturating_sub(27), "MENU", 0x00ffffff);
-    if WINDOW_OPEN.load(Ordering::Acquire) != 0 {
-        fill_rect(116, height.saturating_sub(36), 142, 27, 0x00304752);
-        draw_text(
-            126,
-            height.saturating_sub(27),
-            active_app_title(),
-            0x00ffffff,
-        );
-    }
+    draw_window_tasks(width, height);
     draw_text(
         width.saturating_sub(76),
         height.saturating_sub(27),
@@ -806,6 +798,46 @@ fn draw_text(x: u64, y: u64, text: &str, color: u32) {
     }
 }
 
+fn draw_window_tasks(width: u64, height: u64) {
+    use crate::window_manager::{self, MAX_WINDOWS};
+    let available = width.saturating_sub(208);
+    let cell_width = (available / MAX_WINDOWS as u64).max(1);
+    let y = height.saturating_sub(36);
+    for slot in 0..MAX_WINDOWS {
+        let Some(window) = window_manager::get(slot) else {
+            continue;
+        };
+        let x = 112 + slot as u64 * cell_width;
+        if x + cell_width > width.saturating_sub(84) {
+            continue;
+        }
+        let background = if window.active {
+            0x004c7480
+        } else if window.minimized {
+            0x00263640
+        } else {
+            0x00304752
+        };
+        fill_rect(x, y, cell_width.saturating_sub(4), 27, background);
+        let label = match window.app {
+            1 => "SURAT",
+            2 => "NOTULEN",
+            3 => "CSV",
+            4 => "BERKAS",
+            5 => "SETELAN",
+            _ => "TERMINAL",
+        };
+        let max_chars = cell_width.saturating_sub(12) / 7;
+        if max_chars >= 2 {
+            let visible = &label[..label.len().min(max_chars as usize)];
+            draw_text(x + 5, y + 10, visible, 0x00ffffff);
+        }
+        if window.minimized {
+            fill_rect(x + 5, y + 23, cell_width.saturating_sub(14), 1, 0x008da5aa);
+        }
+    }
+}
+
 fn sync_active_window() {
     if let Some(window) = crate::window_manager::active() {
         ACTIVE_APP.store(u64::from(window.app), Ordering::Release);
@@ -1128,10 +1160,23 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         draw_desktop();
         return;
     }
-    if y >= height.saturating_sub(TASKBAR_HEIGHT) && x >= 112 && x < 270 {
-        WINDOW_OPEN.store(1, Ordering::Release);
-        WINDOW_MINIMIZED.store(0, Ordering::Release);
-        draw_desktop();
+    if y >= height.saturating_sub(TASKBAR_HEIGHT) && x >= 112 {
+        let available = width.saturating_sub(208);
+        let cell_width = (available / crate::window_manager::MAX_WINDOWS as u64).max(1);
+        let slot = ((x - 112) / cell_width) as usize;
+        if slot < crate::window_manager::MAX_WINDOWS {
+            if let Some(window) = crate::window_manager::get(slot) {
+                if window.minimized {
+                    let _ = crate::window_manager::restore(slot);
+                } else if window.active {
+                    let _ = crate::window_manager::minimize(slot);
+                } else {
+                    let _ = crate::window_manager::focus(slot);
+                }
+                sync_active_window();
+                draw_desktop();
+            }
+        }
     }
 }
 
