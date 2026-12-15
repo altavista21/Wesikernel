@@ -288,11 +288,12 @@ fn menu_bounds() -> (u64, u64, u64, u64, u64) {
 
 fn tile_bounds(index: u64) -> (u64, u64, u64) {
     let compact = WIDTH.load(Ordering::Acquire) < 480;
-    let size = if compact { 48 } else { 60 };
-    let column_gap = if compact { 86 } else { 112 };
-    let row_gap = if compact { 92 } else { 108 };
+    let tiny = HEIGHT.load(Ordering::Acquire) < 280;
+    let size = if tiny { 40 } else if compact { 48 } else { 60 };
+    let column_gap = if compact { 78 } else { 112 };
+    let row_gap = if tiny { 72 } else if compact { 92 } else { 108 };
     let start_x = if compact { 18 } else { 32 };
-    let start_y = if HEIGHT.load(Ordering::Acquire) < 360 { 54 } else { 68 };
+    let start_y = if tiny { 38 } else if HEIGHT.load(Ordering::Acquire) < 360 { 54 } else { 68 };
     let column = index % 2;
     let row = index / 2;
     (start_x + column * column_gap, start_y + row * row_gap, size)
@@ -429,13 +430,15 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
     if MENU_OPEN.load(Ordering::Acquire) != 0 {
         let (mx, my, mw, mh, row_height) = menu_bounds();
         if x >= mx && x < mx + mw && y >= my && y < my + mh {
-            let row = y.saturating_sub(my + 34) / row_height;
             MENU_OPEN.store(0, Ordering::Release);
-            if row < 4 {
-                launch_app(row as u8);
-            } else {
-                draw_desktop();
+            if y >= my + 34 {
+                let row = y.saturating_sub(my + 34) / row_height;
+                if row < 4 {
+                    launch_app(row as u8);
+                    return;
+                }
             }
+            draw_desktop();
             return;
         }
         MENU_OPEN.store(0, Ordering::Release);
