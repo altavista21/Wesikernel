@@ -157,7 +157,6 @@ mod tests {
     }
 }
 
-
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 static CONFIGURED: AtomicBool = AtomicBool::new(false);
@@ -288,7 +287,8 @@ pub fn resolve_dns(name: &[u8], poll_budget: usize) -> Option<net::DnsAnswer> {
         53,
         &query[..query_len],
         &mut frame[34..],
-    ).ok()?;
+    )
+    .ok()?;
     net::write_ipv4_header(
         local_ip,
         dns,
@@ -297,7 +297,8 @@ pub fn resolve_dns(name: &[u8], poll_budget: usize) -> Option<net::DnsAnswer> {
         64,
         udp_len,
         &mut frame[14..34],
-    ).ok()?;
+    )
+    .ok()?;
     ne2000::transmit(&frame[..34 + udp_len]).ok()?;
 
     let mut received = [0_u8; FRAME_CAPACITY];
@@ -312,7 +313,13 @@ pub fn resolve_dns(name: &[u8], poll_budget: usize) -> Option<net::DnsAnswer> {
             _ => continue,
         };
         let ipv4 = match net::Ipv4Packet::parse(ethernet.payload) {
-            Ok(packet) if packet.protocol == 17 && packet.source == dns && packet.destination == local_ip => packet,
+            Ok(packet)
+                if packet.protocol == 17
+                    && packet.source == dns
+                    && packet.destination == local_ip =>
+            {
+                packet
+            }
             _ => continue,
         };
         let udp = match net::UdpDatagram::parse(ipv4.payload) {
