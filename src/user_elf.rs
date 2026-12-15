@@ -420,6 +420,56 @@ pub unsafe fn load(
     })
 }
 
+
+
+/// Unmaps and releases every frame owned by a successfully loaded ELF image.
+///
+/// # Safety
+/// The image address space must be inactive on every CPU and no task may
+/// retain a reference to it. The caller must have reaped the task first.
+pub unsafe fn unload(
+    bytes: &[u8],
+    address_space: &crate::vmm::AddressSpace,
+    image: LoadedUserImage,
+) -> Result<(), UserElfError> {
+    let (_, program_offset, program_count) = validate_image(bytes)?;
+    let mut released = 0_usize;
+
+    for index in 0..program_count {
+        let header_offset = program_offset
+            .checked_add(u64::from(index) * PROGRAM_HEADER_SIZE as u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or(UserElfError::InvalidHeader)?;
+        let segment = match parse_program_header(bytes, header_offset)? {
+            Some(value) => value,
+            None => continue,
+        };
+        let segment_end = segment
+            .virtual_address
+            .checked_add(segment.memory_size)
+            .ok_or(UserElfError::InvalidHeader)?;
+        let first_page = segment.virtual_address & !PAGE_MASK;
+        let last_page = segment_end
+            .checked_add(PAGE_MASK)
+            .ok_or(UserElfError::InvalidHeader)?
+            & !PAGE_MASK;
+        let mut page = first_page;
+
+        while page < last_page {
+            let physical = unsafe { address_space.unmap_page(page) }
+                .map_err(|_| UserElfError::AddressSpace)?;
+            crate::pmm::free_frame(physical).map_err(|_| UserElfError::AddressSpace)?;
+            released = released.checked_add(1).ok_or(UserElfError::ImageTooLarge)?;
+            page = page.checked_add(PAGE_SIZE).ok_or(UserElfError::InvalidHeader)?;
+        }
+    }
+
+    if released != image.mapped_pages {
+        return Err(UserElfError::AddressSpace);
+    }
+    Ok(())
+}
+
 /// Validates parser rejection paths without allocating frames or changing page tables.
 pub fn self_check() -> Result<(), UserElfError> {
     let mut image = [0_u8; 120];
