@@ -721,7 +721,7 @@ fn sync_active_window() {
 }
 
 fn draw_managed_windows() {
-    use crate::window_manager::{self, Window, MAX_WINDOWS};
+    use crate::window_manager::{self, MAX_WINDOWS, Window};
 
     let mut ordered: [Option<Window>; MAX_WINDOWS] = [None; MAX_WINDOWS];
     let mut count = 0;
@@ -730,7 +730,8 @@ fn draw_managed_windows() {
             if !window.minimized {
                 let mut position = count;
                 while position > 0
-                    && ordered[position - 1].is_some_and(|previous| previous.z_order > window.z_order)
+                    && ordered[position - 1]
+                        .is_some_and(|previous| previous.z_order > window.z_order)
                 {
                     ordered[position] = ordered[position - 1];
                     position -= 1;
@@ -761,8 +762,16 @@ fn draw_managed_windows() {
 
 fn window_dimensions() -> (u64, u64) {
     (
-        WIDTH.load(Ordering::Acquire).saturating_sub(48).min(420).max(260),
-        HEIGHT.load(Ordering::Acquire).saturating_sub(120).min(220).max(160),
+        WIDTH
+            .load(Ordering::Acquire)
+            .saturating_sub(48)
+            .min(420)
+            .max(260),
+        HEIGHT
+            .load(Ordering::Acquire)
+            .saturating_sub(120)
+            .min(220)
+            .max(160),
     )
 }
 
@@ -1037,7 +1046,9 @@ fn topmost_window_at(x: u64, y: u64) -> Option<crate::window_manager::Window> {
             }
             let (ww, wh) = window_dimensions();
             if x >= window.x && x < window.x + ww && y >= window.y && y < window.y + wh {
-                if selected.is_none_or(|current: crate::window_manager::Window| window.z_order > current.z_order) {
+                if selected.is_none_or(|current: crate::window_manager::Window| {
+                    window.z_order > current.z_order
+                }) {
                     selected = Some(window);
                 }
             }
@@ -1056,7 +1067,17 @@ fn launch_app(app: u8) {
     let offset = (crate::window_manager::count() as u64 * 24) % 120;
     let x = 56 + offset;
     let y = 72 + offset;
-    if crate::window_manager::open(app, x.min(WIDTH.load(Ordering::Acquire).saturating_sub(ww + 8)), y.min(HEIGHT.load(Ordering::Acquire).saturating_sub(wh + TASKBAR_HEIGHT + 8))).is_none() {
+    if crate::window_manager::open(
+        app,
+        x.min(WIDTH.load(Ordering::Acquire).saturating_sub(ww + 8)),
+        y.min(
+            HEIGHT
+                .load(Ordering::Acquire)
+                .saturating_sub(wh + TASKBAR_HEIGHT + 8),
+        ),
+    )
+    .is_none()
+    {
         return;
     }
     sync_active_window();
