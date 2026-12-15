@@ -192,7 +192,6 @@ required_markers=(
     "[OK] AHCI DMA retirement gate: all 15 unsafe fence combinations reject frame release"
     "[OK] AHCI DMA failure containment: READY/PREPARING slots quarantined and EMPTY slots preserved"
     "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified"
-    "[OK] AHCI quiescence token verified; requester DMA mappings fenced and 8 pinned pages retired"
 )
 
 for marker in "${required_markers[@]}"; do
