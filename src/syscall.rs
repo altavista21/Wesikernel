@@ -12,7 +12,32 @@ const SYSCALL_DRIVER_ENDPOINT_RECEIVE: u64 = 9;
 const SYSCALL_DRIVER_BLOCK_REQUEST: u64 = 10;
 const SYSCALL_CONSOLE_WRITE: u64 = 11;
 const SYSCALL_CONSOLE_READ: u64 = 12;
+const SYSCALL_FS_READ: u64 = 13;
+const SYSCALL_FS_WRITE: u64 = 14;
 const MAX_CONSOLE_WRITE: usize = 256;
+const MAX_FS_PATH: usize = crate::vfs::MAX_PATH;
+const MAX_FS_TRANSFER: usize = 512;
+static SAWITOS_TASK_ID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Restricts the initial user filesystem ABI to the explicitly launched SawitOS process.
+pub fn register_sawitos_task(task_id: crate::scheduler::TaskId) {
+    SAWITOS_TASK_ID.store(task_id.as_u64(), core::sync::atomic::Ordering::Release);
+}
+
+pub fn unregister_sawitos_task(task_id: crate::scheduler::TaskId) {
+    let _ = SAWITOS_TASK_ID.compare_exchange(
+        task_id.as_u64(),
+        0,
+        core::sync::atomic::Ordering::AcqRel,
+        core::sync::atomic::Ordering::Acquire,
+    );
+}
+
+fn sawitos_filesystem_authorized() -> bool {
+    let expected = SAWITOS_TASK_ID.load(core::sync::atomic::Ordering::Acquire);
+    expected != 0
+        && crate::scheduler::current_task_id().is_some_and(|task| task.as_u64() == expected)
+}
 const MAX_USER_IPC_MESSAGE: usize = crate::ipc::MAX_MESSAGE_SIZE;
 const ENOSYS: u64 = (-38_i64) as u64;
 const EAGAIN: u64 = (-11_i64) as u64;
@@ -677,6 +702,123 @@ pub extern "C" fn wesikernel_syscall_handler(
                     }
                 }
                 None => saved.rax = EAGAIN,
+            }
+        }
+        SYSCALL_FS_READ => {
+            if !sawitos_filesystem_authorized() {
+                saved.rax = EINVAL;
+                return frame;
+            }
+            let path_length = match usize::try_from(saved.rsi) {
+                Ok(value) if (1..=MAX_FS_PATH).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let capacity = match usize::try_from(saved.r8) {
+                Ok(value) if (1..=MAX_FS_TRANSFER).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let mut path = [0_u8; MAX_FS_PATH];
+            if unsafe {
+                crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut path[..path_length])
+            }
+            .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            let mut output = [0_u8; MAX_FS_TRANSFER];
+            let mut file = match crate::vfs::open(&path[..path_length], crate::vfs::OpenFlags::READ_ONLY) {
+                Ok(value) => value,
+                Err(_) => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let read_result = file.read(saved.rdx, &mut output[..capacity]);
+            let close_result = file.close();
+            let count = match (read_result, close_result) {
+                (Ok(value), Ok(())) => value,
+                _ => {
+                    saved.rax = EAGAIN;
+                    return frame;
+                }
+            };
+            if count != 0
+                && unsafe {
+                    crate::usercopy::copy_to_user(&address_space, saved.rcx, &output[..count])
+                }
+                .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            saved.rax = count as u64;
+        }
+        SYSCALL_FS_WRITE => {
+            if !sawitos_filesystem_authorized() {
+                saved.rax = EINVAL;
+                return frame;
+            }
+            let path_length = match usize::try_from(saved.rsi) {
+                Ok(value) if (1..=MAX_FS_PATH).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let length = match usize::try_from(saved.r8) {
+                Ok(value) if (1..=MAX_FS_TRANSFER).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let mut path = [0_u8; MAX_FS_PATH];
+            let mut input = [0_u8; MAX_FS_TRANSFER];
+            if unsafe {
+                crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut path[..path_length])
+            }
+            .is_err()
+                || unsafe {
+                    crate::usercopy::copy_from_user(&address_space, saved.rcx, &mut input[..length])
+                }
+                .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            let mut file = match crate::vfs::open(&path[..path_length], crate::vfs::OpenFlags::READ_WRITE) {
+                Ok(value) => value,
+                Err(_) => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let write_result = file.write(saved.rdx, &input[..length]);
+            let close_result = file.close();
+            match (write_result, close_result) {
+                (Ok(count), Ok(())) => saved.rax = count as u64,
+                _ => saved.rax = EAGAIN,
             }
         }
         SYSCALL_DRIVER_BLOCK_REQUEST => {
