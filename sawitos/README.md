@@ -8,9 +8,9 @@ Deliver a small, understandable system that boots reliably and offers a beginner
 
 ## Important status
 
-**Early executable shell milestone.** The kernel build now compiles a separate SawitOS Ring 3 shell ELF, loads it through the verified ELF loader, and starts it after kernel self-checks. Bounded COM1 input/output syscalls are available. The first shell includes a checked calculator and administrative text templates. This is not yet a general-purpose office workstation: input/output is serial-only and userland does not yet have filesystem access.
+**Early shell and bounded filesystem milestone.** The kernel build compiles a separate SawitOS Ring 3 shell ELF, loads it through the ELF loader, and starts it after kernel self-checks. Bounded COM1 input/output syscalls are available. Task-scoped VFS read and in-place write syscalls now expose existing files to the SawitOS shell through checked user-copy buffers. The shell has `baca` and `tulis` commands in addition to its calculator and administrative text templates. The filesystem API is intentionally limited: it cannot create, truncate, append, or extend files. This is not yet a general-purpose office workstation: input/output is serial-only and there is no graphical display or keyboard driver.
 
-The current Wesikernel provides serial diagnostics, Ring 3 task support, IPC/syscall foundations, a block layer, VFS, and a FAT32 backend. Its current syscall ABI does not yet expose general console input/output to Ring 3. The VFS/FAT32 path is also a constrained initial implementation: file creation, truncation, append, and size-changing writes are not supported. These gaps must be addressed before a real interactive shell and normal file-management tools can work.
+The current Wesikernel provides serial diagnostics, Ring 3 task support, IPC/syscall foundations, a block layer, VFS, and a FAT32 backend. SawitOS console and filesystem syscalls are bounded and restricted to the registered shell task. FAT32 file creation, truncation, append, and size-changing writes remain unsupported. The shell still uses COM1 serial input/output; PS/2 keyboard support, a framebuffer console, and a graphical desktop remain future work.
 
 ## Design rules
 
