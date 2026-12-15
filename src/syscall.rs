@@ -621,14 +621,26 @@ pub extern "C" fn wesikernel_syscall_handler(
         SYSCALL_CONSOLE_WRITE => {
             let length = match usize::try_from(saved.rsi) {
                 Ok(value) if (1..=MAX_CONSOLE_WRITE).contains(&value) => value,
-                _ => { saved.rax = EINVAL; return frame; }
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
             };
             let address_space = match crate::scheduler::current_task_address_space() {
-                Some(value) => value, None => { saved.rax = EINVAL; return frame; }
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
             };
             let mut bytes = [0_u8; MAX_CONSOLE_WRITE];
-            if unsafe { crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut bytes[..length]) }.is_err() {
-                saved.rax = EFAULT; return frame;
+            if unsafe {
+                crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut bytes[..length])
+            }
+            .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
             }
             match core::str::from_utf8(&bytes[..length]) {
                 Ok(message) if crate::serial::write_str(message) => saved.rax = length as u64,
@@ -636,18 +648,29 @@ pub extern "C" fn wesikernel_syscall_handler(
             }
         }
         SYSCALL_CONSOLE_READ => {
-            if saved.rsi != 1 { saved.rax = EINVAL; return frame; }
+            if saved.rsi != 1 {
+                saved.rax = EINVAL;
+                return frame;
+            }
             let address_space = match crate::scheduler::current_task_address_space() {
                 Some(value) => value, None => { saved.rax = EINVAL; return frame; }
             };
-            if address_space.validate_user_range(saved.rdi, 1, true, false).is_err() {
-                saved.rax = EFAULT; return frame;
+            if address_space
+                .validate_user_range(saved.rdi, 1, true, false)
+                .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
             }
             match crate::serial::receive_byte() {
                 Some(byte) => {
-                    if unsafe { crate::usercopy::copy_to_user(&address_space, saved.rdi, &[byte]) }.is_ok() {
+                    if unsafe { crate::usercopy::copy_to_user(&address_space, saved.rdi, &[byte]) }
+                        .is_ok()
+                    {
                         saved.rax = 1;
-                    } else { saved.rax = EFAULT; }
+                    } else {
+                        saved.rax = EFAULT;
+                    }
                 }
                 None => saved.rax = EAGAIN,
             }
