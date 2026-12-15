@@ -1136,7 +1136,8 @@ pub extern "C" fn _start() -> ! {
                                                                     halt_forever();
                                                                 }
                                                             }
-                                                            if !ahci::dma_retirement_gate_self_check() {
+                                                            if !ahci::dma_retirement_gate_self_check(
+                                                            ) {
                                                                 let _ = serial::write_line(
                                                                     "ERROR: AHCI DMA retirement gate self-check failed",
                                                                 );
