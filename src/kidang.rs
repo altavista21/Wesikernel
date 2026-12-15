@@ -63,7 +63,10 @@ pub fn parse_url(url: &[u8]) -> Result<HttpUrl<'_>, BrowserError> {
     let path = if suffix.is_empty() || suffix[0] == b'#' {
         b"/".as_slice()
     } else if suffix[0] == b'/' {
-        let fragment = suffix.iter().position(|byte| *byte == b'#').unwrap_or(suffix.len());
+        let fragment = suffix
+            .iter()
+            .position(|byte| *byte == b'#')
+            .unwrap_or(suffix.len());
         &suffix[..fragment]
     } else {
         return Err(BrowserError::InvalidUrl);
