@@ -7,6 +7,7 @@ pub mod apic;
 pub mod block;
 pub mod capability;
 pub mod device_broker;
+pub mod display;
 pub mod dma_policy;
 pub mod driver;
 pub mod driver_protocol;
@@ -441,6 +442,12 @@ pub extern "C" fn _start() -> ! {
         halt_forever();
     }
     let _ = serial::write_line("[OK] HHDM");
+
+    if display::initialize() {
+        let _ = serial::write_line("[OK] SawitOS framebuffer desktop initialized");
+    } else {
+        let _ = serial::write_line("[INFO] SawitOS graphical framebuffer unavailable; serial console remains active");
+    }
 
     let acpi_summary = match acpi::initialize() {
         Ok(summary) => {
