@@ -653,7 +653,11 @@ pub extern "C" fn wesikernel_syscall_handler(
                 return frame;
             }
             let address_space = match crate::scheduler::current_task_address_space() {
-                Some(value) => value, None => { saved.rax = EINVAL; return frame; }
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
             };
             if address_space
                 .validate_user_range(saved.rdi, 1, true, false)
