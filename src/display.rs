@@ -198,7 +198,10 @@ pub fn write_str(message: &str) {
 }
 
 fn wallpaper_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    Some(u16::from_le_bytes([*bytes.get(offset)?, *bytes.get(offset + 1)?]))
+    Some(u16::from_le_bytes([
+        *bytes.get(offset)?,
+        *bytes.get(offset + 1)?,
+    ]))
 }
 
 fn wallpaper_u32(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -242,7 +245,11 @@ fn draw_wallpaper(screen_width: u64, screen_height: u64) {
     }
     let palette_start = 14 + dib_size;
     let palette_count = wallpaper_u32(bytes, 46).unwrap_or(0);
-    let palette_count = if palette_count == 0 { 256 } else { palette_count as usize };
+    let palette_count = if palette_count == 0 {
+        256
+    } else {
+        palette_count as usize
+    };
     if palette_count > 256 || palette_start.saturating_add(palette_count * 4) > pixel_offset {
         return;
     }
@@ -254,17 +261,26 @@ fn draw_wallpaper(screen_width: u64, screen_height: u64) {
         Some(value) => value,
         None => return,
     };
-    if pixel_offset.checked_add(image_bytes).is_none_or(|end| end > bytes.len()) {
+    if pixel_offset
+        .checked_add(image_bytes)
+        .is_none_or(|end| end > bytes.len())
+    {
         return;
     }
 
     let top_down = signed_height < 0;
     for y in 0..screen_height {
-        let source_y = (y as usize * image_height / screen_height.max(1) as usize).min(image_height - 1);
-        let row = if top_down { source_y } else { image_height - 1 - source_y };
+        let source_y =
+            (y as usize * image_height / screen_height.max(1) as usize).min(image_height - 1);
+        let row = if top_down {
+            source_y
+        } else {
+            image_height - 1 - source_y
+        };
         let row_offset = pixel_offset + row * row_stride;
         for x in 0..screen_width {
-            let source_x = (x as usize * image_width / screen_width.max(1) as usize).min(image_width - 1);
+            let source_x =
+                (x as usize * image_width / screen_width.max(1) as usize).min(image_width - 1);
             let index = bytes[row_offset + source_x] as usize;
             if index >= palette_count {
                 continue;
