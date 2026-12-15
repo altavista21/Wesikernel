@@ -630,7 +630,6 @@ fn map_error(error: Fat32Error) -> VfsError {
         _ => VfsError::Io,
     }
 }
- 
 const ZERO_BUFFER: [u8; SECTOR_SIZE] = [0; SECTOR_SIZE];
 const MAX_FILE_SIZE: u64 = 64 * 1024 * 1024;
 
