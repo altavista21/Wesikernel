@@ -76,6 +76,7 @@ static WINDOW_DRAGGING: AtomicU64 = AtomicU64::new(0);
 static DRAG_OFFSET_X: AtomicU64 = AtomicU64::new(0);
 static DRAG_OFFSET_Y: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_APP: AtomicU64 = AtomicU64::new(0);
+static LIGHT_THEME: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static FILE_MANAGER_PATH_LEN: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_PAGE_OFFSET: AtomicU64 = AtomicU64::new(0);
@@ -199,13 +200,14 @@ fn draw_desktop() {
     let height = HEIGHT.load(Ordering::Relaxed);
 
     // Calm two-tone workspace with restrained highlights.
-    fill_rect(0, 0, width, height, 0x002d5360);
+    let light = LIGHT_THEME.load(Ordering::Acquire) != 0;
+    fill_rect(0, 0, width, height, if light { 0x00c8d5d8 } else { 0x002d5360 });
     fill_rect(
         0,
         TOP_PANEL_HEIGHT,
         width,
         height.saturating_sub(TOP_PANEL_HEIGHT + TASKBAR_HEIGHT),
-        0x00365f6b,
+        if light { 0x00e1e9e9 } else { 0x00365f6b },
     );
     fill_rect(0, 0, width, TOP_PANEL_HEIGHT, 0x001b2b34);
     fill_rect(
@@ -230,9 +232,9 @@ fn draw_desktop() {
     draw_text(112, 12, "DESKTOP", 0x00dce8e9);
     draw_text(width.saturating_sub(82), 12, "SISTEM", 0x00dce8e9);
 
-    let colors = [0x003b82a0, 0x006a8f62, 0x008b735b, 0x006d7390, 0x007b8491];
-    let labels = ["TERMINAL", "SURAT", "NOTULEN", "DATA CSV", "BERKAS"];
-    for index in 0..5 {
+    let colors = [0x003b82a0, 0x006a8f62, 0x008b735b, 0x006d7390, 0x007b8491, 0x005b8580];
+    let labels = ["TERMINAL", "SURAT", "NOTULEN", "DATA CSV", "BERKAS", "PENGATURAN"];
+    for index in 0..6 {
         let (x, tile_y, tile_size) = tile_bounds(index as u64);
         let color = colors[index];
         // Soft tile shadow and simple document-style glyph.
@@ -593,6 +595,7 @@ fn active_app_title() -> &'static str {
         2 => "NOTULEN",
         3 => "DATA CSV",
         4 => "PENGELOLA BERKAS",
+        5 => "PENGATURAN",
         _ => "TERMINAL",
     }
 }
@@ -603,7 +606,7 @@ fn draw_application_menu() {
     let compact = height < 360;
     let row_height = if compact { 30 } else { 36 };
     let menu_width = width.min(224);
-    let menu_height = row_height * 5 + 42;
+    let menu_height = row_height * 6 + 42;
     let x = 8;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
     fill_rect(x + 3, y + 3, menu_width, menu_height, 0x0015232b);
@@ -616,6 +619,7 @@ fn draw_application_menu() {
         "NOTULEN RAPAT",
         "DATA CSV",
         "PENGELOLA BERKAS",
+        "PENGATURAN TAMPILAN",
     ];
     for (index, label) in labels.iter().enumerate() {
         let row_y = y + 34 + index as u64 * row_height;
@@ -714,11 +718,20 @@ fn draw_window() {
         2 => "NOTULEN RAPAT",
         3 => "DATA CSV",
         4 => "PENGELOLA BERKAS",
+        5 => "PENGATURAN TAMPILAN",
         _ => "TERMINAL",
     };
     draw_text(x + 12, y + 11, title, 0x00ffffff);
     fill_rect(x + window_width - 42, y + 7, 12, 12, 0x006a8f62);
     fill_rect(x + window_width - 22, y + 7, 12, 12, 0x00c45b54);
+    if ACTIVE_APP.load(Ordering::Acquire) == 5 {
+        draw_text(x + 14, y + 44, "TEMA DESKTOP", 0x001a303d);
+        let light = LIGHT_THEME.load(Ordering::Acquire) != 0;
+        fill_rect(x + 12, y + 58, window_width - 24, 30, if light { 0x00dce9e9 } else { 0x00304752 });
+        draw_text(x + 22, y + 69, if light { "MODE TERANG: AKTIF" } else { "MODE GELAP: AKTIF" }, if light { 0x001a303d } else { 0x00ffffff });
+        draw_text(x + 14, y + 102, "KLIK PANEL UNTUK MENGGANTI TEMA", 0x00556870);
+        return;
+    }
     if ACTIVE_APP.load(Ordering::Acquire) == 4 {
         draw_file_manager(x, y, window_width, window_height);
         CURSOR_X.store(x + 14, Ordering::Release);
@@ -845,7 +858,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
             MENU_OPEN.store(0, Ordering::Release);
             if y >= my + 34 {
                 let row = y.saturating_sub(my + 34) / row_height;
-                if row < 5 {
+                if row < 6 {
                     launch_app(row as u8);
                     return;
                 }
@@ -861,6 +874,13 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         let wx = WINDOW_X.load(Ordering::Acquire);
         let wy = WINDOW_Y.load(Ordering::Acquire);
         let ww = width.saturating_sub(48).min(420).max(260);
+        if ACTIVE_APP.load(Ordering::Acquire) == 5
+            && x >= wx + 8 && x < wx + ww - 8 && y >= wy + 54 && y < wy + 94
+        {
+            LIGHT_THEME.fetch_xor(1, Ordering::AcqRel);
+            draw_desktop();
+            return;
+        }
         if ACTIVE_APP.load(Ordering::Acquire) == 4
             && file_manager_click(
                 x,
@@ -893,7 +913,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         }
     }
 
-    for index in 0..5 {
+    for index in 0..6 {
         let (tile_x, tile_y, tile_size) = tile_bounds(index);
         if x >= tile_x && x < tile_x + tile_size && y >= tile_y && y < tile_y + tile_size + 22 {
             launch_app(index as u8);
@@ -927,7 +947,7 @@ fn launch_app(app: u8) {
         1 => b"surat /fat32/Surat.txt\n",
         2 => b"agenda /fat32/Notulen.txt\n",
         3 => b"csv /fat32/Data.csv\n",
-        4 => b"",
+        4 | 5 => b"",
         _ => b"clear\n",
     };
     if !command.is_empty() {
