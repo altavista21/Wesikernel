@@ -133,6 +133,7 @@ required_markers=(
     "[OK] VT-d capability and requester-domain self-check: endpoint/sub-hierarchy PCI paths, address widths, and bounded domain IDs verified"
     "[OK] VT-d DMA permission encodings: AHCI command, FIS, and data page access directions verified"
     "[OK] VT-d TES activation completed before AHCI bus mastering; requester DMA is IOMMU-confined"
+    "[OK] VT-d requester inventory complete: all enumerated PCI functions have unique prepared domains"
     "[OK] AHCI DMA isolation: four pinned pages mapped into active VT-d domain before BME"
     "[OK] VT-d hardware discovery:"
     "[OK] VT-d root/context tables:"
