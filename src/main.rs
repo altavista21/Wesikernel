@@ -24,6 +24,7 @@ pub mod keyboard;
 pub mod memory;
 pub mod ne2000;
 pub mod net;
+pub mod net_runtime;
 pub mod office;
 mod pat;
 pub mod pci;
@@ -1451,6 +1452,24 @@ pub extern "C" fn _start() -> ! {
         bus_master_enabled_count,
         bus_master_domain_count
     );
+
+    if ne2000::mac_address().is_some() {
+        match net_runtime::acquire_dhcp(100_000) {
+            Some(lease) => {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "[OK] DHCPv4 lease acquired: {}.{}.{}.{}; router {}.{}.{}.{}; DNS {}.{}.{}.{}; lease {} seconds",
+                    lease.address[0], lease.address[1], lease.address[2], lease.address[3],
+                    lease.router[0], lease.router[1], lease.router[2], lease.router[3],
+                    lease.dns[0], lease.dns[1], lease.dns[2], lease.dns[3],
+                    lease.lease_seconds
+                );
+            }
+            None => {
+                let _ = serial::write_line("[WARN] DHCPv4 did not complete within the bounded startup poll; network configuration remains unavailable");
+            }
+        }
+    }
 
     if let Err(error) = apic::initialize(&apic_info, &apic_registers) {
         let _ = writeln!(
