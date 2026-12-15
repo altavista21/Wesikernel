@@ -2094,8 +2094,17 @@ pub extern "C" fn _start() -> ! {
 }
 
 fn run_ring3_ahci_driver_launch_test() {
+    const DRIVER_DATA_PAGE: u64 = 0x0050_0000;
+    const DRIVER_REQUEST_PAGE: u64 = 0x0060_0000;
     const DRIVER_STACK_PAGE: u64 = 0x007f_f000;
     const DRIVER_STACK_TOP: u64 = 0x0080_0000;
+    const DRIVER_REQUEST_ID: u64 = 1;
+    const DRIVER_TRANSFER_LENGTH: u32 = 512;
+
+    let device = device_broker::first_bound_block_device_id().unwrap_or_else(|| {
+        let _ = serial::write_line("ERROR: AHCI Ring 3 driver has no bound block device");
+        halt_forever();
+    });
     let mut address_space = match vmm::create_address_space() {
         Ok(value) => value,
         Err(error) => {
@@ -2118,18 +2127,36 @@ fn run_ring3_ahci_driver_launch_test() {
             halt_forever();
         }
     };
+    let data_frame = allocate_ring3_test_frame("AHCI driver data");
+    let request_frame = allocate_ring3_test_frame("AHCI driver request");
     let stack_frame = allocate_ring3_test_frame("AHCI driver stack");
-    let map_result = unsafe {
-        address_space.map_page(DRIVER_STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA)
+    let mapped = unsafe {
+        address_space
+            .map_page(DRIVER_DATA_PAGE, data_frame, vmm::PageFlags::USER_DATA)
+            .and_then(|()| {
+                address_space.map_page(
+                    DRIVER_REQUEST_PAGE,
+                    request_frame,
+                    vmm::PageFlags::USER_DATA,
+                )
+            })
+            .and_then(|()| {
+                address_space.map_page(
+                    DRIVER_STACK_PAGE,
+                    stack_frame,
+                    vmm::PageFlags::USER_DATA,
+                )
+            })
     };
-    if let Err(error) = map_result {
+    if let Err(error) = mapped {
         let _ = writeln!(
             serial::SerialWriter,
-            "ERROR: AHCI Ring 3 stack mapping: {:?}",
+            "ERROR: AHCI Ring 3 user memory mapping: {:?}",
             error
         );
         halt_forever();
     }
+
     let task_id = match unsafe {
         scheduler::spawn_user_in_address_space(loaded.entry, DRIVER_STACK_TOP, &address_space)
     } {
@@ -2143,6 +2170,54 @@ fn run_ring3_ahci_driver_launch_test() {
             halt_forever();
         }
     };
+    let capability = match device_broker::grant_block_access(task_id, device, false) {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: AHCI Ring 3 block capability grant: {:?}",
+                error
+            );
+            halt_forever();
+        }
+    };
+
+    // Fixed-width protocol request: READ LBA 0, 512 bytes, request ID 1.
+    // The data and request pages are user-mapped, while the capability is
+    // scoped to this task and carries READ rights only.
+    write_ring3_test_u64(
+        request_frame,
+        0,
+        u64::from(driver_protocol::DRIVER_PROTOCOL_VERSION)
+            | (u64::from(driver_protocol::DriverOperation::Read as u16) << 16),
+        "AHCI driver request header",
+    );
+    write_ring3_test_u64(
+        request_frame,
+        8,
+        capability.as_raw(),
+        "AHCI driver request capability",
+    );
+    write_ring3_test_u64(
+        request_frame,
+        16,
+        DRIVER_REQUEST_ID,
+        "AHCI driver request ID",
+    );
+    write_ring3_test_u64(request_frame, 24, 0, "AHCI driver request LBA");
+    write_ring3_test_u64(
+        request_frame,
+        32,
+        DRIVER_DATA_PAGE,
+        "AHCI driver request buffer",
+    );
+    write_ring3_test_u64(
+        request_frame,
+        40,
+        u64::from(DRIVER_TRANSFER_LENGTH),
+        "AHCI driver request length",
+    );
+
     if let Err(error) = scheduler::run() {
         let _ = writeln!(
             serial::SerialWriter,
@@ -2154,7 +2229,7 @@ fn run_ring3_ahci_driver_launch_test() {
     if !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed) {
         let _ = writeln!(
             serial::SerialWriter,
-            "ERROR: AHCI Ring 3 driver did not exit cleanly: {:?}",
+            "ERROR: AHCI Ring 3 block request did not complete: {:?}",
             scheduler::task_statistics(task_id)
         );
         halt_forever();
@@ -2168,12 +2243,18 @@ fn run_ring3_ahci_driver_launch_test() {
         halt_forever();
     }
     unmap_ring3_test_page(&address_space, DRIVER_STACK_PAGE, stack_frame);
-    if unsafe { address_space.destroy() }.is_err() || pmm::free_frame(stack_frame).is_err() {
+    unmap_ring3_test_page(&address_space, DRIVER_REQUEST_PAGE, request_frame);
+    unmap_ring3_test_page(&address_space, DRIVER_DATA_PAGE, data_frame);
+    if unsafe { address_space.destroy() }.is_err()
+        || pmm::free_frame(stack_frame).is_err()
+        || pmm::free_frame(request_frame).is_err()
+        || pmm::free_frame(data_frame).is_err()
+    {
         let _ = serial::write_line("ERROR: AHCI Ring 3 driver address-space cleanup failed");
         halt_forever();
     }
     let _ = serial::write_line(
-        "[OK] AHCI driver ELF: loaded into a private address space, entered Ring 3, passed syscall ABI checks, exited, and released all image/stack frames",
+        "[OK] AHCI Ring 3 ELF: issued a capability-checked 512-byte block read through syscall 10, exited, and released private image/request/data/stack frames",
     );
 }
 
