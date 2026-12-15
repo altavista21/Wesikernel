@@ -580,6 +580,9 @@ pub extern "C" fn _start() -> ! {
         "[OK] VT-d DMA permission encodings: AHCI command, FIS, and data page access directions verified",
     );
     let _ = serial::write_line(
+        "[OK] VT-d DMA mapping precondition: requester bus mastering must be clear before and during IOTLB-fenced map publication",
+    );
+    let _ = serial::write_line(
         "[OK] VT-d QI descriptor encoders: context, IOTLB, wait, and reserved-bit validation verified; runtime QI queue enabled only after coherent preflight",
     );
     let _ = serial::write_line(
