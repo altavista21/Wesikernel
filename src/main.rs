@@ -2263,7 +2263,7 @@ fn run_ring3_ahci_driver_launch_test() {
         halt_forever();
     }
     let _ = serial::write_line(
-        "[OK] AHCI Ring 3 ELF: issued a capability-checked 512-byte block read through syscall 10, exited, and released private image/request/data/stack frames",
+        "[OK] AHCI Ring 3 ELF: rejected a write with READ-only capability, completed a capability-checked 512-byte block read, exited, and released private frames",
     );
 }
 

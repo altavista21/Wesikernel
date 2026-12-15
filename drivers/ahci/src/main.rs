@@ -7,6 +7,7 @@
 
 use core::arch::asm;
 use core::panic::PanicInfo;
+use core::ptr;
 
 const SYSCALL_PING: u64 = 0;
 const SYSCALL_ABI_VERSION: u64 = 1;
@@ -16,6 +17,9 @@ const PING_MAGIC: u64 = 0x5753_494b;
 const REQUEST_ADDRESS: u64 = 0x0060_0000;
 const EXPECTED_TRANSFER: u64 = 512;
 const EXPECTED_REQUEST_ID: u64 = 1;
+const OPERATION_READ: u16 = 1;
+const OPERATION_WRITE: u16 = 2;
+const SYSCALL_EINVAL: u64 = (-22_i64) as u64;
 
 #[inline(always)]
 fn syscall0(number: u64) -> u64 {
@@ -62,6 +66,22 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
+    // A READ-only capability must reject a write through the actual Ring 3 syscall path.
+    // SAFETY: REQUEST_ADDRESS is the writable user request page mapped for this task.
+    unsafe {
+        ptr::write_volatile((REQUEST_ADDRESS + 2) as *mut u16, OPERATION_WRITE);
+    }
+    let (write_result, _) = submit_block_request(REQUEST_ADDRESS);
+    if write_result != SYSCALL_EINVAL {
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+
+    // SAFETY: The same user-owned request page remains mapped and writable.
+    unsafe {
+        ptr::write_volatile((REQUEST_ADDRESS + 2) as *mut u16, OPERATION_READ);
+    }
     let (transferred, request_id) = submit_block_request(REQUEST_ADDRESS);
     if transferred != EXPECTED_TRANSFER || request_id != EXPECTED_REQUEST_ID {
         loop {

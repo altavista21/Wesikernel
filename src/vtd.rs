@@ -2949,12 +2949,10 @@ pub fn runtime_dma_mapping_self_check() -> bool {
         if address_width == 0 || host_address_width == 0 {
             return false;
         }
-        let mut tested_domain = false;
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
             if record.load(Ordering::Acquire) == 0 {
                 continue;
             }
-            tested_domain = true;
             let domain_id = (domain_index + 1) as u16;
             let permissions = [(true, false), (false, true), (true, true)];
             for (page_index, (readable, writable)) in permissions.iter().copied().enumerate() {
@@ -2972,9 +2970,6 @@ pub fn runtime_dma_mapping_self_check() -> bool {
                 }
             }
             return true;
-        }
-        if tested_domain {
-            return false;
         }
     }
     false
@@ -4831,7 +4826,6 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
         if register_base == 0 {
             continue;
         }
-        let host_width = VTD_HOST_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire) as u8;
         let address_width =
             VTD_SECOND_LEVEL_ADDRESS_WIDTHS[unit_index].load(Ordering::Acquire) as u8;
         for (domain_index, record) in VTD_DEVICE_DOMAINS[unit_index].iter().enumerate() {
@@ -5934,7 +5928,7 @@ fn rollback_mappings(summary: &VtdSummary) -> Result<(), VtdError> {
 
 fn detect_cpu_cache_line_size() -> Option<usize> {
     // SAFETY: CPUID leaf 1 is available on x86-64 and has no memory side effects.
-    let features = unsafe { core::arch::x86_64::__cpuid(1) };
+    let features = core::arch::x86_64::__cpuid(1);
     if features.edx & (1 << 19) == 0 {
         return None;
     }
