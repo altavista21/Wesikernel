@@ -558,7 +558,7 @@ fn browse_local_html(path: &str) {
     }
     if path.starts_with("http://") || path.starts_with("https://") {
         if !path.starts_with("http://") {
-            print("Kidang saat ini hanya menerima HTTP. HTTPS menunggu TLS dan validasi sertifikat.\\r\\n");
+            print("Kidang saat ini hanya menerima HTTP. HTTPS menunggu TLS dan validasi sertifikat.\r\n");
             return;
         }
         let mut page = [0_u8; 4096];
@@ -571,18 +571,18 @@ fn browse_local_html(path: &str) {
             0,
         );
         if (length as i64) < 0 || length > page.len() as u64 {
-            print("Kidang gagal memuat halaman. Periksa jaringan, DNS, atau dukungan server.\\r\\n");
+            print("Kidang gagal memuat halaman. Periksa jaringan, DNS, atau dukungan server.\r\n");
             return;
         }
-        print("\\r\\nKIDANG | ");
+        print("\r\nKIDANG | ");
         print(path);
-        print("\\r\\n----------------------------------------\\r\\n");
+        print("\r\n----------------------------------------\r\n");
         if let Ok(text) = core::str::from_utf8(&page[..length as usize]) {
             print(text);
         } else {
-            print("Halaman berisi teks yang tidak valid.\\r\\n");
+            print("Halaman berisi teks yang tidak valid.\r\n");
         }
-        print("\\r\\n\\r\\n[akhir halaman Kidang]\\r\\n");
+        print("\r\n\r\n[akhir halaman Kidang]\r\n");
         return;
     }
     let mut offset = 0_u64;
