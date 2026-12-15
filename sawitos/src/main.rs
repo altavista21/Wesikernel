@@ -256,9 +256,7 @@ fn filesystem_self_check() -> bool {
         Ok(count) => count,
         Err(_) => return false,
     };
-    if count != original.len()
-        || write_file("/fat32/MULTI.BIN", 0, &original) != Ok(count)
-    {
+    if count != original.len() || write_file("/fat32/MULTI.BIN", 0, &original) != Ok(count) {
         return false;
     }
     let mut readback = [0_u8; 32];
