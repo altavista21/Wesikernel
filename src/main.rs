@@ -2141,11 +2141,7 @@ fn run_ring3_ahci_driver_launch_test() {
                 )
             })
             .and_then(|()| {
-                address_space.map_page(
-                    DRIVER_STACK_PAGE,
-                    stack_frame,
-                    vmm::PageFlags::USER_DATA,
-                )
+                address_space.map_page(DRIVER_STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA)
             })
     };
     if let Err(error) = mapped {
