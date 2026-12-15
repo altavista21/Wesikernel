@@ -374,7 +374,7 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     draw_text(
         x + 12,
         y + window_height - 18,
-        "KLIK FOLDER / FILE UNTUK MEMBUKA",
+        "PILIH ITEM; KLIK LAGI UNTUK BUKA",
         0x00556870,
     );
 }
@@ -517,10 +517,10 @@ fn file_manager_click(
             let page_size = ((window_height.saturating_sub(88)) / 14).min(8).max(1);
             FILE_MANAGER_PAGE_OFFSET.fetch_add(page_size, Ordering::AcqRel);
             draw_desktop();
-        } else if pointer_x < window_x + 170 {
+        } else if pointer_x < window_x + 140 {
             let _ = create_file_manager_directory();
             draw_desktop();
-        } else if pointer_x < window_x + 245 {
+        } else if pointer_x < window_x + 210 {
             if FILE_MANAGER_DELETE_ARMED.swap(1, Ordering::AcqRel) != 0 {
                 let mut selected = [0_u8; 256];
                 if let Some(length) = file_manager_selected_path(&mut selected) {
