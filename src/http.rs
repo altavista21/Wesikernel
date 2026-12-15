@@ -18,6 +18,7 @@ pub enum HttpError {
 pub struct HttpResponse<'a> {
     pub status: u16,
     pub content_length: Option<usize>,
+    pub chunked: bool,
     pub content_type: Option<&'a [u8]>,
     pub body: &'a [u8],
     pub headers_length: usize,
@@ -105,6 +106,7 @@ pub fn parse_response(bytes: &[u8]) -> Result<HttpResponse<'_>, HttpError> {
 
     let mut content_length = None;
     let mut content_type = None;
+    let mut chunked = false;
     let mut cursor = if first_end < header.len() {
         first_end + 2
     } else {
@@ -134,22 +136,70 @@ pub fn parse_response(bytes: &[u8]) -> Result<HttpResponse<'_>, HttpError> {
             content_length = Some(parsed);
         } else if eq_ascii_case(name, b"content-type") {
             content_type = Some(value);
-        } else if eq_ascii_case(name, b"transfer-encoding") && !eq_ascii_case(value, b"identity") {
-            return Err(HttpError::UnsupportedTransferEncoding);
+        } else if eq_ascii_case(name, b"transfer-encoding") {
+            if eq_ascii_case(value, b"chunked") {
+                chunked = true;
+            } else if !eq_ascii_case(value, b"identity") {
+                return Err(HttpError::UnsupportedTransferEncoding);
+            }
         }
     }
     let body_start = header_end + 4;
     let body = &bytes[body_start..];
-    if content_length.is_some_and(|length| body.len() > length) {
+    if chunked && content_length.is_some() {
+        return Err(HttpError::InvalidResponse);
+    }
+    if !chunked && content_length.is_some_and(|length| body.len() > length) {
         return Err(HttpError::InvalidResponse);
     }
     Ok(HttpResponse {
         status,
         content_length,
+        chunked,
         content_type,
         body,
         headers_length: body_start,
     })
+}
+
+
+/// Decodes a complete HTTP chunked body into a caller-owned bounded buffer.
+pub fn decode_chunked(input: &[u8], output: &mut [u8]) -> Result<usize, HttpError> {
+    let mut cursor = 0_usize;
+    let mut written = 0_usize;
+    loop {
+        let line_end = find_bytes(&input[cursor..], b"\r\n")
+            .ok_or(HttpError::InvalidResponse)? + cursor;
+        let line = &input[cursor..line_end];
+        let size_end = line.iter().position(|byte| *byte == b';').unwrap_or(line.len());
+        let size_text = trim_ascii(&line[..size_end]);
+        if size_text.is_empty() || size_text.len() > 16 {
+            return Err(HttpError::InvalidResponse);
+        }
+        let size = core::str::from_utf8(size_text)
+            .ok()
+            .and_then(|text| usize::from_str_radix(text, 16).ok())
+            .ok_or(HttpError::InvalidResponse)?;
+        cursor = line_end + 2;
+        if size == 0 {
+            if input.get(cursor..cursor + 2) == Some(b"\r\n") {
+                return Ok(written);
+            }
+            let trailer_end = find_bytes(&input[cursor..], b"\r\n\r\n")
+                .ok_or(HttpError::InvalidResponse)? + cursor;
+            return if trailer_end <= input.len() { Ok(written) } else { Err(HttpError::InvalidResponse) };
+        }
+        let end = cursor.checked_add(size).ok_or(HttpError::BodyTooLarge)?;
+        let framed_end = end.checked_add(2).ok_or(HttpError::BodyTooLarge)?;
+        if framed_end > input.len() || input[end..framed_end] != *b"\r\n" {
+            return Err(HttpError::InvalidResponse);
+        }
+        let output_end = written.checked_add(size).filter(|value| *value <= output.len())
+            .ok_or(HttpError::BodyTooLarge)?;
+        output[written..output_end].copy_from_slice(&input[cursor..end]);
+        written = output_end;
+        cursor = framed_end;
+    }
 }
 
 #[cfg(test)]
@@ -176,13 +226,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_chunked_until_decoder_exists() {
-        let response =
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
-        assert_eq!(
-            parse_response(response),
-            Err(HttpError::UnsupportedTransferEncoding)
-        );
+    fn decodes_chunked_body() {
+        let response = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+        let parsed = parse_response(response).unwrap();
+        assert!(parsed.chunked);
+        let mut output = [0_u8; 16];
+        let length = decode_chunked(parsed.body, &mut output).unwrap();
+        assert_eq!(&output[..length], b"hello");
     }
 
     #[test]

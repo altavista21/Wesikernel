@@ -145,10 +145,12 @@ pub fn fetch_http(url: &[u8], output: &mut [u8]) -> Result<usize, BrowserError> 
         response[used..end].copy_from_slice(&segment[..count]);
         used = end;
         if let Ok(parsed_response) = crate::http::parse_response(&response[..used]) {
-            if parsed_response
+            let fixed_complete = parsed_response
                 .content_length
-                .is_some_and(|n| parsed_response.body.len() >= n)
-            {
+                .is_some_and(|n| parsed_response.body.len() >= n);
+            let chunked_complete = parsed_response.chunked
+                && crate::http::decode_chunked(parsed_response.body, &mut [0_u8; RESPONSE_CAPACITY]).is_ok();
+            if fixed_complete || chunked_complete {
                 break;
             }
         } else if used == response.len() {
@@ -179,6 +181,10 @@ pub fn fetch_http(url: &[u8], output: &mut [u8]) -> Result<usize, BrowserError> 
             return Err(BrowserError::UnsupportedContent);
         }
     }
+    if parsed_response.chunked {
+        return crate::http::decode_chunked(parsed_response.body, output)
+            .map_err(|_| BrowserError::ResponseFailure);
+    }
     let length = parsed_response
         .content_length
         .unwrap_or(parsed_response.body.len())
@@ -197,6 +203,7 @@ pub fn html_to_text(input: &[u8], output: &mut [u8]) -> Result<usize, BrowserErr
     let mut in_tag = false;
     let mut tag = [0_u8; 24];
     let mut tag_len = 0;
+    let mut tag_done = false;
     let mut skipping = 0_u8;
     let mut pending_space = false;
     while cursor < input.len() {
@@ -243,7 +250,10 @@ pub fn html_to_text(input: &[u8], output: &mut [u8]) -> Result<usize, BrowserErr
                     pending_space = false;
                 }
                 tag_len = 0;
-            } else if tag_len < tag.len() && (byte.is_ascii_alphanumeric() || byte == b'/') {
+                tag_done = false;
+            } else if byte.is_ascii_whitespace() {
+                tag_done = true;
+            } else if !tag_done && tag_len < tag.len() && (byte.is_ascii_alphanumeric() || (byte == b'/' && tag_len == 0)) {
                 tag[tag_len] = byte.to_ascii_lowercase();
                 tag_len += 1;
             }
@@ -252,6 +262,7 @@ pub fn html_to_text(input: &[u8], output: &mut [u8]) -> Result<usize, BrowserErr
         if byte == b'<' {
             in_tag = true;
             tag_len = 0;
+            tag_done = false;
             continue;
         }
         if skipping != 0 {
