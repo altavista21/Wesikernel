@@ -240,6 +240,32 @@ fn execute(line: &str) -> bool {
     true
 }
 
+fn filesystem_self_check() -> bool {
+    let mut hello = [0_u8; 512];
+    let expected = b"Wesikernel FAT32 short-name test\n";
+    let hello_count = match read_file("/fat32/HELLO.TXT", 0, &mut hello) {
+        Ok(count) => count,
+        Err(_) => return false,
+    };
+    if hello_count < expected.len() || &hello[..expected.len()] != expected {
+        return false;
+    }
+
+    let mut original = [0_u8; 32];
+    let count = match read_file("/fat32/MULTI.BIN", 0, &mut original) {
+        Ok(count) => count,
+        Err(_) => return false,
+    };
+    if count != original.len() || write_file("/fat32/MULTI.BIN", 0, &original) != Ok(count) {
+        return false;
+    }
+    let mut readback = [0_u8; 32];
+    match read_file("/fat32/MULTI.BIN", 0, &mut readback) {
+        Ok(read_count) => read_count == count && readback == original,
+        Err(_) => false,
+    }
+}
+
 fn shell() -> ! {
     print(
         "\r\nSawitOS 0.1\r\nTerminal administrasi sederhana\r\nKetik 'help' untuk melihat perintah.\r\n\r\n",
@@ -293,6 +319,11 @@ pub extern "C" fn _start() -> ! {
         }
     }
     print("[OK] SawitOS shell self-check: calculator bounds verified\r\n");
+    if filesystem_self_check() {
+        print("[OK] SawitOS VFS Ring 3 read/write self-check\r\n");
+    } else {
+        print("[WARN] SawitOS VFS self-check skipped or failed; filesystem unavailable\r\n");
+    }
     shell()
 }
 
