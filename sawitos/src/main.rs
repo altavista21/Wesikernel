@@ -187,15 +187,15 @@ fn execute(line: &str) -> bool {
             let path = words.next().unwrap_or("");
             let mut output = [0_u8; 512];
             match read_file(path, 0, &mut output) {
-                Ok(0) => print("File kosong atau posisi baca sudah di akhir.\\r\\n"),
+                Ok(0) => print("File kosong atau posisi baca sudah di akhir.\r\n"),
                 Ok(count) => match core::str::from_utf8(&output[..count]) {
                     Ok(text) => {
                         print(text);
-                        print("\\r\\n");
+                        print("\r\n");
                     }
-                    Err(_) => print("Isi file bukan teks UTF-8 yang valid.\\r\\n"),
+                    Err(_) => print("Isi file bukan teks UTF-8 yang valid.\r\n"),
                 },
-                Err(_) => print("Gagal membaca file. Periksa path dan pastikan filesystem terpasang.\\r\\n"),
+                Err(_) => print("Gagal membaca file. Periksa path dan pastikan filesystem terpasang.\r\n"),
             }
         }
         "tulis" => {
@@ -203,12 +203,12 @@ fn execute(line: &str) -> bool {
             let content_start = input.find(path).map(|index| index + path.len()).unwrap_or(input.len());
             let content = input[content_start..].trim_start();
             if content.is_empty() {
-                print("Format: tulis /fat32/FILE.TXT teks baru\\r\\n");
+                print("Format: tulis /fat32/FILE.TXT teks baru\r\n");
             } else {
                 match write_file(path, 0, content.as_bytes()) {
-                    Ok(count) if count == content.len() => print("Isi file berhasil ditimpa pada posisi awal.\\r\\n"),
-                    Ok(_) => print("Penulisan parsial. File tidak diperbesar.\\r\\n"),
-                    Err(_) => print("Gagal menulis. File harus sudah ada dan ruang tulis harus mencukupi.\\r\\n"),
+                    Ok(count) if count == content.len() => print("Isi file berhasil ditimpa pada posisi awal.\r\n"),
+                    Ok(_) => print("Penulisan parsial. File tidak diperbesar.\r\n"),
+                    Err(_) => print("Gagal menulis. File harus sudah ada dan ruang tulis harus mencukupi.\r\n"),
                 }
             }
         }
