@@ -178,7 +178,7 @@ Jendela yang aktif dapat dipindahkan dengan mouse. Tombol pada bilah jendela dig
 
 ### Pengelola file
 
-Klik ikon **Berkas** di desktop atau pilih **Pengelola Berkas** dari menu aplikasi. File manager grafis menampilkan isi folder FAT32. Klik folder untuk masuk, klik **UP** untuk kembali ke folder induk, dan klik file teks untuk membukanya di editor.
+Klik ikon **Berkas** di desktop atau pilih **Pengelola Berkas** dari menu aplikasi. File manager grafis menampilkan isi folder FAT32. Klik folder untuk masuk, **UP** untuk kembali, **PREV/NEXT** untuk berpindah halaman daftar, dan klik file untuk membukanya di editor teks.
 
 Perintah yang tersedia:
 
