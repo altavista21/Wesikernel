@@ -22,7 +22,7 @@ SawitOS adalah lingkungan sistem operasi eksperimental yang dibangun di atas ker
 
 - Desktop framebuffer bergaya XFCE: panel atas, panel bawah, menu aplikasi, ikon desktop dua kolom, dan indikator aplikasi aktif.
 - Menu aplikasi dapat dibuka dari tombol **Menu** di panel bawah; aplikasi juga dapat dibuka langsung dari ikon desktop.
-- File manager grafis untuk menelusuri folder FAT32 dengan mouse, membedakan folder/file, dan membuka file teks di editor.
+- File manager grafis untuk menelusuri folder FAT32 dengan mouse, membedakan folder/file, dan membuka file teks di editor. Operasi buat/hapus/pindah/rename sudah tersedia melalui perintah shell, belum melalui tombol GUI.
 - Input keyboard dan mouse PS/2 melalui polling.
 - Pengelolaan satu jendela aktif dengan kontrol pindah, minimize, restore, dan close. Ini belum merupakan window manager multi-jendela penuh.
 - Shell administrasi berjalan sebagai proses Ring 3.
@@ -260,11 +260,11 @@ Untuk saat ini, jangan menyimpan satu-satunya salinan dokumen penting di SawitOS
 
 - Belum tersedia installer grafis untuk instalasi permanen ke SSD/HDD.
 - Desktop bergaya XFCE ini masih satu jendela aktif, belum mendukung beberapa jendela aplikasi yang hidup bersamaan.
-- File manager sudah memiliki penjelajahan folder grafis dan pembukaan file teks. Pembuatan folder, penghapusan, pemindahan, penggantian nama, dan pratinjau file nonteks belum tersedia.
+- File manager grafis mendukung penjelajahan folder dan pembukaan file teks. Buat folder, hapus, pindah, dan rename tersedia melalui terminal (`mkdir`, `rm`, `mv`/`ren`), belum melalui kontrol GUI. Pratinjau file nonteks belum tersedia.
 - Editor teks memiliki batas 4 KiB per dokumen dan batas input 128 byte per baris.
 - Nama file panjang baru mendukung ASCII, belum Unicode penuh.
 - CSV merupakan tampilan tabel terminal, bukan aplikasi spreadsheet dengan formula.
-- Pembuatan direktori baru melalui perintah `mkdir` belum tersedia.
+- `mkdir`, `rm`, `mv`, dan `ren` tersedia melalui terminal; pengelolaan tersebut belum terhubung ke kontrol grafis file manager.
 - Input mouse menggunakan PS/2; dukungan USB belum divalidasi.
 - Driver AHCI masih menggunakan jalur broker kernel, belum menjadi driver Ring 3 mandiri.
 - Pengujian QEMU tidak menggantikan pengujian pada komputer fisik.
