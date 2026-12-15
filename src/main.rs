@@ -2093,7 +2093,6 @@ pub extern "C" fn _start() -> ! {
     halt_forever()
 }
 
-
 fn run_ring3_ahci_driver_launch_test() {
     const DRIVER_STACK_PAGE: u64 = 0x007f_f000;
     const DRIVER_STACK_TOP: u64 = 0x0080_0000;
