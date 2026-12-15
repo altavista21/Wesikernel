@@ -9,6 +9,8 @@ const SYS_CONSOLE_WRITE: u64 = 11;
 const SYS_CONSOLE_READ: u64 = 12;
 const SYS_FS_READ: u64 = 13;
 const SYS_FS_WRITE: u64 = 14;
+const SYS_FS_TRUNCATE: u64 = 15;
+const SYS_FS_APPEND: u64 = 16;
 const EAGAIN: u64 = (-11_i64) as u64;
 const LINE_CAPACITY: usize = 128;
 
@@ -79,6 +81,118 @@ fn write_file(path: &str, offset: u64, input: &[u8]) -> Result<usize, u64> {
         Err((-5_i64) as u64)
     } else {
         Ok(result as usize)
+    }
+}
+
+
+fn truncate_file(path: &str) -> Result<(), u64> {
+    if path.is_empty() || path.len() > 256 {
+        return Err((-22_i64) as u64);
+    }
+    let result = syscall(
+        SYS_FS_TRUNCATE,
+        path.as_ptr() as u64,
+        path.len() as u64,
+    );
+    if (result as i64) < 0 {
+        Err(result)
+    } else {
+        Ok(())
+    }
+}
+
+fn append_file(path: &str, input: &[u8]) -> Result<usize, u64> {
+    if path.is_empty() || path.len() > 256 || input.is_empty() || input.len() > 512 {
+        return Err((-22_i64) as u64);
+    }
+    let result = syscall5(
+        SYS_FS_APPEND,
+        path.as_ptr() as u64,
+        path.len() as u64,
+        0,
+        input.as_ptr() as u64,
+        input.len() as u64,
+    );
+    if (result as i64) < 0 {
+        Err(result)
+    } else if result > input.len() as u64 {
+        Err((-5_i64) as u64)
+    } else {
+        Ok(result as usize)
+    }
+}
+
+fn replace_file(path: &str, content: &[u8]) -> Result<usize, u64> {
+    truncate_file(path)?;
+    if content.is_empty() {
+        return Ok(0);
+    }
+    write_file(path, 0, content)
+}
+
+fn edit_document(path: &str) {
+    if path.is_empty() {
+        print("Format: edit /fat32/NAMA.TXT\r\n");
+        return;
+    }
+    print("Editor teks sederhana. Akhiri dengan satu titik (.) pada baris sendiri.\r\n");
+    let mut content = [0_u8; 512];
+    let mut content_length = 0_usize;
+    let mut line = [0_u8; LINE_CAPACITY];
+    loop {
+        print("> ");
+        let mut line_length = 0_usize;
+        loop {
+            match read_byte() {
+                b'\r' | b'\n' => {
+                    print("\r\n");
+                    break;
+                }
+                8 | 127 if line_length > 0 => {
+                    line_length -= 1;
+                    print("\x08 \x08");
+                }
+                byte @ 0x20..=0x7e if line_length < line.len() => {
+                    line[line_length] = byte;
+                    line_length += 1;
+                    let one = [byte];
+                    let _ = Console.write_str(core::str::from_utf8(&one).unwrap_or(""));
+                }
+                _ => {}
+            }
+        }
+        if &line[..line_length] == b"." {
+            break;
+        }
+        if content_length + line_length + 1 > content.len() {
+            print("Batas dokumen 512 byte tercapai. Menyimpan isi yang sudah masuk.\r\n");
+            break;
+        }
+        content[content_length..content_length + line_length]
+            .copy_from_slice(&line[..line_length]);
+        content_length += line_length;
+        content[content_length] = b'\n';
+        content_length += 1;
+    }
+    match replace_file(path, &content[..content_length]) {
+        Ok(_) => print("Dokumen berhasil disimpan.\r\n"),
+        Err(_) => print("Gagal menyimpan dokumen ke filesystem.\r\n"),
+    }
+}
+
+fn print_csv(path: &str) {
+    let mut bytes = [0_u8; 512];
+    match read_file(path, 0, &mut bytes) {
+        Ok(0) => print("CSV kosong.\r\n"),
+        Ok(count) => match core::str::from_utf8(&bytes[..count]) {
+            Ok(contents) => {
+                print("Data CSV:\r\n");
+                print(contents);
+                print("\r\n");
+            }
+            Err(_) => print("CSV bukan teks UTF-8 yang valid.\r\n"),
+        },
+        Err(_) => print("Gagal membaca CSV.\r\n"),
     }
 }
 
@@ -162,7 +276,7 @@ fn execute(line: &str) -> bool {
     let mut words = input.split_ascii_whitespace();
     match words.next().unwrap_or("") {
         "help" => print(
-            "Perintah SawitOS:\r\n  help       Bantuan\r\n  about      Info sistem\r\n  echo teks  Tampilkan teks\r\n  clear      Bersihkan layar\r\n  hitung A OP B  Kalkulator (+ - * /)\r\n  baca PATH  Baca file (maks. 512 byte)\r\n  tulis PATH TEKS  Timpa isi file yang sudah ada\r\n  surat      Template surat resmi\r\n  agenda     Template notulen rapat\r\n  exit       Keluar\r\n",
+            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte)\r\n  tulis PATH TEKS   Buat atau timpa file\r\n  edit PATH         Editor teks (maks. 512 byte)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  exit              Keluar\r\n",
         ),
         "about" => {
             print("SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n")
@@ -199,14 +313,12 @@ fn execute(line: &str) -> bool {
             if content.is_empty() {
                 print("Format: tulis /fat32/FILE.TXT teks baru\r\n");
             } else {
-                match write_file(path, 0, content.as_bytes()) {
+                match replace_file(path, content.as_bytes()) {
                     Ok(count) if count == content.len() => {
-                        print("Isi file berhasil ditimpa pada posisi awal.\r\n")
+                        print("File berhasil dibuat atau diperbarui.\r\n")
                     }
-                    Ok(_) => print("Penulisan parsial. File tidak diperbesar.\r\n"),
-                    Err(_) => print(
-                        "Gagal menulis. File harus sudah ada dan ruang tulis harus mencukupi.\r\n",
-                    ),
+                    Ok(_) => print("Penulisan parsial.\r\n"),
+                    Err(_) => print("Gagal membuat atau memperbarui file.\r\n"),
                 }
             }
         }
@@ -228,12 +340,68 @@ fn execute(line: &str) -> bool {
                 print("Format: hitung 125 + 75\r\n");
             }
         }
-        "surat" => print(
-            "TEMPLATE SURAT RESMI\r\nNomor: ...\r\nLampiran: ...\r\nPerihal: ...\r\n\r\nYth. ...\r\nDi tempat\r\n\r\nDengan hormat,\r\n[Tulis isi surat di sini]\r\n\r\nHormat kami,\r\n[Nama dan jabatan]\r\n",
-        ),
-        "agenda" => print(
-            "TEMPLATE NOTULEN RAPAT\r\nHari/Tanggal: ...\r\nWaktu: ...\r\nTempat: ...\r\nPimpinan: ...\r\nPeserta: ...\r\n\r\nAgenda:\r\n1. ...\r\n\r\nHasil pembahasan:\r\n1. ...\r\n\r\nTindak lanjut | Penanggung jawab | Tenggat\r\n...\r\n",
-        ),
+        "edit" => edit_document(words.next().unwrap_or("")),
+        "surat" => {
+            const TEMPLATE: &str = "TEMPLATE SURAT RESMI\r\nNomor: \r\nLampiran: \r\nPerihal: \r\n\r\nYth. \r\nDi tempat\r\n\r\nDengan hormat,\r\n\r\n\r\nHormat kami,\r\nNama dan jabatan\r\n";
+            if let Some(path) = words.next() {
+                match replace_file(path, TEMPLATE.as_bytes()) {
+                    Ok(_) => print("Template surat dibuat. Gunakan 'edit PATH' untuk mengisi.\r\n"),
+                    Err(_) => print("Gagal menyimpan template surat.\r\n"),
+                }
+            } else {
+                print(TEMPLATE);
+            }
+        }
+        "agenda" => {
+            const TEMPLATE: &str = "TEMPLATE NOTULEN RAPAT\r\nHari/Tanggal: \r\nWaktu: \r\nTempat: \r\nPimpinan: \r\nPeserta: \r\n\r\nAgenda:\r\n1. \r\n\r\nHasil pembahasan:\r\n1. \r\n\r\nTindak lanjut | Penanggung jawab | Tenggat\r\n";
+            if let Some(path) = words.next() {
+                match replace_file(path, TEMPLATE.as_bytes()) {
+                    Ok(_) => print("Template notulen dibuat. Gunakan 'edit PATH' untuk mengisi.\r\n"),
+                    Err(_) => print("Gagal menyimpan template notulen.\r\n"),
+                }
+            } else {
+                print(TEMPLATE);
+            }
+        }
+        "csv" => print_csv(words.next().unwrap_or("")),
+        "csv-buat" => {
+            let path = words.next().unwrap_or("");
+            let header = input
+                .find(path)
+                .map(|index| index + path.len())
+                .unwrap_or(input.len());
+            let header = input[header..].trim_start();
+            if path.is_empty() || header.is_empty() || header.len() + 1 > 512 {
+                print("Format: csv-buat /fat32/DATA.CSV id,nama,alamat\r\n");
+            } else {
+                let mut bytes = [0_u8; 512];
+                bytes[..header.len()].copy_from_slice(header.as_bytes());
+                bytes[header.len()] = b'\n';
+                match replace_file(path, &bytes[..header.len() + 1]) {
+                    Ok(_) => print("File CSV dibuat.\r\n"),
+                    Err(_) => print("Gagal membuat file CSV.\r\n"),
+                }
+            }
+        }
+        "csv-tambah" => {
+            let path = words.next().unwrap_or("");
+            let row_start = input
+                .find(path)
+                .map(|index| index + path.len())
+                .unwrap_or(input.len());
+            let row = input[row_start..].trim_start();
+            if path.is_empty() || row.is_empty() || row.len() + 1 > 512 {
+                print("Format: csv-tambah /fat32/DATA.CSV 1,Nama,Alamat\r\n");
+            } else {
+                let mut bytes = [0_u8; 512];
+                bytes[..row.len()].copy_from_slice(row.as_bytes());
+                bytes[row.len()] = b'\n';
+                match append_file(path, &bytes[..row.len() + 1]) {
+                    Ok(count) if count == row.len() + 1 => print("Baris CSV ditambahkan.\r\n"),
+                    _ => print("Gagal menambahkan baris CSV.\r\n"),
+                }
+            }
+        },
         "exit" => return false,
         _ => print("Perintah tidak dikenal. Ketik 'help' untuk bantuan.\r\n"),
     }
