@@ -14,6 +14,8 @@ const SYSCALL_CONSOLE_WRITE: u64 = 11;
 const SYSCALL_CONSOLE_READ: u64 = 12;
 const SYSCALL_FS_READ: u64 = 13;
 const SYSCALL_FS_WRITE: u64 = 14;
+const SYSCALL_FS_TRUNCATE: u64 = 15;
+const SYSCALL_FS_APPEND: u64 = 16;
 const MAX_CONSOLE_WRITE: usize = 256;
 const MAX_FS_PATH: usize = crate::vfs::MAX_PATH;
 const MAX_FS_TRANSFER: usize = 512;
@@ -809,7 +811,16 @@ pub extern "C" fn wesikernel_syscall_handler(
                 return frame;
             }
             let mut file =
-                match crate::vfs::open(&path[..path_length], crate::vfs::OpenFlags::READ_WRITE) {
+                match crate::vfs::open(
+                    &path[..path_length],
+                    crate::vfs::OpenFlags {
+                        read: true,
+                        write: true,
+                        create: true,
+                        truncate: false,
+                        append: false,
+                    },
+                ) {
                     Ok(value) => value,
                     Err(_) => {
                         saved.rax = EINVAL;
@@ -817,6 +828,115 @@ pub extern "C" fn wesikernel_syscall_handler(
                     }
                 };
             let write_result = file.write(saved.rdx, &input[..length]);
+            let close_result = file.close();
+            match (write_result, close_result) {
+                (Ok(count), Ok(())) => saved.rax = count as u64,
+                _ => saved.rax = EAGAIN,
+            }
+        }
+        SYSCALL_FS_TRUNCATE => {
+            if !sawitos_filesystem_authorized() {
+                saved.rax = EINVAL;
+                return frame;
+            }
+            let path_length = match usize::try_from(saved.rsi) {
+                Ok(value) if (1..=MAX_FS_PATH).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let mut path = [0_u8; MAX_FS_PATH];
+            if unsafe {
+                crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut path[..path_length])
+            }
+            .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            let mut file = match crate::vfs::open(
+                &path[..path_length],
+                crate::vfs::OpenFlags {
+                    read: false,
+                    write: true,
+                    create: true,
+                    truncate: true,
+                    append: false,
+                },
+            ) {
+                Ok(value) => value,
+                Err(_) => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            saved.rax = if file.close().is_ok() { 0 } else { EAGAIN };
+        }
+        SYSCALL_FS_APPEND => {
+            if !sawitos_filesystem_authorized() {
+                saved.rax = EINVAL;
+                return frame;
+            }
+            let path_length = match usize::try_from(saved.rsi) {
+                Ok(value) if (1..=MAX_FS_PATH).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let length = match usize::try_from(saved.r8) {
+                Ok(value) if (1..=MAX_FS_TRANSFER).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let mut path = [0_u8; MAX_FS_PATH];
+            let mut input = [0_u8; MAX_FS_TRANSFER];
+            if unsafe {
+                crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut path[..path_length])
+            }
+            .is_err()
+                || unsafe {
+                    crate::usercopy::copy_from_user(&address_space, saved.rcx, &mut input[..length])
+                }
+                .is_err()
+            {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            let mut file = match crate::vfs::open(
+                &path[..path_length],
+                crate::vfs::OpenFlags {
+                    read: false,
+                    write: true,
+                    create: true,
+                    truncate: false,
+                    append: true,
+                },
+            ) {
+                Ok(value) => value,
+                Err(_) => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let write_result = file.write(0, &input[..length]);
             let close_result = file.close();
             match (write_result, close_result) {
                 (Ok(count), Ok(())) => saved.rax = count as u64,
