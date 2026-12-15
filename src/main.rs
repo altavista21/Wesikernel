@@ -504,6 +504,11 @@ pub extern "C" fn _start() -> ! {
     let _ = serial::write_line("[OK] HHDM");
 
     if display::initialize() {
+        if keyboard::initialize_mouse() {
+            let _ = serial::write_line("[OK] PS/2 mouse: auxiliary port enabled; desktop pointer active");
+        } else {
+            let _ = serial::write_line("[INFO] PS/2 mouse unavailable; keyboard desktop controls remain active");
+        }
         let _ = serial::write_line("[OK] SawitOS framebuffer desktop initialized");
     } else {
         let _ = serial::write_line(
