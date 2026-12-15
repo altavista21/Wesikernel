@@ -641,10 +641,14 @@ fn encode_nonpresent_context_high(domain_id: u16, address_width: u8) -> Result<u
 /// PCI Bus Master Enable must remain clear while a new DMA translation is
 /// installed. The device-specific engine is quiesced by its caller; this
 /// independent config-space read prevents accidental live-domain remapping.
+fn pci_command_allows_dma_mapping(command: u16) -> bool {
+    command & (1 << 2) == 0
+}
+
 fn requester_bus_mastering_disabled(requester: crate::pci::PciAddress) -> Result<bool, VtdError> {
     let command = crate::pci::read_config(requester, 0x04)
         .ok_or(VtdError::DmaDomainUnavailable)? as u16;
-    Ok(command & (1 << 2) == 0)
+    Ok(pci_command_allows_dma_mapping(command))
 }
 
 fn requester_key(requester: PciRequesterId) -> Result<u64, VtdError> {
@@ -4889,7 +4893,10 @@ pub fn activate_translation_after_global_quiescence() -> Result<bool, VtdError> 
 }
 
 pub fn self_check() -> bool {
-    if !translation_rollback_self_check() {
+    if !pci_command_allows_dma_mapping(0x0002)
+        || pci_command_allows_dma_mapping(0x0006)
+        || !translation_rollback_self_check()
+    {
         return false;
     }
     if !dma_mapping_registry_self_check() {
