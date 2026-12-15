@@ -18,6 +18,7 @@ mod hhdm;
 pub mod idt;
 mod ioapic;
 pub mod ipc;
+pub mod keyboard;
 pub mod memory;
 mod pat;
 pub mod pci;
