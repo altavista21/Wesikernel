@@ -124,7 +124,6 @@ static FAT32_VFS_OPS: FilesystemOps = FilesystemOps {
 
 /// Initializes a volume from a FAT32 boot sector at partition_lba.
 /// The volume must have static storage and may only be initialized once.
-/// Writes currently overwrite bytes inside existing files without changing file size.
 pub fn mount(
     device_id: usize,
     partition_lba: u64,
@@ -940,7 +939,7 @@ fn find_free_directory_slots(
     let mut slots = [empty; MAX_DIRECTORY_SLOTS];
     let mut found = 0_usize;
     let mut cluster = directory_cluster;
-    let mut last_cluster = directory_cluster;
+
     let mut traversed = 0_u32;
     let mut end_seen = false;
 
@@ -967,7 +966,7 @@ fn find_free_directory_slots(
             }
         }
 
-        last_cluster = cluster;
+        let last_cluster = cluster;
         traversed += 1;
         if traversed > geometry.cluster_count {
             return Err(Fat32Error::CorruptFilesystem);
