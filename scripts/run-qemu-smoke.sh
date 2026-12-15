@@ -96,6 +96,8 @@ timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
     -machine q35 \
     -device intel-iommu \
     -cpu max \
+    -netdev user,id=net0 \
+    -device ne2k_pci,netdev=net0 \
     -smp 4 \
     -m 512M \
     -cdrom "$iso" \
@@ -152,6 +154,7 @@ required_markers=(
     "[OK] security hardening:"
     "[OK] Trusted driver registry frozen;"
     "[OK] PCI bus discovery:"
+    "[OK] NE2000 Ethernet PIO driver active"
     "[OK] Local APIC initialized:"
     "[OK] IOAPIC:"
     "[OK] SMP topology:"
