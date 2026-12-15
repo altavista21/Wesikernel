@@ -998,7 +998,7 @@ fn draw_window() {
     fill_rect(x + window_width - 22, y + 7, 12, 12, 0x00c45b54);
     if ACTIVE_APP.load(Ordering::Acquire) == 5 {
         draw_text(x + 14, y + 44, "TEMA DESKTOP", 0x001a303d);
-        let light = LIGHT_THEME.load(Ordering::Acquire) != 0;
+        let light = crate::settings::get().theme == crate::settings::Theme::Light;
         fill_rect(
             x + 12,
             y + 58,
