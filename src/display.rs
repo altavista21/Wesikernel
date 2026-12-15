@@ -45,6 +45,7 @@ struct Framebuffer {
     green_mask_shift: u8,
     blue_mask_size: u8,
     blue_mask_shift: u8,
+    unused: [u8; 7],
     edid_size: u64,
     edid: *mut u8,
     mode_count: u64,
@@ -115,11 +116,16 @@ pub fn initialize() -> bool {
         Some(value) if value <= MAX_FRAMEBUFFER_BYTES => value,
         _ => return false,
     };
-    let physical = framebuffer.address as u64;
-    let virtual_address = match crate::hhdm::physical_range_to_virtual(physical, bytes) {
-        Ok(value) => value,
-        Err(_) => return false,
+    // Limine response pointers already include the HHDM offset.
+    let virtual_address = framebuffer.address as u64;
+    let hhdm_offset = match crate::hhdm::offset() {
+        Some(value) if virtual_address >= value => value,
+        _ => return false,
     };
+    let physical_address = virtual_address - hhdm_offset;
+    if crate::memory::validate_hhdm_range(physical_address, bytes).is_err() {
+        return false;
+    }
     BASE.store(virtual_address, Ordering::Release);
     WIDTH.store(framebuffer.width, Ordering::Release);
     HEIGHT.store(framebuffer.height, Ordering::Release);
