@@ -444,7 +444,8 @@ pub fn dma_recovery_quarantine_self_check() -> bool {
 }
 /// A DMA frame may be returned to PMM only after every revocation fence succeeds.
 /// A successful VT-d teardown call means requester context revocation, leaf removal,
-/// and the required IOTLB invalidation completed (or VT-d was not initialized).
+/// and the required IOTLB invalidation completed. Teardown fails closed when VT-d
+/// is unavailable; callers must retain the DMA frames in quarantine.
 fn dma_retirement_release_authorized(
     hardware_quiesced: bool,
     requester_revoked: bool,
