@@ -88,6 +88,9 @@ static KIDANG_URL: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static KIDANG_URL_LEN: AtomicU64 = AtomicU64::new(0);
 static KIDANG_PAGE: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
 static KIDANG_PAGE_LEN: AtomicU64 = AtomicU64::new(0);
+static KIDANG_INPUT: [AtomicU8; 240] = [const { AtomicU8::new(0) }; 240];
+static KIDANG_INPUT_LEN: AtomicU64 = AtomicU64::new(0);
+static KIDANG_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);
 static POINTER_X: AtomicU64 = AtomicU64::new(20);
 static POINTER_Y: AtomicU64 = AtomicU64::new(80);
 static POINTER_DRAWN: AtomicU64 = AtomicU64::new(0);
@@ -874,6 +877,11 @@ pub fn show_browser_page(url: &[u8], page: &[u8]) {
     for (index, byte) in page[..page_len].iter().copied().enumerate() {
         KIDANG_PAGE[index].store(byte, Ordering::Relaxed);
     }
+    for (index, byte) in url[..url_len.min(240)].iter().copied().enumerate() {
+        KIDANG_INPUT[index].store(byte, Ordering::Relaxed);
+    }
+    KIDANG_INPUT_LEN.store(url_len.min(240) as u64, Ordering::Release);
+    KIDANG_INPUT_FOCUSED.store(0, Ordering::Release);
     KIDANG_URL_LEN.store(url_len as u64, Ordering::Release);
     KIDANG_PAGE_LEN.store(page_len as u64, Ordering::Release);
     let (window_width, window_height) = window_dimensions();
@@ -892,6 +900,60 @@ pub fn show_browser_page(url: &[u8], page: &[u8]) {
     );
     sync_active_window();
     draw_desktop();
+}
+
+fn submit_kidang_address() -> bool {
+    let length = (KIDANG_INPUT_LEN.load(Ordering::Acquire) as usize).min(240);
+    if length == 0 {
+        return false;
+    }
+    let mut command = [0_u8; 249];
+    command[..8].copy_from_slice(b"browser ");
+    for (index, byte) in command[8..8 + length].iter_mut().enumerate() {
+        *byte = KIDANG_INPUT[index].load(Ordering::Relaxed);
+    }
+    command[8 + length] = b'\\n';
+    if !crate::keyboard::queue_text(&command[..9 + length]) {
+        return false;
+    }
+    KIDANG_INPUT_FOCUSED.store(0, Ordering::Release);
+    draw_desktop();
+    true
+}
+
+/// Routes printable keys to the Kidang address bar while it has focus.
+pub fn kidang_key(byte: u8) -> bool {
+    if KIDANG_INPUT_FOCUSED.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    if byte == b'\\n' || byte == b'\\r' {
+        let _ = submit_kidang_address();
+        return true;
+    }
+    let length = (KIDANG_INPUT_LEN.load(Ordering::Acquire) as usize).min(240);
+    if byte == 8 || byte == 127 {
+        if length != 0 {
+            KIDANG_INPUT_LEN.store((length - 1) as u64, Ordering::Release);
+        }
+    } else if (0x20..=0x7e).contains(&byte) && length < 240 {
+        KIDANG_INPUT[length].store(byte, Ordering::Relaxed);
+        KIDANG_INPUT_LEN.store((length + 1) as u64, Ordering::Release);
+    }
+    draw_desktop();
+    true
+}
+
+fn kidang_click(x: u64, y: u64, window_x: u64, window_y: u64, window_width: u64) -> bool {
+    if y < window_y + 60 || y >= window_y + 88 || x < window_x + 12 || x >= window_x + window_width - 12 {
+        return false;
+    }
+    if x >= window_x + window_width - 82 {
+        let _ = submit_kidang_address();
+    } else {
+        KIDANG_INPUT_FOCUSED.store(1, Ordering::Release);
+        draw_desktop();
+    }
+    true
 }
 
 fn draw_window_tasks(width: u64, height: u64) {
@@ -1066,19 +1128,21 @@ fn draw_window() {
     if ACTIVE_APP.load(Ordering::Acquire) == 6 {
         draw_text(x + 14, y + 42, "KIDANG BROWSER", 0x001a303d);
         fill_rect(x + 12, y + 60, window_width - 24, 27, 0x00dce5e8);
-        let url_len = (KIDANG_URL_LEN.load(Ordering::Acquire) as usize).min(256);
-        let mut url = [0_u8; 256];
-        for (index, byte) in url[..url_len].iter_mut().enumerate() {
-            *byte = KIDANG_URL[index].load(Ordering::Relaxed);
+        let input_len = (KIDANG_INPUT_LEN.load(Ordering::Acquire) as usize).min(240);
+        let mut input = [0_u8; 240];
+        for (index, byte) in input[..input_len].iter_mut().enumerate() {
+            *byte = KIDANG_INPUT[index].load(Ordering::Relaxed);
         }
-        if let Ok(address) = core::str::from_utf8(&url[..url_len]) {
+        if input_len == 0 {
+            draw_text(x + 20, y + 70, "http://alamat-situs", 0x00556870);
+        } else if let Ok(address) = core::str::from_utf8(&input[..input_len]) {
             let visible = address
-                .get(..address.len().min(((window_width - 40) / 8) as usize))
+                .get(..address.len().min(((window_width - 112) / 7) as usize))
                 .unwrap_or(address);
             draw_text(x + 20, y + 70, visible, 0x001a303d);
-        } else {
-            draw_text(x + 20, y + 70, "Alamat belum dimuat", 0x00556870);
         }
+        fill_rect(x + window_width - 78, y + 62, 64, 23, 0x003b6572);
+        draw_text(x + window_width - 67, y + 70, "BUKA", 0x00ffffff);
         fill_rect(x + 12, y + 96, window_width - 24, 1, 0x00c8d2d5);
         let page_len = (KIDANG_PAGE_LEN.load(Ordering::Acquire) as usize).min(4096);
         let mut page = [0_u8; 4096];
@@ -1303,6 +1367,12 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         }
         if window.app == 4 && file_manager_click(x, y, wx, wy, ww, wh) {
             return;
+        }
+        if window.app == 6 && kidang_click(x, y, wx, wy, ww) {
+            return;
+        }
+        if window.app == 6 {
+            KIDANG_INPUT_FOCUSED.store(0, Ordering::Release);
         }
         draw_desktop();
         return;
