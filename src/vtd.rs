@@ -4521,46 +4521,79 @@ fn wait_for_translation_disable(
     false
 }
 
-/// Exercises delayed acknowledgement, immediate acknowledgement, and a stuck unit.
+/// Runs rollback for every present unit, even when an earlier unit is stuck.
+/// Results are indexed by remapping-unit slot; absent slots remain None.
+fn rollback_translation_units(
+    unit_count: usize,
+    mut unit_present: impl FnMut(usize) -> bool,
+    mut request_disable: impl FnMut(usize),
+    mut read_status: impl FnMut(usize) -> u32,
+    timeout_iterations: usize,
+) -> [Option<bool>; crate::acpi::MAX_DMAR_UNITS] {
+    let mut results = [None; crate::acpi::MAX_DMAR_UNITS];
+    for unit_index in 0..unit_count.min(crate::acpi::MAX_DMAR_UNITS) {
+        if !unit_present(unit_index) {
+            continue;
+        }
+        results[unit_index] = Some(wait_for_translation_disable(
+            || request_disable(unit_index),
+            || read_status(unit_index),
+            timeout_iterations,
+        ));
+    }
+    results
+}
+
+/// Exercises delayed acknowledgement, immediate acknowledgement, a stuck
+/// unit, and partial multi-unit failure without stopping rollback of later units.
 fn translation_rollback_self_check() -> bool {
-    let mut reads = 0_usize;
-    let mut requested = false;
-    let delayed = wait_for_translation_disable(
-        || requested = true,
-        || {
-            reads += 1;
-            if reads < 3 { 1 << 31 } else { 0 }
+    let mut reads = [0_usize; 3];
+    let mut requests = [0_usize; 3];
+    let results = rollback_translation_units(
+        3,
+        |_| true,
+        |unit| requests[unit] += 1,
+        |unit| {
+            reads[unit] += 1;
+            match unit {
+                0 if reads[unit] < 3 => 1 << 31,
+                2 => 1 << 31,
+                _ => 0,
+            }
         },
         4,
     );
-    let immediate = wait_for_translation_disable(|| {}, || 0, 1);
-    let stuck = wait_for_translation_disable(|| {}, || 1 << 31, 3);
-    requested && delayed && reads == 3 && immediate && !stuck
+    results[0] == Some(true)
+        && results[1] == Some(true)
+        && results[2] == Some(false)
+        && requests == [1, 1, 1]
+        && reads == [3, 1, 4]
 }
 
 fn rollback_translation_activation() {
     const GCMD_TE: u32 = 1 << 31;
     const ROLLBACK_TIMEOUT_ITERATIONS: usize = 1_000_000;
 
-    for unit_index in 0..crate::acpi::MAX_DMAR_UNITS {
-        let register_base = VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire);
-        if register_base == 0 {
+    let results = rollback_translation_units(
+        crate::acpi::MAX_DMAR_UNITS,
+        |unit_index| VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire) != 0,
+        |unit_index| {
+            let register_base = VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire);
+            let command = read_u32(register_base + REGISTER_GLOBAL_COMMAND);
+            write_u32(register_base + REGISTER_GLOBAL_COMMAND, command & !GCMD_TE);
+        },
+        |unit_index| {
+            let register_base = VTD_UNIT_VIRTUAL_BASES[unit_index].load(Ordering::Acquire);
+            read_u32(register_base + REGISTER_GLOBAL_STATUS)
+        },
+        ROLLBACK_TIMEOUT_ITERATIONS,
+    );
+
+    for (unit_index, result) in results.iter().enumerate() {
+        let Some(disabled) = result else {
             continue;
-        }
-
-        // Clear TE on every discovered unit, including the unit whose TE
-        // acknowledgement timed out. It may have accepted the write late.
-
-        let disabled = wait_for_translation_disable(
-            || {
-                let command = read_u32(register_base + REGISTER_GLOBAL_COMMAND);
-                write_u32(register_base + REGISTER_GLOBAL_COMMAND, command & !GCMD_TE);
-            },
-            || read_u32(register_base + REGISTER_GLOBAL_STATUS),
-            ROLLBACK_TIMEOUT_ITERATIONS,
-        );
-
-        if disabled {
+        };
+        if *disabled {
             VTD_TRANSLATION_ACTIVE[unit_index].store(false, Ordering::Release);
             let _ = writeln!(
                 crate::serial::EmergencyWriter,
