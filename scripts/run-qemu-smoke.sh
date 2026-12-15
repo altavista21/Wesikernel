@@ -171,7 +171,7 @@ required_markers=(
     "[OK] Ring 3 driver endpoint syscalls: authorized send/receive, invalid capability, and invalid buffer rejection verified"
     "[OK] Ring 3 IPC process test: separate address spaces, payload, sender identity verified"
     "USER TASK FAULT: vector=6"
-    "[OK] Ring 3 exception isolation: UD2 task terminated, capabilities revoked, survivor completed, memory reclaimed"
+    "[OK] Ring 3 exception isolation: UD2 task terminated, block capability revoked, survivor completed, memory reclaimed"
     "[OK] Ring 3 blocking IPC: receiver blocked, sender woke it, payload and identity verified"
     "[OK] Ring 3 timer preemption: two isolated user tasks were time-sliced, resumed, and completed"
     "[OK] Ring 3 block driver service: simultaneous BSP/AP clients completed capability-checked reads through the serialized kernel AHCI broker"
