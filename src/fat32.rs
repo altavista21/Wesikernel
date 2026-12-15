@@ -1,8 +1,8 @@
 //! FAT32 filesystem backend for the allocation-free VFS.
 //!
 //! Supports MBR FAT32 partitions and superfloppy FAT32 volumes, short 8.3
-//! names, validated ASCII long filenames, nested directories, directory
-//! enumeration, random-access reads, file creation, truncation, and extending writes.
+//! aliases with ASCII long filenames, nested directories, directory enumeration,
+//! random-access reads, file creation, directory-chain growth, truncation, and writes.
 
 use core::hint::spin_loop;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -830,13 +830,120 @@ fn parent_directory<'a>(
     Ok((directory, name))
 }
 
-fn find_free_directory_slot(
+#[derive(Clone, Copy)]
+struct DirectorySlot {
+    lba: u64,
+    offset: usize,
+}
+
+const MAX_LFN_ENTRIES: usize = 20;
+const MAX_DIRECTORY_SLOTS: usize = MAX_LFN_ENTRIES + 1;
+
+fn valid_long_name(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name != b"."
+        && name != b".."
+        && name.last().is_some_and(|byte| *byte != b'.' && *byte != b' ')
+        && name.iter().all(|byte| {
+            (0x20..=0x7e).contains(byte) && !b"\\"*/:<>?\\\\|".contains(byte)
+        })
+}
+
+fn short_alias(
     device: u32,
     geometry: &Geometry,
     directory_cluster: u32,
-) -> Result<(u64, usize), Fat32Error> {
+    name: &[u8],
+) -> Result<[u8; 11], Fat32Error> {
+    if let Ok(short) = short_name(name) {
+        return Ok(short);
+    }
+    if !valid_long_name(name) {
+        return Err(Fat32Error::InvalidName);
+    }
+    let dot = name.iter().rposition(|byte| *byte == b'.');
+    let base_end = dot.unwrap_or(name.len());
+    let extension_start = dot.map_or(name.len(), |index| index + 1);
+    let mut base = [0_u8; 255];
+    let mut base_len = 0_usize;
+    for byte in name[..base_end].iter().copied() {
+        if let Ok(normalized) = normalize_name_byte(byte) {
+            base[base_len] = normalized;
+            base_len += 1;
+        }
+    }
+    if base_len == 0 {
+        base[..4].copy_from_slice(b"FILE");
+        base_len = 4;
+    }
+    let mut extension = [0_u8; 3];
+    let mut extension_len = 0_usize;
+    for byte in name[extension_start..].iter().copied() {
+        if extension_len == extension.len() {
+            break;
+        }
+        if let Ok(normalized) = normalize_name_byte(byte) {
+            extension[extension_len] = normalized;
+            extension_len += 1;
+        }
+    }
+
+    for suffix in 1_u32..=99_999 {
+        let mut digits = [0_u8; 5];
+        let mut value = suffix;
+        let mut digit_count = 0_usize;
+        while value != 0 {
+            digits[digit_count] = b'0' + (value % 10) as u8;
+            value /= 10;
+            digit_count += 1;
+        }
+        digits[..digit_count].reverse();
+        let prefix_len = base_len.min(7_usize.saturating_sub(digit_count));
+        let mut alias = [b' '; 11];
+        alias[..prefix_len].copy_from_slice(&base[..prefix_len]);
+        alias[prefix_len] = b'~';
+        alias[prefix_len + 1..prefix_len + 1 + digit_count]
+            .copy_from_slice(&digits[..digit_count]);
+        alias[8..8 + extension_len].copy_from_slice(&extension[..extension_len]);
+
+        let mut alias_text = [0_u8; 12];
+        alias_text[..prefix_len + 1 + digit_count]
+            .copy_from_slice(&alias[..prefix_len + 1 + digit_count]);
+        let mut alias_len = prefix_len + 1 + digit_count;
+        if extension_len != 0 {
+            alias_text[alias_len] = b'.';
+            alias_len += 1;
+            alias_text[alias_len..alias_len + extension_len]
+                .copy_from_slice(&extension[..extension_len]);
+            alias_len += extension_len;
+        }
+        match find_entry(device, geometry, directory_cluster, &alias_text[..alias_len]) {
+            Err(Fat32Error::NotFound) => return Ok(alias),
+            Ok(_) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(Fat32Error::InvalidName)
+}
+
+fn find_free_directory_slots(
+    device: u32,
+    geometry: &Geometry,
+    directory_cluster: u32,
+    needed: usize,
+) -> Result<[DirectorySlot; MAX_DIRECTORY_SLOTS], Fat32Error> {
+    if needed == 0 || needed > MAX_DIRECTORY_SLOTS {
+        return Err(Fat32Error::InvalidName);
+    }
+    let empty = DirectorySlot { lba: 0, offset: 0 };
+    let mut slots = [empty; MAX_DIRECTORY_SLOTS];
+    let mut found = 0_usize;
     let mut cluster = directory_cluster;
+    let mut last_cluster = directory_cluster;
     let mut traversed = 0_u32;
+    let mut end_seen = false;
+
     loop {
         let first_lba = cluster_lba(geometry, cluster)?;
         for sector_index in 0..u64::from(geometry.sectors_per_cluster) {
@@ -844,17 +951,54 @@ fn find_free_directory_slot(
             let mut sector = [0_u8; SECTOR_SIZE];
             read_sector(device, lba, &mut sector)?;
             for offset in (0..SECTOR_SIZE).step_by(32) {
-                if sector[offset] == 0 || sector[offset] == 0xe5 {
-                    return Ok((lba, offset));
+                let first = sector[offset];
+                if first == 0 {
+                    end_seen = true;
+                }
+                if end_seen || first == 0xe5 {
+                    slots[found] = DirectorySlot { lba, offset };
+                    found += 1;
+                    if found == needed {
+                        return Ok(slots);
+                    }
+                } else {
+                    found = 0;
                 }
             }
         }
+
+        last_cluster = cluster;
         traversed += 1;
         if traversed > geometry.cluster_count {
             return Err(Fat32Error::CorruptFilesystem);
         }
-        cluster = next_cluster(device, geometry, cluster)?.ok_or(Fat32Error::OutOfRange)?;
+        match next_cluster(device, geometry, cluster)? {
+            Some(next) => cluster = next,
+            None => {
+                let new_cluster = allocate_cluster(device, geometry)?;
+                if let Err(error) = set_fat_entry(device, geometry, last_cluster, new_cluster) {
+                    let _ = set_fat_entry(device, geometry, new_cluster, 0);
+                    return Err(error);
+                }
+                cluster = new_cluster;
+            }
+        }
     }
+}
+
+fn write_directory_slot(
+    device: u32,
+    slot: DirectorySlot,
+    entry: &[u8; 32],
+) -> Result<(), Fat32Error> {
+    if slot.offset + 32 > SECTOR_SIZE {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    let mut sector = [0_u8; SECTOR_SIZE];
+    read_sector(device, slot.lba, &mut sector)?;
+    sector[slot.offset..slot.offset + 32].copy_from_slice(entry);
+    block::write(device as usize, slot.lba, 1, &sector)?;
+    Ok(())
 }
 
 fn create_file(
@@ -870,16 +1014,55 @@ fn create_file(
         Err(error) => return Err(map_error(error)),
     }
     let (directory, name) = parent_directory(device, geometry, path).map_err(map_error)?;
-    let short = short_name(name).map_err(map_error)?;
-    let (lba, offset) =
-        find_free_directory_slot(device, geometry, directory.first_cluster).map_err(map_error)?;
-    let mut sector = [0_u8; SECTOR_SIZE];
-    read_sector(device, lba, &mut sector).map_err(map_error)?;
-    let slot = &mut sector[offset..offset + 32];
-    slot.fill(0);
-    slot[..11].copy_from_slice(&short);
-    slot[11] = 0x20;
-    block::write(device as usize, lba, 1, &sector).map_err(|_| VfsError::Io)?;
+    if !valid_long_name(name) {
+        return Err(VfsError::InvalidPath);
+    }
+    let short = short_alias(device, geometry, directory.first_cluster, name).map_err(map_error)?;
+    let lfn_count = if short_name(name).is_ok() {
+        0
+    } else {
+        (name.len() + 12) / 13
+    };
+    if lfn_count > MAX_LFN_ENTRIES {
+        return Err(VfsError::InvalidPath);
+    }
+    let slots = find_free_directory_slots(
+        device,
+        geometry,
+        directory.first_cluster,
+        lfn_count + 1,
+    )
+    .map_err(map_error)?;
+    let checksum = lfn_checksum(&short);
+    let positions = [1_usize, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
+
+    for ordinal in (1..=lfn_count).rev() {
+        let mut entry = [0xff_u8; 32];
+        entry[0] = ordinal as u8 | if ordinal == lfn_count { 0x40 } else { 0 };
+        entry[11] = 0x0f;
+        entry[12] = 0;
+        entry[13] = checksum;
+        entry[26] = 0;
+        entry[27] = 0;
+        let base = (ordinal - 1) * 13;
+        for (index, position) in positions.iter().copied().enumerate() {
+            let source = base + index;
+            let unit = if source < name.len() {
+                u16::from(name[source])
+            } else if source == name.len() {
+                0
+            } else {
+                0xffff
+            };
+            entry[position..position + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+        write_directory_slot(device, slots[lfn_count - ordinal], &entry).map_err(map_error)?;
+    }
+
+    let mut short_entry = [0_u8; 32];
+    short_entry[..11].copy_from_slice(&short);
+    short_entry[11] = 0x20;
+    write_directory_slot(device, slots[lfn_count], &short_entry).map_err(map_error)?;
     Ok(())
 }
 
