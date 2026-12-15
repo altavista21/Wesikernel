@@ -957,7 +957,7 @@ pub extern "C" fn wesikernel_syscall_handler(
                 }
             };
             let capacity = match usize::try_from(saved.r8) {
-                Ok(value) if (1..=128).contains(&value) => value,
+                Ok(value) if (1..=255).contains(&value) => value,
                 _ => {
                     saved.rax = EINVAL;
                     return frame;
@@ -977,7 +977,7 @@ pub extern "C" fn wesikernel_syscall_handler(
                 saved.rax = EFAULT;
                 return frame;
             }
-            let mut name = [0_u8; 128];
+            let mut name = [0_u8; 255];
             let count = match crate::vfs::read_dir(&path[..path_length], saved.rdx as usize, &mut name[..capacity]) {
                 Ok(value) => value,
                 Err(_) => {
