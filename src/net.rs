@@ -169,17 +169,13 @@ pub fn build_dns_a_query(
     output[0..2].copy_from_slice(&transaction_id.to_be_bytes());
     output[2..4].copy_from_slice(&0x0100_u16.to_be_bytes());
     output[4..6].copy_from_slice(&1_u16.to_be_bytes());
-    output[DNS_HEADER_LEN..DNS_HEADER_LEN + encoded_len]
-        .copy_from_slice(&encoded[..encoded_len]);
+    output[DNS_HEADER_LEN..DNS_HEADER_LEN + encoded_len].copy_from_slice(&encoded[..encoded_len]);
     output[DNS_HEADER_LEN + encoded_len..needed].copy_from_slice(&[0, 1, 0, 1]);
     Ok(needed)
 }
 
 /// Parses the first IPv4 A answer in a DNS response, including compressed names.
-pub fn parse_dns_a_response(
-    packet: &[u8],
-    expected_id: u16,
-) -> Result<DnsAnswer, NetError> {
+pub fn parse_dns_a_response(packet: &[u8], expected_id: u16) -> Result<DnsAnswer, NetError> {
     if packet.len() < DNS_HEADER_LEN {
         return Err(NetError::Truncated);
     }
@@ -209,10 +205,17 @@ pub fn parse_dns_a_response(
         }
         let kind = u16::from_be_bytes([packet[cursor], packet[cursor + 1]]);
         let class = u16::from_be_bytes([packet[cursor + 2], packet[cursor + 3]]);
-        let ttl = u32::from_be_bytes(packet[cursor + 4..cursor + 8].try_into().map_err(|_| NetError::Truncated)?);
+        let ttl = u32::from_be_bytes(
+            packet[cursor + 4..cursor + 8]
+                .try_into()
+                .map_err(|_| NetError::Truncated)?,
+        );
         let data_len = usize::from(u16::from_be_bytes([packet[cursor + 8], packet[cursor + 9]]));
         cursor += 10;
-        if cursor.checked_add(data_len).is_none_or(|end| end > packet.len()) {
+        if cursor
+            .checked_add(data_len)
+            .is_none_or(|end| end > packet.len())
+        {
             return Err(NetError::Truncated);
         }
         if kind == 1 && class == 1 && data_len == 4 {
@@ -247,7 +250,9 @@ fn skip_dns_name(packet: &[u8], start: usize) -> Result<usize, NetError> {
         if length == 0 {
             return Ok(cursor);
         }
-        cursor = cursor.checked_add(usize::from(length)).ok_or(NetError::InvalidDns)?;
+        cursor = cursor
+            .checked_add(usize::from(length))
+            .ok_or(NetError::InvalidDns)?;
         if cursor > packet.len() {
             return Err(NetError::Truncated);
         }
@@ -326,16 +331,27 @@ mod tests {
         let length = build_dns_a_query(b"example.com", 0x1234, &mut output).unwrap();
         assert_eq!(&output[..2], &[0x12, 0x34]);
         assert_eq!(length, 29);
-        assert_eq!(&output[12..25], &[7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0]);
+        assert_eq!(
+            &output[12..25],
+            &[
+                7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0
+            ]
+        );
         assert_eq!(&output[25..29], &[0, 1, 0, 1]);
     }
 
     #[test]
     fn dns_rejects_empty_and_oversized_labels() {
         let mut output = [0; 64];
-        assert_eq!(build_dns_a_query(b"a..b", 1, &mut output), Err(NetError::InvalidName));
+        assert_eq!(
+            build_dns_a_query(b"a..b", 1, &mut output),
+            Err(NetError::InvalidName)
+        );
         let long = [b'a'; 64];
-        assert_eq!(build_dns_a_query(&long, 1, &mut output), Err(NetError::InvalidName));
+        assert_eq!(
+            build_dns_a_query(&long, 1, &mut output),
+            Err(NetError::InvalidName)
+        );
     }
 
     #[test]
