@@ -6,7 +6,8 @@ Dokumen ini berisi catatan implementasi untuk pengembang. Panduan instalasi, spe
 
 - Desktop framebuffer bergaya XFCE dengan panel atas/bawah, menu aplikasi, dan ikon desktop dua kolom.
 - Menu aplikasi dengan pintasan Terminal, Surat, Notulen, Data CSV, dan Pengelola Berkas.
-- File browser Ring 3 memakai syscall FS_READDIR (17) dan FS_STAT (18) untuk menelusuri direktori FAT32 dan membaca metadata file.
+- File manager framebuffer dapat menelusuri FAT32, masuk folder, naik ke folder induk, dan membuka file teks melalui editor.
+- Shell Ring 3 menyediakan `files PATH` dengan syscall FS_READDIR (17) dan FS_STAT (18).
 - Input keyboard PS/2 dan polling paket mouse PS/2 tiga byte.
 - Peluncuran aplikasi dari menu atau ikon desktop.
 - Pengelolaan satu jendela aktif: drag, minimize, restore, dan close.
@@ -61,7 +62,7 @@ Skrip smoke test mencakup operasi filesystem Ring 3, nama panjang ASCII, pertumb
 
 - Nama panjang baru mendukung ASCII, belum UTF-16 Unicode penuh.
 - File dibuat di direktori yang sudah ada; perintah `mkdir` belum tersedia.
-- File manager masih berupa penjelajah direktori berbasis teks; hapus, rename, move, dan pembuatan folder belum tersedia.
+- File manager grafis mendukung navigasi direktori dan membuka file teks; hapus, rename, move, pembuatan folder, dan preview nonteks belum tersedia.
 - Editor membatasi dokumen hingga 4.096 byte dan input baris hingga 128 byte.
 - Satu syscall filesystem mentransfer maksimal 512 byte; file lebih besar memakai operasi offset berulang.
 - Mini Browser baru mendukung HTML lokal sebagai teks sederhana; CSS, JavaScript, gambar, tautan interaktif, HTTP/HTTPS, DNS, dan TLS belum tersedia. 
