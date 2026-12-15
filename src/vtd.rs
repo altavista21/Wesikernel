@@ -135,6 +135,17 @@ fn audit_requester_inventory(summary: &VtdSummary) {
         unresolved_count,
         complete
     );
+    if complete {
+        let _ = crate::serial::write_emergency(
+            "[OK] VT-d requester inventory complete: all enumerated PCI functions have unique prepared domains\\n",
+        );
+    } else {
+        let _ = writeln!(
+            crate::serial::EmergencyWriter,
+            "[WARN] VT-d requester inventory incomplete: {} PCI function(s) unresolved",
+            unresolved_count
+        );
+    }
 }
 
 /// Returns the persistent root-table physical address for a discovered unit.
