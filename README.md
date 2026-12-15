@@ -261,15 +261,15 @@ Wesikernel is still under development. Based on the current implementation and t
 | AHCI requester domain | QEMU: PCI 00:1f.2 is mapped to unit 0, DID 5; context is published during global activation |
 | AHCI quiescence | QEMU verifies idle ports, stopped command/FIS engines, and disabled PCI bus mastering |
 | Device DMA through VT-d | TES is enabled after quiescence in the QEMU configuration; bus mastering remains disabled, so device DMA is not re-enabled |
-| Filesystem interface (VFS + FAT32) | QEMU: mount, path validation, directory listing, reads, in-place writes, file creation, cluster-extending writes, truncate, append, and readback checks are available; new entries currently use 8.3 names and existing directory slots |
-| SawitOS Ring 3 shell | Basic shell, keyboard input, file read/write/create/truncate/append syscalls, text editor, surat/notulen templates, and terminal CSV commands; framebuffer window management is still incomplete |
+| Filesystem interface (VFS + FAT32) | FAT32 short names and ASCII long filenames, generated 8.3 aliases, automatic directory-cluster growth, create/truncate/append, and cluster-extending writes; QEMU self-checks added for long names and directory growth |
+| SawitOS Ring 3 shell | Shell, PS/2 keyboard and mouse polling, framebuffer launcher, single-window move/minimize/close controls, quoted long paths, 4 KiB text editor, and chunked CSV viewing |
 | Failure isolation (software baseline) | QEMU: Ring 3 fault isolation, capability revocation, DMA quarantine, and fail-closed retirement checks are available; physical DMA faults and real-device audits are still pending |
 | Full user-mode driver | Not complete; the Ring 3 block service still relies on the broker and the AHCI driver remains in Ring 0 |
 | Physical hardware validation | Not complete; firmware RMRR, in-flight DMA failures, controller timeouts/resets, and VT-d coverage must be tested on physical hardware |
 
 The AHCI driver is still a trusted Ring 0 driver. Enabling TES after all PCI bus mastering has been disabled demonstrates the translation-activation path in the test configuration; it does not establish readiness to allow device DMA. RMRR enforcement, requester coverage on physical firmware, failure recovery, and real-device IOMMU validation remain prerequisites before bus mastering can be re-enabled. User DMA remains denied.
 
-The SawitOS bootstrap now includes a basic framebuffer desktop surface and a Ring 3 administrative shell with a small text editor, document templates, and CSV commands. It does not yet provide a full window manager, mouse-driven application launching, a graphical spreadsheet, or general compatibility with Linux or Windows applications. The project is not recommended for production use.
+The SawitOS bootstrap now includes a framebuffer desktop launcher with Terminal, Surat, Notulen, and Data CSV icons. A polled PS/2 mouse can open an app from its icon, move the active window, minimize it, or close it. The window manager is intentionally single-window for now. The Ring 3 shell supports quoted ASCII long filenames, FAT32 directory-chain growth, a 4 KiB line-based text editor, and CSV output streamed in 512-byte filesystem operations with framebuffer scrolling. It is not a multi-window desktop, graphical spreadsheet, or general Linux/Windows application environment. The recent feature changes still require a fresh CI/QEMU run before they can be treated as validated.
 
 ## Contributing
 
