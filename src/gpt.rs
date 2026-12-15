@@ -24,7 +24,9 @@ pub enum GptError {
 }
 
 impl From<block::BlockError> for GptError {
-    fn from(value: block::BlockError) -> Self { Self::Block(value) }
+    fn from(value: block::BlockError) -> Self {
+        Self::Block(value)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,7 +47,9 @@ impl Partition {
         attributes: 0,
     };
 
-    pub fn is_used(&self) -> bool { self.type_guid != [0; 16] }
+    pub fn is_used(&self) -> bool {
+        self.type_guid != [0; 16]
+    }
     pub fn sector_count(&self) -> Option<u64> {
         self.last_lba.checked_sub(self.first_lba)?.checked_add(1)
     }
@@ -62,12 +66,17 @@ pub struct PartitionTable {
 
 pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
     let info = block::info(device_id)?;
-    if info.sector_size != SECTOR_SIZE as u32 { return Err(GptError::UnsupportedSectorSize); }
-    if info.sector_count < 3 { return Err(GptError::InvalidDevice); }
+    if info.sector_size != SECTOR_SIZE as u32 {
+        return Err(GptError::UnsupportedSectorSize);
+    }
+    if info.sector_count < 3 {
+        return Err(GptError::InvalidDevice);
+    }
 
     let mut mbr = [0_u8; SECTOR_SIZE];
     block::read(device_id, 0, 1, &mut mbr)?;
-    if mbr[510] != 0x55 || mbr[511] != 0xaa
+    if mbr[510] != 0x55
+        || mbr[511] != 0xaa
         || !(0..4).any(|index| mbr[446 + index * 16 + 4] == 0xee)
     {
         return Err(GptError::MissingProtectiveMbr);
@@ -75,18 +84,19 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
 
     let mut header = [0_u8; SECTOR_SIZE];
     block::read(device_id, 1, 1, &mut header)?;
-    if &header[..8] != GPT_SIGNATURE { return Err(GptError::InvalidHeader); }
-    if le32(&header, 8)? < 0x0001_0000
-        || le32(&header, 12)? != 92
-        || le64(&header, 24)? != 1
-    {
+    if &header[..8] != GPT_SIGNATURE {
+        return Err(GptError::InvalidHeader);
+    }
+    if le32(&header, 8)? < 0x0001_0000 || le32(&header, 12)? != 92 || le64(&header, 24)? != 1 {
         return Err(GptError::InvalidHeader);
     }
 
     let stored_header_crc = le32(&header, 16)?;
     let mut crc_header = header;
     crc_header[16..20].fill(0);
-    if crc32(&crc_header[..92]) != stored_header_crc { return Err(GptError::InvalidHeaderCrc); }
+    if crc32(&crc_header[..92]) != stored_header_crc {
+        return Err(GptError::InvalidHeaderCrc);
+    }
 
     let backup_lba = le64(&header, 32)?;
     let first_usable_lba = le64(&header, 40)?;
@@ -109,9 +119,14 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
     {
         return Err(GptError::UnsupportedEntryGeometry);
     }
-    let entries_bytes = entry_count.checked_mul(entry_size).ok_or(GptError::OutOfRange)?;
+    let entries_bytes = entry_count
+        .checked_mul(entry_size)
+        .ok_or(GptError::OutOfRange)?;
     let sectors = entries_bytes.div_ceil(SECTOR_SIZE);
-    if entries_lba.checked_add(sectors as u64).is_none_or(|end| end > info.sector_count) {
+    if entries_lba
+        .checked_add(sectors as u64)
+        .is_none_or(|end| end > info.sector_count)
+    {
         return Err(GptError::OutOfRange);
     }
 
@@ -129,20 +144,36 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
             partition.type_guid.copy_from_slice(&chunk[..16]);
             if partition.type_guid != [0; 16] {
                 partition.unique_guid.copy_from_slice(&chunk[16..32]);
-                partition.first_lba = u64::from_le_bytes(chunk[32..40].try_into().map_err(|_| GptError::InvalidHeader)?);
-                partition.last_lba = u64::from_le_bytes(chunk[40..48].try_into().map_err(|_| GptError::InvalidHeader)?);
-                partition.attributes = u64::from_le_bytes(chunk[48..56].try_into().map_err(|_| GptError::InvalidHeader)?);
+                partition.first_lba = u64::from_le_bytes(
+                    chunk[32..40]
+                        .try_into()
+                        .map_err(|_| GptError::InvalidHeader)?,
+                );
+                partition.last_lba = u64::from_le_bytes(
+                    chunk[40..48]
+                        .try_into()
+                        .map_err(|_| GptError::InvalidHeader)?,
+                );
+                partition.attributes = u64::from_le_bytes(
+                    chunk[48..56]
+                        .try_into()
+                        .map_err(|_| GptError::InvalidHeader)?,
+                );
                 if partition.first_lba < first_usable_lba
                     || partition.last_lba > last_usable_lba
                     || partition.first_lba > partition.last_lba
-                { return Err(GptError::OutOfRange); }
+                {
+                    return Err(GptError::OutOfRange);
+                }
                 partitions[index] = partition;
             }
             index += 1;
         }
         copied += valid;
     }
-    if crc.finish() != entries_crc { return Err(GptError::InvalidEntryCrc); }
+    if crc.finish() != entries_crc {
+        return Err(GptError::InvalidEntryCrc);
+    }
 
     Ok(PartitionTable {
         disk_guid,
@@ -154,17 +185,25 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
 }
 
 fn le32(bytes: &[u8], offset: usize) -> Result<u32, GptError> {
-    let slice = bytes.get(offset..offset + 4).ok_or(GptError::InvalidHeader)?;
+    let slice = bytes
+        .get(offset..offset + 4)
+        .ok_or(GptError::InvalidHeader)?;
     Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 fn le64(bytes: &[u8], offset: usize) -> Result<u64, GptError> {
-    let slice = bytes.get(offset..offset + 8).ok_or(GptError::InvalidHeader)?;
-    Ok(u64::from_le_bytes(slice.try_into().map_err(|_| GptError::InvalidHeader)?))
+    let slice = bytes
+        .get(offset..offset + 8)
+        .ok_or(GptError::InvalidHeader)?;
+    Ok(u64::from_le_bytes(
+        slice.try_into().map_err(|_| GptError::InvalidHeader)?,
+    ))
 }
 
 struct Crc32(u32);
 impl Crc32 {
-    const fn new() -> Self { Self(!0) }
+    const fn new() -> Self {
+        Self(!0)
+    }
     fn update(&mut self, bytes: &[u8]) {
         for byte in bytes {
             self.0 ^= u32::from(*byte);
@@ -173,7 +212,9 @@ impl Crc32 {
             }
         }
     }
-    const fn finish(self) -> u32 { !self.0 }
+    const fn finish(self) -> u32 {
+        !self.0
+    }
 }
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = Crc32::new();
