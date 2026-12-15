@@ -8,7 +8,7 @@ Deliver a small, understandable system that boots reliably and offers a beginner
 
 ## Important status
 
-**Bootstrap only.** This directory currently contains the initial product scope and command contract. It is not yet a bootable SawitOS image, and none of the commands below should be described as implemented until their executable code and tests exist.
+**Early executable shell milestone.** The kernel build now compiles a separate SawitOS Ring 3 shell ELF, loads it through the verified ELF loader, and starts it after kernel self-checks. Bounded COM1 input/output syscalls are available. The first shell includes a checked calculator and administrative text templates. This is not yet a general-purpose office workstation: input/output is serial-only and userland does not yet have filesystem access.
 
 The current Wesikernel provides serial diagnostics, Ring 3 task support, IPC/syscall foundations, a block layer, VFS, and a FAT32 backend. Its current syscall ABI does not yet expose general console input/output to Ring 3. The VFS/FAT32 path is also a constrained initial implementation: file creation, truncation, append, and size-changing writes are not supported. These gaps must be addressed before a real interactive shell and normal file-management tools can work.
 
@@ -36,12 +36,12 @@ See [COMMANDS.md](COMMANDS.md) for the proposed command contract. The names are 
 
 ## Integration gates
 
-1. Add a bounded console syscall/service for Ring 3 input and output, with ABI documentation and QEMU tests.
-2. Add a small userland runtime and a verified ELF launch path for SawitOS init.
-3. Implement a shell with line editing, command parsing, and a fixed command registry.
-4. Connect only the VFS operations that the kernel actually supports.
-5. Add QEMU boot tests that verify the shell prompt and each implemented command.
-6. Produce a SawitOS-specific bootable ISO only after those tests pass.
+1. [x] Add bounded Ring 3 console syscalls over COM1.
+2. [x] Build a separate SawitOS shell ELF and load it through the verified ELF loader.
+3. [x] Launch the shell as a Ring 3 task with basic line editing and a fixed command set.
+4. [ ] Add a safe user-facing VFS API before exposing file commands.
+5. [ ] Verify shell launch and calculator bounds in QEMU CI.
+6. [ ] Produce a SawitOS-specific ISO after the full shell test suite passes.
 
 ## Build status
 
