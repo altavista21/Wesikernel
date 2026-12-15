@@ -433,8 +433,37 @@ pub unsafe fn unload(
     image: LoadedUserImage,
 ) -> Result<(), UserElfError> {
     let (_, program_offset, program_count) = validate_image(bytes)?;
-    let mut released = 0_usize;
+    let mut expected_pages = 0_usize;
 
+    for index in 0..program_count {
+        let header_offset = program_offset
+            .checked_add(u64::from(index) * PROGRAM_HEADER_SIZE as u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or(UserElfError::InvalidHeader)?;
+        let segment = match parse_program_header(bytes, header_offset)? {
+            Some(value) => value,
+            None => continue,
+        };
+        let segment_end = segment
+            .virtual_address
+            .checked_add(segment.memory_size)
+            .ok_or(UserElfError::InvalidHeader)?;
+        let first_page = segment.virtual_address & !PAGE_MASK;
+        let last_page = segment_end
+            .checked_add(PAGE_MASK)
+            .ok_or(UserElfError::InvalidHeader)?
+            & !PAGE_MASK;
+        let page_count = usize::try_from((last_page - first_page) / PAGE_SIZE)
+            .map_err(|_| UserElfError::ImageTooLarge)?;
+        expected_pages = expected_pages
+            .checked_add(page_count)
+            .ok_or(UserElfError::ImageTooLarge)?;
+    }
+    if expected_pages != image.mapped_pages {
+        return Err(UserElfError::AddressSpace);
+    }
+
+    let mut released = 0_usize;
     for index in 0..program_count {
         let header_offset = program_offset
             .checked_add(u64::from(index) * PROGRAM_HEADER_SIZE as u64)
