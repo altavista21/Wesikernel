@@ -32,11 +32,11 @@ fn syscall0(number: u64) -> u64 {
 pub extern "C" fn _start() -> ! {
     let abi_version = syscall0(SYSCALL_ABI_VERSION);
     let ping = syscall0(SYSCALL_PING);
-    let _status = if abi_version == 1 && ping == PING_MAGIC {
-        0_u64
-    } else {
-        1_u64
-    };
+    if abi_version != SYSCALL_ABI_VERSION || ping != PING_MAGIC {
+        loop {
+            core::hint::spin_loop();
+        }
+    }
     let _ = syscall0(SYSCALL_EXIT);
     loop {
         core::hint::spin_loop();
