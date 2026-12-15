@@ -259,11 +259,16 @@ impl VfsFile {
         if !self.flags.write {
             return Err(VfsError::PermissionDenied);
         }
+        let write_offset = if self.flags.append {
+            (self.ops.stat)(self.context, &self.path[..self.path_len])?.size
+        } else {
+            offset
+        };
         let count = (self.ops.write)(
             self.context,
             &self.path[..self.path_len],
             self.handle,
-            offset,
+            write_offset,
             buffer,
         )?;
         if count > buffer.len() {
