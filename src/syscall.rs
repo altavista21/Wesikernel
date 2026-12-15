@@ -16,6 +16,8 @@ const SYSCALL_FS_READ: u64 = 13;
 const SYSCALL_FS_WRITE: u64 = 14;
 const SYSCALL_FS_TRUNCATE: u64 = 15;
 const SYSCALL_FS_APPEND: u64 = 16;
+const SYSCALL_FS_READDIR: u64 = 17;
+const SYSCALL_FS_STAT: u64 = 18;
 const MAX_CONSOLE_WRITE: usize = 256;
 const MAX_FS_PATH: usize = crate::vfs::MAX_PATH;
 const MAX_FS_TRANSFER: usize = 512;
@@ -940,6 +942,89 @@ pub extern "C" fn wesikernel_syscall_handler(
             match (write_result, close_result) {
                 (Ok(count), Ok(())) => saved.rax = count as u64,
                 _ => saved.rax = EAGAIN,
+            }
+        }
+        SYSCALL_FS_READDIR => {
+            if !sawitos_filesystem_authorized() {
+                saved.rax = EINVAL;
+                return frame;
+            }
+            let path_length = match usize::try_from(saved.rsi) {
+                Ok(value) if (1..=MAX_FS_PATH).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let capacity = match usize::try_from(saved.r8) {
+                Ok(value) if (1..=128).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let mut path = [0_u8; MAX_FS_PATH];
+            if unsafe {
+                crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut path[..path_length])
+            }.is_err() {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            let mut name = [0_u8; 128];
+            let count = match crate::vfs::read_dir(&path[..path_length], saved.rdx as usize, &mut name[..capacity]) {
+                Ok(value) => value,
+                Err(_) => {
+                    saved.rax = EAGAIN;
+                    return frame;
+                }
+            };
+            if count != 0 && unsafe {
+                crate::usercopy::copy_to_user(&address_space, saved.rcx, &name[..count])
+            }.is_err() {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            saved.rax = count as u64;
+        }
+        SYSCALL_FS_STAT => {
+            if !sawitos_filesystem_authorized() {
+                saved.rax = EINVAL;
+                return frame;
+            }
+            let path_length = match usize::try_from(saved.rsi) {
+                Ok(value) if (1..=MAX_FS_PATH).contains(&value) => value,
+                _ => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let address_space = match crate::scheduler::current_task_address_space() {
+                Some(value) => value,
+                None => {
+                    saved.rax = EINVAL;
+                    return frame;
+                }
+            };
+            let mut path = [0_u8; MAX_FS_PATH];
+            if unsafe {
+                crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut path[..path_length])
+            }.is_err() {
+                saved.rax = EFAULT;
+                return frame;
+            }
+            match crate::vfs::stat(&path[..path_length]) {
+                Ok(metadata) => {
+                    let directory = metadata.node_type == crate::vfs::NodeType::Directory;
+                    saved.rax = metadata.size | if directory { 1_u64 << 63 } else { 0 };
+                }
+                Err(_) => saved.rax = EAGAIN,
             }
         }
         SYSCALL_DRIVER_BLOCK_REQUEST => {
