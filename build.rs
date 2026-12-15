@@ -54,5 +54,8 @@ fn main() {
         .arg(shell_source).arg("-o").arg(&shell_output)
         .status().expect("failed to invoke rustc for SawitOS shell");
     assert!(shell_status.success(), "SawitOS shell ELF build failed");
-    println!("cargo:rustc-env=SAWITOS_SHELL_ELF={}", shell_output.display());
+    println!(
+        "cargo:rustc-env=SAWITOS_SHELL_ELF={}",
+        shell_output.display()
+    );
 }
