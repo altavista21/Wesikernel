@@ -552,7 +552,7 @@ fn browse_local_html(path: &str) {
     if path.is_empty() {
         print("Format: browser /fat32/halaman.html\r\n");
         print(
-            "Browser saat ini membaca halaman HTML lokal. HTTP/HTTPS memerlukan driver jaringan dan TCP/IP.\r\n",
+            "Kidang: gunakan browser http://example.com untuk internet HTTP, atau browser /fat32/halaman.html untuk file lokal. HTTPS menunggu TLS tervalidasi.\r\n",
         );
         return;
     }
@@ -717,7 +717,7 @@ fn execute(line: &str) -> bool {
     let mut words = input.split_ascii_whitespace();
     match words.next().unwrap_or("") {
         "help" => print(
-            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 16384 byte, 512 byte/baris)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  browser PATH      Baca halaman HTML lokal\r\n  files PATH        Jelajahi folder dan file\r\n  mkdir PATH        Buat folder\r\n  rm PATH           Hapus file/folder kosong\r\n  mv SRC DEST       Pindahkan atau ubah nama\r\n  ren SRC DEST      Ubah nama atau pindahkan\r\n  exit              Keluar\r\n",
+            "Perintah SawitOS:\r\n  help              Bantuan\r\n  about             Info sistem\r\n  echo TEKS         Tampilkan teks\r\n  clear             Bersihkan layar\r\n  hitung A OP B     Kalkulator (+ - * /)\r\n  baca PATH         Baca file (maks. 512 byte per operasi)\r\n  tulis PATH TEKS   Buat atau timpa file (PATH boleh dikutip)\r\n  edit PATH         Editor teks (maks. 16384 byte, 512 byte/baris)\r\n  surat PATH        Buat template surat resmi\r\n  agenda PATH       Buat template notulen\r\n  csv PATH          Baca data CSV\r\n  csv-buat PATH HEADER  Buat CSV dengan header\r\n  csv-tambah PATH BARIS  Tambah baris CSV\r\n  browser URL/PATH   Buka halaman HTTP atau HTML lokal\r\n  files PATH        Jelajahi folder dan file\r\n  mkdir PATH        Buat folder\r\n  rm PATH           Hapus file/folder kosong\r\n  mv SRC DEST       Pindahkan atau ubah nama\r\n  ren SRC DEST      Ubah nama atau pindahkan\r\n  exit              Keluar\r\n",
         ),
         "about" => {
             print("SawitOS 0.1 | Sistem operasi administrasi ringan | Kernel Wesikernel x86_64\r\n")

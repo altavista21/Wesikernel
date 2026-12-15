@@ -21,7 +21,7 @@ XFCE asli bergantung pada ekosistem Linux/POSIX, X11/Wayland, GTK, D-Bus, dan la
 
 | Aplikasi | Target implementasi | Ketergantungan utama | Status |
 |---|---|---|---|
-| Browser internet | Browser native SawitOS; mulai dari HTTP/HTML dasar, lalu CSS, gambar, HTTPS, dan tab | NIC driver, TCP/IP, DNS, TLS, HTTP, parser HTML/CSS, font dan image decoder | Belum tersedia |
+| Browser internet | Kidang native: HTTP GET, DNS, TCP, parser respons, chunked decoder, HTML-to-text, dan tampilan halaman pada jendela desktop | TLS/sertifikat, CSS, JavaScript, image decoder, redirect, tab, dan dukungan NIC yang lebih luas | HTTP dasar tersedia; fitur lanjutan belum tersedia |
 | File Manager grafis | Jelajah direktori, breadcrumb, daftar file, buka/simpan, buat folder, salin, pindah, hapus dengan konfirmasi | API VFS Ring 3 untuk readdir/stat/mkdir/unlink/rename, clipboard, dialog file, window manager | Belum tersedia |
 | Pengolah kata DOCX | Editor dokumen, format teks/paragraf, buka/simpan DOCX dan ekspor | Editor teks/GUI, ZIP, XML, parser dan writer OOXML, font/layout | Belum tersedia |
 | Spreadsheet grafis | Grid sel, edit baris/kolom, formula dasar, sort/filter, impor/ekspor CSV; XLSX setelahnya | Widget grid, model sel, formula engine, file dialog, parser/writer ZIP/XML untuk XLSX | Belum tersedia |
@@ -52,7 +52,8 @@ XFCE asli bergantung pada ekosistem Linux/POSIX, X11/Wayland, GTK, D-Bus, dan la
 
 ### Tahap D - Internet dan multimedia
 - [ ] Implementasikan driver NIC dan API jaringan user-mode yang aman.
-- [ ] Implementasikan TCP/IP, DNS, HTTP, dan TLS sebelum mengaktifkan browser internet.
+- [x] Implementasikan jalur awal DHCP/DNS/ARP/TCP/HTTP dan tampilan HTML-to-text Kidang.
+- [ ] Implementasikan TLS dengan validasi sertifikat, redirect aman, CSS, JavaScript, dan gambar.
 - [ ] Implementasikan driver audio dan jalur output audio sebelum pemutar musik.
 - [ ] Tambahkan decoder dan renderer video setelah jalur audio dan framebuffer stabil.
 
@@ -70,4 +71,4 @@ XFCE asli bergantung pada ekosistem Linux/POSIX, X11/Wayland, GTK, D-Bus, dan la
 - QEMU dapat menguji perilaku perangkat virtual, tetapi tidak menggantikan validasi hardware fisik.
 - Installer tidak boleh dirilis sebagai aman untuk disk fisik sebelum skenario partisi, boot, dan pemulihan diuji.
 - Kompatibilitas DOCX/PDF/XLSX harus menyebut subset format yang didukung; jangan menjanjikan kompatibilitas penuh Office tanpa pengujian.
-- Browser belum boleh disebut mendukung internet/HTTPS sebelum driver NIC, TCP/IP, DNS, dan TLS benar-benar tersedia.
+- Kidang saat ini mendukung HTTP dasar melalui NIC NE2000/RTL8029 yang dikenali kernel. HTTPS belum tersedia sampai TLS dan validasi sertifikat selesai.
