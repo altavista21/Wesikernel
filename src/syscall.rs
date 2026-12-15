@@ -740,13 +740,14 @@ pub extern "C" fn wesikernel_syscall_handler(
                 return frame;
             }
             let mut output = [0_u8; MAX_FS_TRANSFER];
-            let mut file = match crate::vfs::open(&path[..path_length], crate::vfs::OpenFlags::READ_ONLY) {
-                Ok(value) => value,
-                Err(_) => {
-                    saved.rax = EINVAL;
-                    return frame;
-                }
-            };
+            let mut file =
+                match crate::vfs::open(&path[..path_length], crate::vfs::OpenFlags::READ_ONLY) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        saved.rax = EINVAL;
+                        return frame;
+                    }
+                };
             let read_result = file.read(saved.rdx, &mut output[..capacity]);
             let close_result = file.close();
             let count = match (read_result, close_result) {
@@ -807,13 +808,14 @@ pub extern "C" fn wesikernel_syscall_handler(
                 saved.rax = EFAULT;
                 return frame;
             }
-            let mut file = match crate::vfs::open(&path[..path_length], crate::vfs::OpenFlags::READ_WRITE) {
-                Ok(value) => value,
-                Err(_) => {
-                    saved.rax = EINVAL;
-                    return frame;
-                }
-            };
+            let mut file =
+                match crate::vfs::open(&path[..path_length], crate::vfs::OpenFlags::READ_WRITE) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        saved.rax = EINVAL;
+                        return frame;
+                    }
+                };
             let write_result = file.write(saved.rdx, &input[..length]);
             let close_result = file.close();
             match (write_result, close_result) {
