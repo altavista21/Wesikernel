@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "src/**"
+      - "drivers/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "linker.ld"
@@ -47,6 +48,18 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Build standalone AHCI Ring 3 driver ELF
+        run: |
+          mkdir -p target
+          rustfmt --edition 2024 --check drivers/ahci/src/main.rs
+          rustc --edition=2024 --target x86_64-unknown-none --crate-type bin \\
+            -C panic=abort -C opt-level=s -C relocation-model=static \\
+            -C no-redzone=yes -C link-arg=-Tdrivers/ahci/linker.ld \\
+            drivers/ahci/src/main.rs -o target/ahci-driver.elf
+          readelf -h target/ahci-driver.elf
+          readelf -lW target/ahci-driver.elf
+          ! readelf -lW target/ahci-driver.elf | grep -q INTERP
+
       - name: Build kernel ELF
         run: cargo build --locked --release
 
@@ -73,6 +86,15 @@ jobs:
 
       - name: Boot kernel and verify serial diagnostics in QEMU
         run: bash scripts/run-qemu-smoke.sh target/x86_64-unknown-none/release/wesikernel "$RUNNER_TEMP/limine-binary"
+
+      - name: Upload standalone AHCI Ring 3 driver ELF
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wesikernel-ahci-ring3-driver-elf
+          path: target/ahci-driver.elf
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
 
       - name: Upload kernel ELF
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
