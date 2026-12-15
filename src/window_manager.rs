@@ -83,7 +83,9 @@ pub fn open(app: u8, x: u64, y: u64) -> Option<usize> {
             window.y.store(y, Ordering::Relaxed);
         }
         window.state.store(OPEN, Ordering::Relaxed);
-        window.z.store(NEXT_Z.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+        window
+            .z
+            .store(NEXT_Z.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
         ACTIVE.store(index as u64, Ordering::Release);
     }
     unlock();
@@ -98,7 +100,10 @@ pub fn close(slot: usize) -> bool {
     lock();
     WINDOWS[slot].state.store(CLOSED, Ordering::Relaxed);
     let next = highest_visible();
-    ACTIVE.store(next.map_or(u64::MAX, |index| index as u64), Ordering::Release);
+    ACTIVE.store(
+        next.map_or(u64::MAX, |index| index as u64),
+        Ordering::Release,
+    );
     unlock();
     true
 }
@@ -111,7 +116,10 @@ pub fn minimize(slot: usize) -> bool {
     lock();
     WINDOWS[slot].state.store(MINIMIZED, Ordering::Relaxed);
     let next = highest_visible();
-    ACTIVE.store(next.map_or(u64::MAX, |index| index as u64), Ordering::Release);
+    ACTIVE.store(
+        next.map_or(u64::MAX, |index| index as u64),
+        Ordering::Release,
+    );
     unlock();
     true
 }
@@ -124,7 +132,9 @@ pub fn restore(slot: usize) -> bool {
     lock();
     let window = &WINDOWS[slot];
     window.state.store(OPEN, Ordering::Relaxed);
-    window.z.store(NEXT_Z.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+    window
+        .z
+        .store(NEXT_Z.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
     ACTIVE.store(slot as u64, Ordering::Release);
     unlock();
     true
@@ -136,7 +146,9 @@ pub fn focus(slot: usize) -> bool {
         return false;
     }
     lock();
-    WINDOWS[slot].z.store(NEXT_Z.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+    WINDOWS[slot]
+        .z
+        .store(NEXT_Z.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
     ACTIVE.store(slot as u64, Ordering::Release);
     unlock();
     true
