@@ -286,7 +286,6 @@ Setiap perubahan sebaiknya disertai pemeriksaan format, build, dan pengujian yan
 ## Dokumentasi
 
 - [Driver Isolation Design](docs/driver-isolation.md)
-- [Kernel Readiness v1.0](docs/kernel-readiness.md)
 - [Repository GitHub](https://github.com/altavista21/Wesikernel)
 
 ## Lisensi
