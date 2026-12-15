@@ -3745,22 +3745,22 @@ fn run_ring3_exception_isolation_test() {
             halt_forever();
         }
     };
-    let fault_capability = match capability::grant(
-        fault_task,
-        0x4452_4946_4155_4c54,
-        capability::CapabilityObjectKind::Device,
-        capability::CapabilityRights::READ,
-    ) {
-        Ok(value) => value,
-        Err(error) => {
-            let _ = writeln!(
-                serial::SerialWriter,
-                "ERROR: Ring 3 fault lifecycle capability grant: {:?}",
-                error
-            );
-            halt_forever();
-        }
-    };
+    let block_device = device_broker::first_bound_block_device_id().unwrap_or_else(|| {
+        let _ = serial::write_line("ERROR: Ring 3 crash test has no bound block device");
+        halt_forever();
+    });
+    let fault_capability =
+        match device_broker::grant_block_access(fault_task, block_device, false) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: Ring 3 fault lifecycle block capability grant: {:?}",
+                    error
+                );
+                halt_forever();
+            }
+        };
 
     match scheduler::run() {
         Ok(2) => {}
@@ -3846,7 +3846,7 @@ fn run_ring3_exception_isolation_test() {
     }
 
     let _ = serial::write_line(
-        "[OK] Ring 3 exception isolation: UD2 task terminated, capabilities revoked, survivor completed, memory reclaimed",
+        "[OK] Ring 3 exception isolation: UD2 task terminated, block capability revoked, survivor completed, memory reclaimed",
     );
 }
 
