@@ -413,35 +413,77 @@ fn launch_app(app: u8) {
     let _ = crate::keyboard::queue_text(command);
 }
 
-fn clear_terminal() {
+fn terminal_bounds() -> (u64, u64, u64, u64) {
     let width = WIDTH.load(Ordering::Acquire);
     let height = HEIGHT.load(Ordering::Acquire);
+    if WINDOW_OPEN.load(Ordering::Acquire) != 0
+        && WINDOW_MINIMIZED.load(Ordering::Acquire) == 0
+    {
+        let x = WINDOW_X.load(Ordering::Acquire);
+        let y = WINDOW_Y.load(Ordering::Acquire);
+        let window_width = width.saturating_sub(48).min(420).max(260);
+        let window_height = height.saturating_sub(120).min(280).max(160);
+        (x + 14, y + 108, x + window_width - 12, y + window_height - 10)
+    } else {
+        (16, 52, width.saturating_sub(12), height.saturating_sub(TASKBAR_HEIGHT + 4))
+    }
+}
+
+fn clear_terminal() {
+    let (left, top, right, bottom) = terminal_bounds();
     fill_rect(
-        16,
-        50,
-        width.saturating_sub(32),
-        height.saturating_sub(TASKBAR_HEIGHT + 58),
+        left,
+        top,
+        right.saturating_sub(left),
+        bottom.saturating_sub(top),
         0x00f4f6f8,
     );
-    CURSOR_X.store(16, Ordering::Release);
-    CURSOR_Y.store(52, Ordering::Release);
+    CURSOR_X.store(left, Ordering::Release);
+    CURSOR_Y.store(top, Ordering::Release);
+}
+
+fn scroll_terminal() {
+    let (left, top, right, bottom) = terminal_bounds();
+    if bottom <= top + 10 || right <= left {
+        clear_terminal();
+        return;
+    }
+    let base = BASE.load(Ordering::Acquire);
+    let pitch = PITCH.load(Ordering::Acquire);
+    let mut y = top;
+    while y + 10 < bottom {
+        let mut x = left;
+        while x < right {
+            let source = base + (y + 10) * pitch + x * 4;
+            let target = base + y * pitch + x * 4;
+            // SAFETY: Both addresses are within the validated framebuffer rectangle.
+            unsafe {
+                let value = ptr::read_volatile(source as *const u32);
+                ptr::write_volatile(target as *mut u32, value);
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+    fill_rect(left, bottom - 10, right - left, 10, 0x00f4f6f8);
 }
 
 fn next_line() {
-    CURSOR_X.store(16, Ordering::Relaxed);
+    let (left, _top, _right, bottom) = terminal_bounds();
+    CURSOR_X.store(left, Ordering::Relaxed);
     let y = CURSOR_Y.load(Ordering::Relaxed) + 10;
-    let height = HEIGHT.load(Ordering::Acquire);
-    if y + 8 >= height.saturating_sub(TASKBAR_HEIGHT + 4) {
-        clear_terminal();
+    if y + 8 >= bottom {
+        scroll_terminal();
+        CURSOR_Y.store(bottom.saturating_sub(18), Ordering::Relaxed);
     } else {
         CURSOR_Y.store(y, Ordering::Relaxed);
     }
 }
 
 fn draw_character(byte: u8) {
-    let width = WIDTH.load(Ordering::Acquire);
+    let (_left, _top, right, _bottom) = terminal_bounds();
     let x = CURSOR_X.load(Ordering::Relaxed);
-    if x + 8 >= width.saturating_sub(12) {
+    if x + 8 >= right {
         next_line();
     }
     let x = CURSOR_X.load(Ordering::Relaxed);
