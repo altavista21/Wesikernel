@@ -729,6 +729,14 @@ fn execute(line: &str) -> bool {
 }
 
 fn filesystem_self_check() -> bool {
+    let mut first_entry = [0_u8; 255];
+    if !matches!(read_directory("/fat32", 0, &mut first_entry), Ok(count) if count > 0)
+        || !matches!(file_metadata("/fat32"), Ok((true, _)))
+        || !matches!(file_metadata("/fat32/HELLO.TXT"), Ok((false, size) if size >= 32))
+    {
+        return false;
+    }
+
     let mut hello = [0_u8; 512];
     let expected = b"Wesikernel FAT32 short-name test\n";
     let hello_count = match read_file("/fat32/HELLO.TXT", 0, &mut hello) {
@@ -833,7 +841,7 @@ fn filesystem_self_check() -> bool {
     {
         return false;
     }
-    print("[OK] SawitOS FAT32 LFN, directory growth, 2048-byte document, and multi-chunk CSV verified\r\n");
+    print("[OK] SawitOS FAT32 listing/stat syscalls, LFN, directory growth, 2048-byte document, and multi-chunk CSV verified\r\n");
     true
 }
 
