@@ -2186,9 +2186,11 @@ fn run_sawitos_shell() -> ! {
             halt_forever();
         }
     };
+    let mut stack_frames = [0_u64; STACK_PAGES as usize];
     for page in 0..STACK_PAGES {
         let virtual_address = STACK_BASE + page * 4096;
         let stack_frame = allocate_ring3_test_frame("SawitOS shell stack");
+        stack_frames[page as usize] = stack_frame;
         if let Err(error) = unsafe {
             address_space.map_page(virtual_address, stack_frame, vmm::PageFlags::USER_DATA)
         } {
@@ -2233,10 +2235,23 @@ fn run_sawitos_shell() -> ! {
         let _ = serial::write_line("ERROR: SawitOS shell ELF cleanup failed");
         halt_forever();
     }
-    unmap_ring3_test_page(&address_space, STACK_PAGE, stack_frame);
-    if unsafe { address_space.destroy() }.is_err() || pmm::free_frame(stack_frame).is_err() {
-        let _ = serial::write_line("ERROR: SawitOS shell memory cleanup failed");
+    for page in 0..STACK_PAGES {
+        let virtual_address = STACK_BASE + page * 4096;
+        unmap_ring3_test_page(
+            &address_space,
+            virtual_address,
+            stack_frames[page as usize],
+        );
+    }
+    if unsafe { address_space.destroy() }.is_err() {
+        let _ = serial::write_line("ERROR: SawitOS shell address-space cleanup failed");
         halt_forever();
+    }
+    for frame in stack_frames {
+        if pmm::free_frame(frame).is_err() {
+            let _ = serial::write_line("ERROR: SawitOS shell stack-frame cleanup failed");
+            halt_forever();
+        }
     }
     halt_forever()
 }
