@@ -261,14 +261,15 @@ Wesikernel is still under development. Based on the current implementation and t
 | AHCI requester domain | QEMU: PCI 00:1f.2 is mapped to unit 0, DID 5; context is published during global activation |
 | AHCI quiescence | QEMU verifies idle ports, stopped command/FIS engines, and disabled PCI bus mastering |
 | Device DMA through VT-d | TES is enabled after quiescence in the QEMU configuration; bus mastering remains disabled, so device DMA is not re-enabled |
-| Filesystem interface (VFS + FAT32) | QEMU: mount, path validation, directory listing, reads, bounded in-place writes, and permission/error checks are available; create/truncate/append are not supported yet |
+| Filesystem interface (VFS + FAT32) | QEMU: mount, path validation, directory listing, reads, in-place writes, file creation, cluster-extending writes, truncate, append, and readback checks are available; new entries currently use 8.3 names and existing directory slots |
+| SawitOS Ring 3 shell | Basic shell, keyboard input, file read/write/create/truncate/append syscalls, text editor, surat/notulen templates, and terminal CSV commands; framebuffer window management is still incomplete |
 | Failure isolation (software baseline) | QEMU: Ring 3 fault isolation, capability revocation, DMA quarantine, and fail-closed retirement checks are available; physical DMA faults and real-device audits are still pending |
 | Full user-mode driver | Not complete; the Ring 3 block service still relies on the broker and the AHCI driver remains in Ring 0 |
 | Physical hardware validation | Not complete; firmware RMRR, in-flight DMA failures, controller timeouts/resets, and VT-d coverage must be tested on physical hardware |
 
 The AHCI driver is still a trusted Ring 0 driver. Enabling TES after all PCI bus mastering has been disabled demonstrates the translation-activation path in the test configuration; it does not establish readiness to allow device DMA. RMRR enforcement, requester coverage on physical firmware, failure recovery, and real-device IOMMU validation remain prerequisites before bus mastering can be re-enabled. User DMA remains denied.
 
-Wesikernel does not yet provide a desktop environment, end-user applications, or general compatibility with Linux or Windows applications. The project focuses on kernel development and is not recommended for production use.
+The SawitOS bootstrap now includes a basic framebuffer desktop surface and a Ring 3 administrative shell with a small text editor, document templates, and CSV commands. It does not yet provide a full window manager, mouse-driven application launching, a graphical spreadsheet, or general compatibility with Linux or Windows applications. The project is not recommended for production use.
 
 ## Contributing
 
