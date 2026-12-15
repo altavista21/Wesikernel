@@ -4,9 +4,10 @@ Dokumen ini berisi catatan implementasi untuk pengembang. Panduan instalasi, spe
 
 ## Implementasi bootstrap
 
-- Desktop framebuffer dengan ikon Terminal, Surat, Notulen, dan Data CSV.
+- Desktop framebuffer bergaya XFCE dengan panel atas/bawah, menu aplikasi, dan ikon desktop dua kolom.
+- Menu aplikasi dengan empat pintasan: Terminal, Surat, Notulen, dan Data CSV.
 - Input keyboard PS/2 dan polling paket mouse PS/2 tiga byte.
-- Peluncuran aplikasi dari ikon desktop.
+- Peluncuran aplikasi dari menu atau ikon desktop.
 - Pengelolaan satu jendela aktif: drag, minimize, restore, dan close.
 - Shell administrasi Ring 3.
 - Filesystem syscall yang dibatasi per transfer 512 byte.
@@ -59,7 +60,7 @@ Skrip smoke test mencakup operasi filesystem Ring 3, nama panjang ASCII, pertumb
 - Editor membatasi dokumen hingga 4.096 byte dan input baris hingga 128 byte.
 - Satu syscall filesystem mentransfer maksimal 512 byte; file lebih besar memakai operasi offset berulang.
 - Mini Browser baru mendukung HTML lokal sebagai teks sederhana; CSS, JavaScript, gambar, tautan interaktif, HTTP/HTTPS, DNS, dan TLS belum tersedia.\n- CSV masih berupa tampilan terminal sederhana, tanpa formula atau grid editor.
-- Desktop hanya mengelola satu jendela aktif.
+- Desktop bergaya XFCE ini masih mengelola satu jendela aktif, belum multi-window.
 - Mouse memakai pengendali PS/2 dan dipoll saat shell menunggu input.
 - QEMU belum menggantikan validasi pada hardware fisik.
 - ISO saat ini adalah ISO boot Wesikernel dengan shell SawitOS tertanam, bukan installer mandiri SawitOS.
