@@ -847,13 +847,14 @@ fn execute(line: &str) -> bool {
 
 fn filesystem_self_check() -> bool {
     let mut first_entry = [0_u8; 255];
-    if !matches!(read_directory("/fat32", 0, &mut first_entry), Ok(count) if count > 0)
-        || !matches!(file_metadata("/fat32"), Ok((true, _)))
-        || !matches!(
-            file_metadata("/fat32/HELLO.TXT"),
-            Ok((false, size) if size >= 32)
-        )
-    {
+    let directory_ok =
+        matches!(read_directory("/fat32", 0, &mut first_entry), Ok(count) if count > 0);
+    let root_ok = matches!(file_metadata("/fat32"), Ok((true, _)));
+    let hello_metadata_ok = match file_metadata("/fat32/HELLO.TXT") {
+        Ok((false, size)) => size >= 32,
+        _ => false,
+    };
+    if !directory_ok || !root_ok || !hello_metadata_ok {
         return false;
     }
 
