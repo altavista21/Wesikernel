@@ -78,7 +78,6 @@ static DRAG_SLOT: AtomicU64 = AtomicU64::new(0);
 static DRAG_OFFSET_X: AtomicU64 = AtomicU64::new(0);
 static DRAG_OFFSET_Y: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_APP: AtomicU64 = AtomicU64::new(0);
-static LIGHT_THEME: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static FILE_MANAGER_PATH_LEN: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_PAGE_OFFSET: AtomicU64 = AtomicU64::new(0);
@@ -299,7 +298,7 @@ fn draw_desktop() {
     let height = HEIGHT.load(Ordering::Relaxed);
 
     // Calm two-tone workspace with restrained highlights.
-    let light = LIGHT_THEME.load(Ordering::Acquire) != 0;
+    let light = crate::settings::get().theme == crate::settings::Theme::Light;
     fill_rect(
         0,
         0,
@@ -1197,7 +1196,12 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
             return;
         }
         if window.app == 5 && x >= wx + 8 && x < wx + ww - 8 && y >= wy + 54 && y < wy + 94 {
-            LIGHT_THEME.fetch_xor(1, Ordering::AcqRel);
+            let next_theme = if crate::settings::get().theme == crate::settings::Theme::Light {
+                crate::settings::Theme::Dark
+            } else {
+                crate::settings::Theme::Light
+            };
+            crate::settings::set_theme(next_theme);
             draw_desktop();
             return;
         }
