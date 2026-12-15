@@ -26,6 +26,7 @@ pub struct HttpUrl<'a> {
     pub authority: &'a [u8],
     pub port: u16,
     pub path: &'a [u8],
+    pub query_only: bool,
 }
 
 pub fn parse_url(url: &[u8]) -> Result<HttpUrl<'_>, BrowserError> {
@@ -60,9 +61,10 @@ pub fn parse_url(url: &[u8]) -> Result<HttpUrl<'_>, BrowserError> {
         return Err(BrowserError::InvalidUrl);
     }
     let suffix = &rest[end..];
+    let query_only = !suffix.is_empty() && suffix[0] == b'?';
     let path = if suffix.is_empty() || suffix[0] == b'#' {
         b"/".as_slice()
-    } else if suffix[0] == b'/' {
+    } else if suffix[0] == b'/' || query_only {
         let fragment = suffix
             .iter()
             .position(|byte| *byte == b'#')
@@ -79,6 +81,7 @@ pub fn parse_url(url: &[u8]) -> Result<HttpUrl<'_>, BrowserError> {
         authority,
         port,
         path,
+        query_only,
     })
 }
 
@@ -123,8 +126,30 @@ pub fn fetch_http(url: &[u8], output: &mut [u8]) -> Result<usize, BrowserError> 
         crate::net_runtime::tcp_connect(remote_ip, parsed.port, 49152, seq, POLL_BUDGET)
             .ok_or(BrowserError::ConnectionFailure)?;
     let mut request = [0_u8; 1024];
-    let request_len = crate::http::build_get_request(parsed.authority, parsed.path, &mut request)
-        .map_err(|_| BrowserError::RequestFailure)?;
+    let mut request_path = [0_u8; 1024];
+    let request_path_len = if parsed.query_only {
+        let length = parsed
+            .path
+            .len()
+            .checked_add(1)
+            .filter(|length| *length <= request_path.len())
+            .ok_or(BrowserError::InvalidUrl)?;
+        request_path[0] = b'/';
+        request_path[1..length].copy_from_slice(parsed.path);
+        length
+    } else {
+        if parsed.path.len() > request_path.len() {
+            return Err(BrowserError::InvalidUrl);
+        }
+        request_path[..parsed.path.len()].copy_from_slice(parsed.path);
+        parsed.path.len()
+    };
+    let request_len = crate::http::build_get_request(
+        parsed.authority,
+        &request_path[..request_path_len],
+        &mut request,
+    )
+    .map_err(|_| BrowserError::RequestFailure)?;
     if !crate::net_runtime::tcp_send(&mut connection, &request[..request_len]) {
         let _ = crate::net_runtime::tcp_close(&mut connection);
         return Err(BrowserError::RequestFailure);
@@ -355,6 +380,13 @@ mod tests {
     }
 
     #[test]
+    fn supports_query_only_http_urls() {
+        let parsed = parse_url(b"http://example.com?search=kernel").unwrap();
+        assert_eq!(parsed.path, b"?search=kernel");
+        assert!(parsed.query_only);
+    }
+
+    #[test]
     fn parses_http_urls() {
         assert_eq!(
             parse_url(b"http://example.com").unwrap(),
@@ -362,7 +394,8 @@ mod tests {
                 host: b"example.com",
                 authority: b"example.com",
                 port: 80,
-                path: b"/"
+                path: b"/",
+                query_only: false
             }
         );
         assert_eq!(
