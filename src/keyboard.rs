@@ -92,7 +92,7 @@ fn translate(scan: u8, shifted: bool, caps: bool) -> u8 {
         0x27 => (b';', b':'),
         0x28 => (b'\'', b'"'),
         0x29 => (b'`', b'~'),
-        0x2b => (b'\\\\', b'|'),
+        0x2b => (b'\\', b'|'),
         0x2c => (b'z', b'Z'),
         0x2d => (b'x', b'X'),
         0x2e => (b'c', b'C'),
