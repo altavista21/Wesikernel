@@ -16,6 +16,7 @@ const RGB_MEMORY_MODEL: u8 = 1;
 const MAX_FRAMEBUFFER_BYTES: u64 = 64 * 1024 * 1024;
 const TOP_PANEL_HEIGHT: u64 = 30;
 const TASKBAR_HEIGHT: u64 = 44;
+const SAWITOS_WALLPAPER: &[u8] = include_bytes!("../assets/sawitos-wallpaper.bmp");
 const MENU_OPEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 #[repr(C)]
@@ -196,6 +197,87 @@ pub fn write_str(message: &str) {
     }
 }
 
+fn wallpaper_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    Some(u16::from_le_bytes([*bytes.get(offset)?, *bytes.get(offset + 1)?]))
+}
+
+fn wallpaper_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    Some(u32::from_le_bytes([
+        *bytes.get(offset)?,
+        *bytes.get(offset + 1)?,
+        *bytes.get(offset + 2)?,
+        *bytes.get(offset + 3)?,
+    ]))
+}
+
+fn draw_wallpaper(screen_width: u64, screen_height: u64) {
+    let bytes = SAWITOS_WALLPAPER;
+    if bytes.len() < 1078 || bytes.get(0..2) != Some(b"BM") {
+        return;
+    }
+    let pixel_offset = match wallpaper_u32(bytes, 10) {
+        Some(value) => value as usize,
+        None => return,
+    };
+    let dib_size = match wallpaper_u32(bytes, 14) {
+        Some(value) if value >= 40 => value as usize,
+        _ => return,
+    };
+    let image_width = match wallpaper_u32(bytes, 18) {
+        Some(value) if value > 0 => value as usize,
+        _ => return,
+    };
+    let signed_height = match wallpaper_u32(bytes, 22) {
+        Some(value) if value != 0 => value as i32,
+        _ => return,
+    };
+    let image_height = signed_height.unsigned_abs() as usize;
+    if wallpaper_u16(bytes, 26) != Some(1)
+        || wallpaper_u16(bytes, 28) != Some(8)
+        || wallpaper_u32(bytes, 30) != Some(0)
+        || image_width > 2048
+        || image_height > 2048
+    {
+        return;
+    }
+    let palette_start = 14 + dib_size;
+    let palette_count = wallpaper_u32(bytes, 46).unwrap_or(0);
+    let palette_count = if palette_count == 0 { 256 } else { palette_count as usize };
+    if palette_count > 256 || palette_start.saturating_add(palette_count * 4) > pixel_offset {
+        return;
+    }
+    let row_stride = match image_width.checked_add(3) {
+        Some(value) => value & !3,
+        None => return,
+    };
+    let image_bytes = match row_stride.checked_mul(image_height) {
+        Some(value) => value,
+        None => return,
+    };
+    if pixel_offset.checked_add(image_bytes).is_none_or(|end| end > bytes.len()) {
+        return;
+    }
+
+    let top_down = signed_height < 0;
+    for y in 0..screen_height {
+        let source_y = (y as usize * image_height / screen_height.max(1) as usize).min(image_height - 1);
+        let row = if top_down { source_y } else { image_height - 1 - source_y };
+        let row_offset = pixel_offset + row * row_stride;
+        for x in 0..screen_width {
+            let source_x = (x as usize * image_width / screen_width.max(1) as usize).min(image_width - 1);
+            let index = bytes[row_offset + source_x] as usize;
+            if index >= palette_count {
+                continue;
+            }
+            let color_offset = palette_start + index * 4;
+            let blue = bytes[color_offset] as u32;
+            let green = bytes[color_offset + 1] as u32;
+            let red = bytes[color_offset + 2] as u32;
+            pixel(x, y, (red << 16) | (green << 8) | blue);
+        }
+    }
+}
+
 fn draw_desktop() {
     let width = WIDTH.load(Ordering::Relaxed);
     let height = HEIGHT.load(Ordering::Relaxed);
@@ -216,6 +298,7 @@ fn draw_desktop() {
         height.saturating_sub(TOP_PANEL_HEIGHT + TASKBAR_HEIGHT),
         if light { 0x00e1e9e9 } else { 0x00365f6b },
     );
+    draw_wallpaper(width, height);
     fill_rect(0, 0, width, TOP_PANEL_HEIGHT, 0x001b2b34);
     fill_rect(
         0,
