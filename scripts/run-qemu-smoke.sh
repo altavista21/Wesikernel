@@ -180,6 +180,7 @@ required_markers=(
     "[OK] SMP scheduler shutdown: all AP workers stopped after user services completed"
     "[OK] SawitOS shell: Ring 3 process launched; COM1 console ready"
     "[OK] SawitOS shell self-check: calculator bounds verified"
+    "[OK] SawitOS VFS Ring 3 read/write self-check"
     "[OK] FAT32 QEMU integration: mount, short/LFN lookup, directory enumeration, nested read, in-place write/readback, EOF bounds, and create rejection verified"
     "[OK] AHCI command engine:"
     "[OK] AHCI IDENTIFY DEVICE:"
