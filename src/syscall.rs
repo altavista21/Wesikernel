@@ -1165,7 +1165,9 @@ pub extern "C" fn wesikernel_syscall_handler(
             let mut url = [0_u8; MAX_NET_URL];
             if unsafe {
                 crate::usercopy::copy_from_user(&address_space, saved.rdi, &mut url[..url_length])
-            }.is_err() {
+            }
+            .is_err()
+            {
                 saved.rax = EFAULT;
                 return frame;
             }
@@ -1178,16 +1180,19 @@ pub extern "C" fn wesikernel_syscall_handler(
                 }
             };
             let mut page = [0_u8; MAX_NET_PAGE];
-            let page_length = match crate::kidang::html_to_text(&html[..html_length], &mut page[..capacity]) {
-                Ok(value) => value,
-                Err(_) => {
-                    saved.rax = EMSGSIZE;
-                    return frame;
-                }
-            };
+            let page_length =
+                match crate::kidang::html_to_text(&html[..html_length], &mut page[..capacity]) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        saved.rax = EMSGSIZE;
+                        return frame;
+                    }
+                };
             if unsafe {
                 crate::usercopy::copy_to_user(&address_space, saved.rdx, &page[..page_length])
-            }.is_err() {
+            }
+            .is_err()
+            {
                 saved.rax = EFAULT;
                 return frame;
             }

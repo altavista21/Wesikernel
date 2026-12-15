@@ -558,7 +558,9 @@ fn browse_local_html(path: &str) {
     }
     if path.starts_with("http://") || path.starts_with("https://") {
         if !path.starts_with("http://") {
-            print("Kidang saat ini hanya menerima HTTP. HTTPS menunggu TLS dan validasi sertifikat.\r\n");
+            print(
+                "Kidang saat ini hanya menerima HTTP. HTTPS menunggu TLS dan validasi sertifikat.\r\n",
+            );
             return;
         }
         let mut page = [0_u8; 4096];

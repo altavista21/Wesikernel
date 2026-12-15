@@ -159,7 +159,10 @@ pub fn fetch_http(url: &[u8], output: &mut [u8]) -> Result<usize, BrowserError> 
     let _ = crate::net_runtime::tcp_close(&mut connection);
     let parsed_response = crate::http::parse_response(&response[..used])
         .map_err(|_| BrowserError::ResponseFailure)?;
-    if parsed_response.content_length.is_some_and(|expected| parsed_response.body.len() < expected) {
+    if parsed_response
+        .content_length
+        .is_some_and(|expected| parsed_response.body.len() < expected)
+    {
         return Err(BrowserError::ResponseFailure);
     }
     if !(200..300).contains(&parsed_response.status) {
