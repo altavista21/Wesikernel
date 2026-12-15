@@ -569,9 +569,10 @@ fn filesystem_self_check() -> bool {
     let mut csv = [0_u8; 1024];
     let row = b"1,Example,Semarang\n";
     let mut csv_length = 0_usize;
-    while csv_length + row.len() <= csv.len() {
-        csv[csv_length..csv_length + row.len()].copy_from_slice(row);
-        csv_length += row.len();
+    while csv_length < csv.len() {
+        let count = row.len().min(csv.len() - csv_length);
+        csv[csv_length..csv_length + count].copy_from_slice(&row[..count]);
+        csv_length += count;
     }
     let csv_path = "/fat32/Administrative Data.csv";
     if replace_file(csv_path, &csv[..csv_length]) != Ok(csv_length) {
