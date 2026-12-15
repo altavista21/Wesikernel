@@ -29,6 +29,7 @@ pub(crate) mod pit;
 pub mod pmm;
 pub mod scheduler;
 pub mod security;
+pub mod settings;
 mod serial;
 pub mod smp;
 pub mod syscall;
