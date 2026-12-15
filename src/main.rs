@@ -15,6 +15,7 @@ pub mod driver_response;
 mod exception;
 pub mod fat32;
 pub mod gdt;
+pub mod gpt;
 mod hhdm;
 pub mod idt;
 mod ioapic;
