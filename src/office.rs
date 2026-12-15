@@ -242,11 +242,19 @@ impl Spreadsheet {
                 if column != 0 {
                     push_byte(output, &mut used, b',')?;
                 }
-                for byte in self.cells[row][column].as_bytes() {
-                    if *byte == b',' || *byte == b'"' || *byte == b'\n' {
+                let value = self.cells[row][column].as_bytes();
+                let quoted = value.iter().any(|byte| matches!(*byte, b',' | b'"' | b'\n' | b'\r'));
+                if quoted {
+                    push_byte(output, &mut used, b'"')?;
+                }
+                for byte in value {
+                    if *byte == b'"' {
                         push_byte(output, &mut used, b'"')?;
                     }
                     push_byte(output, &mut used, *byte)?;
+                }
+                if quoted {
+                    push_byte(output, &mut used, b'"')?;
                 }
             }
             push_byte(output, &mut used, b'\n')?;
@@ -356,6 +364,16 @@ mod tests {
         let mut output = [0u8; CSV_CAPACITY];
         let length = sheet.write_csv(&mut output).unwrap();
         assert!(output[..length].windows(5).any(|part| part == b"Sawit"));
+    }
+
+    #[test]
+    fn csv_writer_quotes_fields_and_escapes_embedded_quotes() {
+        let mut sheet = Spreadsheet::new();
+        sheet.set(0, 0, b"Nama, Unit").unwrap();
+        sheet.set(0, 1, b"Dia \"Sawit\"").unwrap();
+        let mut output = [0u8; CSV_CAPACITY];
+        let length = sheet.write_csv(&mut output).unwrap();
+        assert_eq!(&output[..length], b"\"Nama, Unit\",\"Dia \"\"Sawit\"\"\"\n");
     }
 
     #[test]

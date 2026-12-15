@@ -424,7 +424,7 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     draw_text(x + 64, y + 42, path_text, 0x001a303d);
     fill_rect(x + 8, y + 54, window_width - 16, 1, 0x00c8d2d5);
     fill_rect(x + 8, y + 58, window_width - 16, 14, 0x00e2e9eb);
-    draw_text(x + 14, y + 62, "UP PREV NEXT BARU HAPUS", 0x00223640);
+    draw_text(x + 14, y + 62, "UP PREV NEXT +DIR +FILE DEL", 0x00223640);
 
     let mut index = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire) as usize;
     let mut row = 0_usize;
@@ -579,6 +579,46 @@ fn create_file_manager_directory() -> bool {
     false
 }
 
+fn create_file_manager_file() -> bool {
+    let mut parent = [0_u8; 256];
+    let parent_len = get_file_manager_path(&mut parent);
+    if parent_len == 0 || parent_len >= parent.len() {
+        return false;
+    }
+    const NAMES: [&[u8]; 9] = [
+        b"Dokumen Baru.txt", b"Dokumen Baru 2.txt", b"Dokumen Baru 3.txt",
+        b"Dokumen Baru 4.txt", b"Dokumen Baru 5.txt", b"Dokumen Baru 6.txt",
+        b"Dokumen Baru 7.txt", b"Dokumen Baru 8.txt", b"Dokumen Baru 9.txt",
+    ];
+    for name in NAMES {
+        let separator = usize::from(parent[parent_len - 1] != b'/');
+        let needed = parent_len + separator + name.len();
+        if needed > parent.len() { return false; }
+        let mut path = [0_u8; 256];
+        path[..parent_len].copy_from_slice(&parent[..parent_len]);
+        let mut cursor = parent_len;
+        if separator != 0 { path[cursor] = b'/'; cursor += 1; }
+        path[cursor..cursor + name.len()].copy_from_slice(name);
+        match crate::vfs::stat(&path[..needed]) {
+            Ok(_) => continue,
+            Err(crate::vfs::VfsError::NotFound) => {
+                let flags = crate::vfs::OpenFlags {
+                    read: false, write: true, create: true, truncate: false, append: false,
+                };
+                let mut file = match crate::vfs::open(&path[..needed], flags) {
+                    Ok(value) => value,
+                    Err(_) => return false,
+                };
+                if file.close().is_err() { return false; }
+                FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
+                return true;
+            }
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 fn file_manager_click(
     pointer_x: u64,
     pointer_y: u64,
@@ -627,7 +667,10 @@ fn file_manager_click(
         } else if pointer_x < window_x + 140 {
             let _ = create_file_manager_directory();
             draw_desktop();
-        } else if pointer_x < window_x + 210 {
+        } else if pointer_x < window_x + 180 {
+            let _ = create_file_manager_file();
+            draw_desktop();
+        } else if pointer_x < window_x + 250 {
             if FILE_MANAGER_DELETE_ARMED.swap(1, Ordering::AcqRel) != 0 {
                 let mut selected = [0_u8; 256];
                 if let Some(length) = file_manager_selected_path(&mut selected) {
