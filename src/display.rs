@@ -632,7 +632,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         let wy = WINDOW_Y.load(Ordering::Acquire);
         let ww = width.saturating_sub(48).min(420).max(260);
         if ACTIVE_APP.load(Ordering::Acquire) == 4
-            && file_manager_click(x, y, wx, wy, ww, height.saturating_sub(wy + TASKBAR_HEIGHT + 8).min(220).max(160))
+            && file_manager_click(x, y, wx, wy, ww, height.saturating_sub(120).min(220).max(160))
         {
             return;
         }
