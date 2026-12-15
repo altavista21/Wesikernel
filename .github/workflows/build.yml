@@ -52,10 +52,7 @@ jobs:
         run: |
           mkdir -p target
           rustfmt --edition 2024 --check drivers/ahci/src/main.rs
-          rustc --edition=2024 --target x86_64-unknown-none --crate-type bin \\
-            -C panic=abort -C opt-level=s -C relocation-model=static \\
-            -C no-redzone=yes -C link-arg=-Tdrivers/ahci/linker.ld \\
-            drivers/ahci/src/main.rs -o target/ahci-driver.elf
+          rustc --edition=2024 --target x86_64-unknown-none --crate-type bin -C panic=abort -C opt-level=s -C relocation-model=static -C no-redzone=yes -C link-arg=-Tdrivers/ahci/linker.ld drivers/ahci/src/main.rs -o target/ahci-driver.elf
           readelf -h target/ahci-driver.elf
           readelf -lW target/ahci-driver.elf
           ! readelf -lW target/ahci-driver.elf | grep -q INTERP
