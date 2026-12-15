@@ -1233,10 +1233,8 @@ fn vfs_rename(context: usize, source: &[u8], destination: &[u8]) -> Result<(), V
     {
         return Err(VfsError::InvalidPath);
     }
-    let source_entry = resolve_path(device, &geometry, source).map_err(map_error)?;
     let (destination_parent, _) =
         parent_directory(device, &geometry, destination).map_err(map_error)?;
-    let (source_parent, _) = parent_directory(device, &geometry, source).map_err(map_error)?;
     if resolve_path(device, &geometry, destination).is_ok() {
         return Err(VfsError::PermissionDenied);
     }
@@ -1262,7 +1260,6 @@ fn vfs_rename(context: usize, source: &[u8], destination: &[u8]) -> Result<(), V
             .copy_from_slice(&(destination_parent.first_cluster as u16).to_le_bytes());
         block::write(device as usize, first_lba, 1, &sector).map_err(|_| VfsError::Io)?;
     }
-    let _ = source_parent;
     mark_entry_deleted(device, source_entry)
 }
 

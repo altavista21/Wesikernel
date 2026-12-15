@@ -201,6 +201,13 @@ fn translate(scan: u8, shifted: bool, caps: bool) -> u8 {
     }
 }
 
+unsafe fn outb(port: u16, value: u8) {
+    // SAFETY: Caller uses only the legacy PS/2 controller ports.
+    unsafe {
+        asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
+    }
+}
+
 unsafe fn inb(port: u16) -> u8 {
     let value: u8;
     // SAFETY: Caller uses only the legacy PS/2 controller ports.
