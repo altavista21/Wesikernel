@@ -206,28 +206,47 @@ pub fn play_wav(input: &[u8]) -> Result<usize, Ac97Error> {
         return Err(Ac97Error::DeviceNotReady);
     }
     let info = crate::media::inspect(input).map_err(|_| Ac97Error::InvalidWave)?;
-    if info.sample_rate == 0 {
-        return Err(Ac97Error::InvalidWave);
-    }
-
     let source_frames = info.data_length / usize::from(info.block_align);
     if source_frames == 0 {
         return Err(Ac97Error::EmptyWave);
     }
+
+    let source_chunk_frames = ((MAX_PCM_FRAMES as u64 * u64::from(info.sample_rate))
+        / u64::from(PCM_RATE))
+        .clamp(1, MAX_PCM_FRAMES as u64) as usize;
     let mut decoded = [0_i16; MAX_PCM_FRAMES];
-    let decoded_count = crate::media::decode_mono(input, info, 0, &mut decoded)
+    let mut source_offset = 0usize;
+    let mut total_output_frames = 0usize;
+    while source_offset < source_frames {
+        let requested = (source_frames - source_offset).min(source_chunk_frames);
+        let decoded_count = crate::media::decode_mono(
+            input,
+            info,
+            source_offset,
+            &mut decoded[..requested],
+        )
         .map_err(|_| Ac97Error::InvalidWave)?;
-    if decoded_count == 0 {
+        if decoded_count == 0 {
+            break;
+        }
+        let output_frames = ((decoded_count as u64 * u64::from(PCM_RATE))
+            / u64::from(info.sample_rate))
+            .clamp(1, MAX_PCM_FRAMES as u64) as usize;
+        play_chunk(&decoded[..decoded_count], output_frames, info.sample_rate)?;
+        source_offset += decoded_count;
+        total_output_frames = total_output_frames.saturating_add(output_frames);
+    }
+    if total_output_frames == 0 {
         return Err(Ac97Error::EmptyWave);
     }
+    Ok(total_output_frames)
+}
 
-    // Convert the decoded mono source to 48 kHz stereo PCM. The output is
-    // bounded to two 4 KiB DMA pages (about 42.7 ms at 48 kHz).
-    let output_frames = ((decoded_count as u64)
-        .saturating_mul(u64::from(PCM_RATE))
-        / u64::from(info.sample_rate))
-        .clamp(1, MAX_PCM_FRAMES as u64) as usize;
-
+fn play_chunk(
+    decoded: &[i16],
+    output_frames: usize,
+    source_rate: u32,
+) -> Result<(), Ac97Error> {
     let output_pages = PCM_VIRTUAL[0].load(Ordering::Acquire) as *mut u8;
     let output_pages_1 = PCM_VIRTUAL[1].load(Ordering::Acquire) as *mut u8;
     if output_pages.is_null() || output_pages_1.is_null() {
@@ -238,9 +257,9 @@ pub fn play_wav(input: &[u8]) -> Result<usize, Ac97Error> {
         ptr::write_bytes(output_pages, 0, PAGE_SIZE as usize);
         ptr::write_bytes(output_pages_1, 0, PAGE_SIZE as usize);
         for frame in 0..output_frames {
-            let source_index = (frame as u64 * u64::from(info.sample_rate)
+            let source_index = (frame as u64 * u64::from(source_rate)
                 / u64::from(PCM_RATE)) as usize;
-            let sample = decoded[source_index.min(decoded_count - 1)];
+            let sample = decoded[source_index.min(decoded.len() - 1)];
             let page = frame / FRAMES_PER_PAGE;
             let local_frame = frame % FRAMES_PER_PAGE;
             let destination = if page == 0 {
@@ -279,10 +298,9 @@ pub fn play_wav(input: &[u8]) -> Result<usize, Ac97Error> {
 
     let base = BUS_MASTER_BASE.load(Ordering::Acquire);
     let descriptor_count = if output_frames > FRAMES_PER_PAGE { 2 } else { 1 };
-    let last_index = (descriptor_count - 1) as u8;
     io_outw(base + PO_SR, PO_BCIS | PO_LVBCI);
     io_outl(base + PO_BDBAR, BDL_PHYSICAL.load(Ordering::Acquire) as u32);
-    io_outb(base + PO_LVI, last_index);
+    io_outb(base + PO_LVI, (descriptor_count - 1) as u8);
     io_outb(base + PO_CR, PO_RUN);
 
     let mut completed = false;
@@ -303,15 +321,12 @@ pub fn play_wav(input: &[u8]) -> Result<usize, Ac97Error> {
         }
         core::hint::spin_loop();
     }
-    if !stopped {
+    if !stopped || !completed {
         // Keep every DMA page pinned and bus mastering enabled: the controller
         // may still own the buffers, so no frame can be reclaimed here.
         return Err(Ac97Error::PlaybackTimeout);
     }
-    if !completed {
-        return Err(Ac97Error::PlaybackTimeout);
-    }
-    Ok(output_frames)
+    Ok(())
 }
 
 pub fn info() -> Option<Ac97Info> {
