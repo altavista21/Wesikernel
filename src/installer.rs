@@ -221,13 +221,74 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
     let _ = crate::serial::write_line("[GPT DEBUG] backup header written");
 
     let verified = crate::gpt::read(device_id).map_err(|_| InstallError::VerificationFailed)?;
-    if verified.partition_count != GPT_ENTRY_COUNT
-        || verified.partitions[0].first_lba != layout.bios_start
-        || verified.partitions[1].first_lba != layout.efi_start
-        || verified.partitions[2].first_lba != layout.system_start
+    let expected_disk_guid = make_guid(device_id as u64, layout.sector_count);
+    let expected_partitions = [
+        (
+            BIOS_BOOT_GUID,
+            make_guid(device_id as u64, layout.bios_start),
+            layout.bios_start,
+            layout.bios_start + layout.bios_sectors - 1,
+        ),
+        (
+            EFI_SYSTEM_GUID,
+            make_guid(device_id as u64, layout.efi_start),
+            layout.efi_start,
+            layout.efi_start + layout.efi_sectors - 1,
+        ),
+        (
+            BASIC_DATA_GUID,
+            make_guid(device_id as u64, layout.system_start),
+            layout.system_start,
+            layout.system_start + layout.system_sectors - 1,
+        ),
+    ];
+
+    if verified.disk_guid != expected_disk_guid
+        || verified.first_usable_lba != 34
+        || verified.last_usable_lba != layout.last_lba - GPT_ENTRY_SECTORS - 1
+        || verified.partition_count != GPT_ENTRY_COUNT
     {
         return Err(InstallError::VerificationFailed);
     }
+
+    for (index, (type_guid, unique_guid, first_lba, last_lba)) in
+        expected_partitions.iter().enumerate()
+    {
+        let actual = verified.partitions[index];
+        if actual.type_guid != *type_guid
+            || actual.unique_guid != *unique_guid
+            || actual.first_lba != *first_lba
+            || actual.last_lba != *last_lba
+            || actual.attributes != 0
+        {
+            return Err(InstallError::VerificationFailed);
+        }
+    }
+
+    let mut verified_mbr = [0u8; SECTOR_SIZE];
+    block::read(device_id, 0, 1, &mut verified_mbr)?;
+    let protective_entry = &verified_mbr[446..462];
+    if verified_mbr[510..512] != [0x55, 0xaa]
+        || protective_entry[4] != 0xee
+        || u32::from_le_bytes([
+            protective_entry[8],
+            protective_entry[9],
+            protective_entry[10],
+            protective_entry[11],
+        ]) != 1
+        || u32::from_le_bytes([
+            protective_entry[12],
+            protective_entry[13],
+            protective_entry[14],
+            protective_entry[15],
+        ]) != layout.sector_count.saturating_sub(1).min(u64::from(u32::MAX)) as u32
+    {
+        return Err(InstallError::VerificationFailed);
+    }
+
+    let _ = crate::serial::write_line(
+        "[OK] primary and backup GPT headers, entry arrays, CRCs and protective MBR verified",
+    );
     Ok(())
 }
 
