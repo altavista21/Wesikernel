@@ -487,7 +487,9 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
     verify_vfs_file(b"/installer-efi/boot/wesikernel", kernel_bytes)?;
     write_vfs_file(b"/installer-root/boot/wesikernel", kernel_bytes)?;
     verify_vfs_file(b"/installer-root/boot/wesikernel", kernel_bytes)?;
-    let _ = crate::serial::write_line("[OK] installed kernel readback verified on EFI and system FAT32 volumes");
+    let _ = crate::serial::write_line(
+        "[OK] installed kernel readback verified on EFI and system FAT32 volumes",
+    );
     write_vfs_file(b"/installer-root/boot/limine.conf", INSTALLED_LIMINE_CONFIG)?;
     verify_vfs_file(b"/installer-root/boot/limine.conf", INSTALLED_LIMINE_CONFIG)?;
     write_vfs_file(b"/installer-efi/EFI/BOOT/BOOTX64.EFI", efi_bytes)?;
@@ -589,7 +591,10 @@ fn verify_vfs_file(path: &[u8], expected: &[u8]) -> Result<(), InstallError> {
     let mut offset = 0usize;
     while offset < expected.len() {
         let count = file
-            .read(offset as u64, &mut buffer[..(expected.len() - offset).min(buffer.len())])
+            .read(
+                offset as u64,
+                &mut buffer[..(expected.len() - offset).min(buffer.len())],
+            )
             .map_err(|_| InstallError::VerificationFailed)?;
         if count == 0 || buffer[..count] != expected[offset..offset + count] {
             let _ = file.close();
