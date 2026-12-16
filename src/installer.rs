@@ -654,11 +654,9 @@ fn verify_vfs_file(path: &[u8], expected: &[u8]) -> Result<(), InstallError> {
     let mut buffer = [0u8; 2048];
     let mut offset = 0usize;
     while offset < expected.len() {
+        let chunk_len = (expected.len() - offset).min(buffer.len());
         let count = file
-            .read(
-                offset as u64,
-                &mut buffer[..(expected.len() - offset).min(buffer.len())],
-            )
+            .read(offset as u64, &mut buffer[..chunk_len])
             .map_err(|_| InstallError::VerificationFailed)?;
         if count == 0 || buffer[..count] != expected[offset..offset + count] {
             let _ = file.close();
