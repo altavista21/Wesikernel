@@ -28,6 +28,7 @@ mod ioapic;
 pub mod ipc;
 pub mod keyboard;
 pub mod kidang;
+pub mod limine_boot;
 pub mod media;
 pub mod memory;
 pub mod ne2000;
