@@ -110,9 +110,12 @@ static MEDIA_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);
 static MEDIA_FILE_LOCK: AtomicBool = AtomicBool::new(false);
 struct MediaFileBuffer(UnsafeCell<[u8; 1_048_576]>);
 unsafe impl Sync for MediaFileBuffer {}
-static MEDIA_FILE_BUFFER: MediaFileBuffer = MediaFileBuffer(UnsafeCell::new([0; 1_048_576]));\nstatic INSTALL_SELECTED_DISK: AtomicU64 = AtomicU64::new(u64::MAX);
+static MEDIA_FILE_BUFFER: MediaFileBuffer = MediaFileBuffer(UnsafeCell::new([0; 1_048_576]));
+static INSTALL_SELECTED_DISK: AtomicU64 = AtomicU64::new(u64::MAX);
 static INSTALL_CONFIRM: [AtomicU8; 32] = [const { AtomicU8::new(0) }; 32];
-static INSTALL_CONFIRM_LEN: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_STATUS: AtomicU64 = AtomicU64::new(0);
+static INSTALL_CONFIRM_LEN: AtomicU64 = AtomicU64::new(0);
+static INSTALL_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);
+static INSTALL_STATUS: AtomicU64 = AtomicU64::new(0);
 static OFFICE_DOCUMENT: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
 static OFFICE_DOCUMENT_LEN: AtomicU64 = AtomicU64::new(0);
 static OFFICE_DOCUMENT_FOCUS: AtomicU64 = AtomicU64::new(0);
@@ -2362,6 +2365,60 @@ pub fn installer_key(byte: u8) -> bool {
     }
     draw_desktop();
     true
+}
+
+fn inspect_wave_file() {
+    if MEDIA_FILE_LOCK
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        MEDIA_STATUS.store(5, Ordering::Release);
+        return;
+    }
+    let path_len = (MEDIA_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
+    let mut path = [0u8; 256];
+    for (index, byte) in path[..path_len].iter_mut().enumerate() {
+        *byte = MEDIA_PATH[index].load(Ordering::Relaxed);
+    }
+    let result = (|| {
+        let metadata = crate::vfs::stat(&path[..path_len]).map_err(|_| 2u64)?;
+        if metadata.size > 1_048_576 {
+            return Err(3);
+        }
+        let input = unsafe { &mut *MEDIA_FILE_BUFFER.0.get() };
+        let mut file = crate::vfs::open(&path[..path_len], crate::vfs::OpenFlags::READ_ONLY)
+            .map_err(|_| 2u64)?;
+        let read = file
+            .read(0, &mut input[..metadata.size as usize])
+            .map_err(|_| 2u64)?;
+        let _ = file.close();
+        if read != metadata.size as usize {
+            return Err(2);
+        }
+        let info = crate::media::inspect(&input[..read]).map_err(|_| 4u64)?;
+        MEDIA_INFO[0].store(u64::from(info.channels), Ordering::Release);
+        MEDIA_INFO[1].store(u64::from(info.sample_rate), Ordering::Release);
+        MEDIA_INFO[2].store(u64::from(info.bits_per_sample), Ordering::Release);
+        MEDIA_INFO[3].store(info.duration_millis, Ordering::Release);
+        crate::ac97::play_wav(&input[..read]).map_err(|error| match error {
+            crate::ac97::Ac97Error::PlaybackTimeout => 6u64,
+            crate::ac97::Ac97Error::DeviceNotReady
+            | crate::ac97::Ac97Error::DmaUnavailable
+            | crate::ac97::Ac97Error::DmaMapping
+            | crate::ac97::Ac97Error::Pci
+            | crate::ac97::Ac97Error::CodecNotReady => 5u64,
+            _ => 4u64,
+        })?;
+        Ok(())
+    })();
+    MEDIA_STATUS.store(
+        match result {
+            Ok(()) => 1,
+            Err(code) => code,
+        },
+        Ordering::Release,
+    );
+    MEDIA_FILE_LOCK.store(false, Ordering::Release);
 }
 
 pub fn media_key(byte: u8) -> bool {
