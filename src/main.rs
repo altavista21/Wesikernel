@@ -26,6 +26,7 @@ pub mod ipc;
 pub mod keyboard;
 pub mod kidang;
 pub mod memory;
+pub mod media;
 pub mod ne2000;
 pub mod net;
 pub mod net_runtime;
