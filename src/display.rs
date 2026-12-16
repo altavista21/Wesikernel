@@ -949,6 +949,110 @@ fn submit_kidang_address() -> bool {
 }
 
 
+fn load_office_file(
+    path: &[u8],
+    output: &mut [u8],
+) -> Result<usize, crate::vfs::VfsError> {
+    let mut file = crate::vfs::open(path, crate::vfs::OpenFlags::READ_ONLY)?;
+    let mut used = 0usize;
+    loop {
+        if used == output.len() {
+            let mut probe = [0u8; 1];
+            let count = file.read(used as u64, &mut probe)?;
+            if count != 0 {
+                let _ = file.close();
+                return Err(crate::vfs::VfsError::Io);
+            }
+            break;
+        }
+        let count = file.read(used as u64, &mut output[used..])?;
+        if count == 0 {
+            break;
+        }
+        used += count;
+    }
+    file.close()?;
+    Ok(used)
+}
+
+fn load_document() {
+    let mut bytes = [0u8; 4096];
+    let result = load_office_file(b"/fat32/DOKUMEN.TXT", &mut bytes);
+    match result {
+        Ok(length) => {
+            for index in 0..4096 {
+                OFFICE_DOCUMENT[index].store(
+                    if index < length { bytes[index] } else { 0 },
+                    Ordering::Relaxed,
+                );
+            }
+            OFFICE_DOCUMENT_LEN.store(length as u64, Ordering::Release);
+            OFFICE_STATUS.store(1, Ordering::Release);
+        }
+        Err(crate::vfs::VfsError::NotFound) => {
+            OFFICE_DOCUMENT_LEN.store(0, Ordering::Release);
+            OFFICE_STATUS.store(0, Ordering::Release);
+        }
+        Err(_) => OFFICE_STATUS.store(2, Ordering::Release),
+    }
+}
+
+fn load_spreadsheet() {
+    for cell in &OFFICE_SHEET {
+        for byte in cell {
+            byte.store(0, Ordering::Relaxed);
+        }
+    }
+    let mut input = [0u8; 4096];
+    let result = load_office_file(b"/fat32/DATA.CSV", &mut input);
+    let length = match result {
+        Ok(length) => length,
+        Err(crate::vfs::VfsError::NotFound) => {
+            OFFICE_STATUS.store(0, Ordering::Release);
+            return;
+        }
+        Err(_) => {
+            OFFICE_STATUS.store(2, Ordering::Release);
+            return;
+        }
+    };
+    let mut row = 0usize;
+    let mut column = 0usize;
+    let mut cell_len = 0usize;
+    let mut quoted = false;
+    let mut index = 0usize;
+    while index < length && row < 6 {
+        let byte = input[index];
+        if byte == b'"' {
+            if quoted && input.get(index + 1) == Some(&b'"') {
+                if cell_len < 48 {
+                    OFFICE_SHEET[row * 6 + column][cell_len].store(b'"', Ordering::Relaxed);
+                    cell_len += 1;
+                }
+                index += 1;
+            } else {
+                quoted = !quoted;
+            }
+        } else if !quoted && (byte == b',' || byte == b'\n' || byte == b'\r') {
+            cell_len = 0;
+            if byte == b',' {
+                column += 1;
+                if column >= 6 {
+                    column = 5;
+                }
+            } else {
+                row += 1;
+                column = 0;
+            }
+        } else if cell_len < 48 {
+            OFFICE_SHEET[row * 6 + column][cell_len].store(byte, Ordering::Relaxed);
+            cell_len += 1;
+        }
+        index += 1;
+    }
+    OFFICE_STATUS.store(1, Ordering::Release);
+}
+
 fn save_office_file(path: &[u8], bytes: &[u8]) -> Result<(), crate::vfs::VfsError> {
     let flags = crate::vfs::OpenFlags {
         read: false,
@@ -1850,6 +1954,11 @@ fn topmost_window_at(x: u64, y: u64) -> Option<crate::window_manager::Window> {
 }
 
 fn launch_app(app: u8) {
+    match app {
+        7 => load_document(),
+        8 => load_spreadsheet(),
+        _ => {}
+    }
     if app == 4 {
         set_file_manager_path(b"/fat32");
         FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
