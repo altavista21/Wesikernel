@@ -195,7 +195,48 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
     block::write(device_id, layout.last_lba, 1, &backup)?;
     let _ = crate::serial::write_line("[GPT DEBUG] backup header written");
 
-    let verified = crate::gpt::read(device_id).map_err(|_| InstallError::VerificationFailed)?;
+    let verified = match crate::gpt::read(device_id) {
+        Ok(table) => {
+            let _ = crate::serial::write_line("[GPT DEBUG] primary and backup GPT readback passed");
+            table
+        }
+        Err(crate::gpt::GptError::Block(_)) => {
+            let _ = crate::serial::write_line("[GPT ERROR] readback block I/O failed");
+            return Err(InstallError::VerificationFailed);
+        }
+        Err(crate::gpt::GptError::UnsupportedSectorSize) => {
+            let _ = crate::serial::write_line("[GPT ERROR] readback sector size unsupported");
+            return Err(InstallError::VerificationFailed);
+        }
+        Err(crate::gpt::GptError::InvalidDevice) => {
+            let _ = crate::serial::write_line("[GPT ERROR] readback device invalid");
+            return Err(InstallError::VerificationFailed);
+        }
+        Err(crate::gpt::GptError::MissingProtectiveMbr) => {
+            let _ = crate::serial::write_line("[GPT ERROR] protective MBR readback invalid");
+            return Err(InstallError::VerificationFailed);
+        }
+        Err(crate::gpt::GptError::InvalidHeader) => {
+            let _ = crate::serial::write_line("[GPT ERROR] GPT header fields invalid");
+            return Err(InstallError::VerificationFailed);
+        }
+        Err(crate::gpt::GptError::InvalidHeaderCrc) => {
+            let _ = crate::serial::write_line("[GPT ERROR] GPT header CRC mismatch");
+            return Err(InstallError::VerificationFailed);
+        }
+        Err(crate::gpt::GptError::UnsupportedEntryGeometry) => {
+            let _ = crate::serial::write_line("[GPT ERROR] GPT entry geometry invalid");
+            return Err(InstallError::VerificationFailed);
+        }
+        Err(crate::gpt::GptError::InvalidEntryCrc) => {
+            let _ = crate::serial::write_line("[GPT ERROR] GPT entry array CRC mismatch");
+            return Err(InstallError::VerificationFailed);
+        }
+        Err(crate::gpt::GptError::OutOfRange) => {
+            let _ = crate::serial::write_line("[GPT ERROR] GPT partition extent out of range");
+            return Err(InstallError::VerificationFailed);
+        }
+    };
     let expected_disk_guid = make_guid(device_id as u64, layout.sector_count);
     let expected_partitions = [
         (
@@ -223,6 +264,7 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
         || verified.last_usable_lba != layout.last_lba - GPT_ENTRY_SECTORS - 1
         || verified.partition_count != GPT_ENTRY_COUNT
     {
+        let _ = crate::serial::write_line("[GPT ERROR] GPT readback geometry or disk GUID mismatch");
         return Err(InstallError::VerificationFailed);
     }
 
@@ -236,6 +278,7 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
             || actual.last_lba != *last_lba
             || actual.attributes != 0
         {
+            let _ = crate::serial::write_line("[GPT ERROR] partition entry readback mismatch");
             return Err(InstallError::VerificationFailed);
         }
     }
