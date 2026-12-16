@@ -268,8 +268,13 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
     let mut verified_mbr = [0u8; SECTOR_SIZE];
     block::read(device_id, 0, 1, &mut verified_mbr)?;
     let protective_entry = &verified_mbr[446..462];
+    let expected_mbr_sectors = layout
+        .sector_count
+        .saturating_sub(1)
+        .min(u64::from(u32::MAX)) as u32;
     if verified_mbr[510..512] != [0x55, 0xaa]
-        || protective_entry[4] != 0xee
+        || protective_entry[0..4] != [0x00, 0x02, 0x00, 0xee]
+        || protective_entry[4..7] != [0xff, 0xff, 0xff]
         || u32::from_le_bytes([
             protective_entry[8],
             protective_entry[9],
@@ -281,10 +286,8 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
             protective_entry[13],
             protective_entry[14],
             protective_entry[15],
-        ]) != layout
-            .sector_count
-            .saturating_sub(1)
-            .min(u64::from(u32::MAX)) as u32
+        ]) != expected_mbr_sectors
+        || verified_mbr[462..510].iter().any(|byte| *byte != 0)
     {
         return Err(InstallError::VerificationFailed);
     }
