@@ -708,7 +708,9 @@ fn file_manager_click(
         } else if pointer_x < window_x + 250 {
             if FILE_MANAGER_SELECTED_LEN.load(Ordering::Acquire) == 0 {
                 FILE_MANAGER_STATUS.store(3, Ordering::Release);
-            } else if FILE_MANAGER_DELETE_ARMED.swap(1, Ordering::AcqRel) == 0 {
+            } else if crate::settings::get().confirm_delete
+                && FILE_MANAGER_DELETE_ARMED.swap(1, Ordering::AcqRel) == 0
+            {
                 FILE_MANAGER_STATUS.store(7, Ordering::Release);
             } else {
                 let mut selected = [0_u8; 256];
@@ -2220,6 +2222,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
                 }
                 _ => {}
             }
+            let _ = crate::settings::save();
             draw_desktop();
             return;
         }
