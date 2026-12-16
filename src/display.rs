@@ -457,10 +457,12 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
         draw_text(
             x + 18,
             y + window_height - 33,
-            if edit_mode == 1 {
-                "NAMA BARU:"
-            } else {
-                "TUJUAN:"
+            match edit_mode {
+                1 => "NAMA BARU:",
+                2 => "TUJUAN PINDAH:",
+                3 => "NAMA FOLDER:",
+                4 => "NAMA FILE:",
+                _ => "INPUT:",
             },
             0x001a303d,
         );
@@ -725,10 +727,18 @@ fn file_manager_click(
             FILE_MANAGER_PAGE_OFFSET.fetch_add(page_size, Ordering::AcqRel);
             draw_desktop();
         } else if pointer_x < window_x + 140 {
-            let _ = create_file_manager_directory();
+            FILE_MANAGER_EDIT_BUFFER
+                .iter()
+                .for_each(|byte| byte.store(0, Ordering::Relaxed));
+            FILE_MANAGER_EDIT_LEN.store(0, Ordering::Release);
+            FILE_MANAGER_EDIT_MODE.store(3, Ordering::Release);
             draw_desktop();
         } else if pointer_x < window_x + 180 {
-            let _ = create_file_manager_file();
+            FILE_MANAGER_EDIT_BUFFER
+                .iter()
+                .for_each(|byte| byte.store(0, Ordering::Relaxed));
+            FILE_MANAGER_EDIT_LEN.store(0, Ordering::Release);
+            FILE_MANAGER_EDIT_MODE.store(4, Ordering::Release);
             draw_desktop();
         } else if pointer_x < window_x + 250 {
             if FILE_MANAGER_DELETE_ARMED.swap(1, Ordering::AcqRel) != 0 {
@@ -988,20 +998,31 @@ pub fn file_manager_key(byte: u8) -> bool {
         draw_desktop();
         return true;
     }
+
     let mut length = (FILE_MANAGER_EDIT_LEN.load(Ordering::Acquire) as usize).min(256);
     if byte == b'\n' {
-        let mut source = [0_u8; 256];
-        let Some(source_len) = file_manager_selected_path(&mut source) else {
+        if length == 0 {
             FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
+            draw_desktop();
             return true;
-        };
+        }
+
         let mut destination = [0_u8; 256];
         let destination_len;
-        if mode == 1 {
-            if length == 0
-                || FILE_MANAGER_EDIT_BUFFER[..length]
-                    .iter()
-                    .any(|b| b.load(Ordering::Relaxed) == b'/')
+        if mode == 2 {
+            if FILE_MANAGER_EDIT_BUFFER[0].load(Ordering::Relaxed) != b'/' {
+                FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
+                draw_desktop();
+                return true;
+            }
+            destination_len = length;
+            for index in 0..length {
+                destination[index] = FILE_MANAGER_EDIT_BUFFER[index].load(Ordering::Relaxed);
+            }
+        } else {
+            if FILE_MANAGER_EDIT_BUFFER[..length]
+                .iter()
+                .any(|byte| matches!(byte.load(Ordering::Relaxed), b'/' | b'\\'))
             {
                 FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
                 draw_desktop();
@@ -1022,24 +1043,43 @@ pub fn file_manager_key(byte: u8) -> bool {
                 destination[parent_len + separator + index] =
                     FILE_MANAGER_EDIT_BUFFER[index].load(Ordering::Relaxed);
             }
-        } else {
-            if length == 0 || FILE_MANAGER_EDIT_BUFFER[0].load(Ordering::Relaxed) != b'/' {
-                FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
-                draw_desktop();
-                return true;
-            }
-            destination_len = length;
-            for index in 0..length {
-                destination[index] = FILE_MANAGER_EDIT_BUFFER[index].load(Ordering::Relaxed);
-            }
         }
-        let _ = crate::vfs::rename(&source[..source_len], &destination[..destination_len]);
-        FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
+
+        let result = match mode {
+            1 | 2 => {
+                let mut source = [0_u8; 256];
+                match file_manager_selected_path(&mut source) {
+                    Some(source_len) => crate::vfs::rename(
+                        &source[..source_len],
+                        &destination[..destination_len],
+                    ),
+                    None => Err(crate::vfs::VfsError::NotFound),
+                }
+            }
+            3 => crate::vfs::create_dir(&destination[..destination_len]),
+            4 => {
+                let flags = crate::vfs::OpenFlags {
+                    read: false,
+                    write: true,
+                    create: true,
+                    truncate: false,
+                    append: false,
+                };
+                crate::vfs::open(&destination[..destination_len], flags)
+                    .and_then(|mut file| file.close())
+            }
+            _ => Err(crate::vfs::VfsError::InvalidPath),
+        };
+        if result.is_ok() {
+            FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
+            FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
+        }
         FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
         FILE_MANAGER_EDIT_LEN.store(0, Ordering::Release);
         draw_desktop();
         return true;
     }
+
     if byte == 8 || byte == 127 {
         length = length.saturating_sub(1);
         FILE_MANAGER_EDIT_LEN.store(length as u64, Ordering::Release);
