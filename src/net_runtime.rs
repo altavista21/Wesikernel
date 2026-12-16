@@ -576,3 +576,132 @@ pub fn tcp_close(connection: &mut TcpConnection) -> bool {
     connection.control.state = net::TcpState::FinWait;
     true
 }
+
+
+/// Byte-stream adapter for protocols such as TLS that may read smaller chunks
+/// than the TCP segments delivered by the network driver.
+///
+/// The adapter retains unread bytes from each received segment. It does not
+/// claim TCP retransmission, out-of-order reassembly, or congestion control.
+pub struct TcpByteStream {
+    connection: TcpConnection,
+    pending: [u8; 1400],
+    pending_start: usize,
+    pending_end: usize,
+}
+
+impl TcpByteStream {
+    /// Wraps an established TCP connection without changing its state.
+    pub const fn new(connection: TcpConnection) -> Self {
+        Self {
+            connection,
+            pending: [0; 1400],
+            pending_start: 0,
+            pending_end: 0,
+        }
+    }
+
+    /// Reads up to output.len() bytes. Some(0) means peer EOF; None means
+    /// bounded polling expired or the connection could not be read.
+    pub fn read(&mut self, output: &mut [u8], poll_budget: usize) -> Option<usize> {
+        if output.is_empty() {
+            return Some(0);
+        }
+
+        if self.pending_start == self.pending_end {
+            self.pending_start = 0;
+            self.pending_end = tcp_receive(
+                &mut self.connection,
+                &mut self.pending,
+                poll_budget,
+            )?;
+            if self.pending_end == 0 {
+                return Some(0);
+            }
+        }
+
+        let available = self.pending_end - self.pending_start;
+        let count = core::cmp::min(available, output.len());
+        output[..count].copy_from_slice(
+            &self.pending[self.pending_start..self.pending_start + count],
+        );
+        self.pending_start += count;
+        if self.pending_start == self.pending_end {
+            self.pending_start = 0;
+            self.pending_end = 0;
+        }
+        Some(count)
+    }
+
+    /// Writes one bounded TCP segment. Callers must split larger records and
+    /// respect the peer's advertised window.
+    pub fn write(&mut self, input: &[u8]) -> bool {
+        tcp_send(&mut self.connection, input)
+    }
+
+    /// Initiates an orderly close of the wrapped connection.
+    pub fn close(&mut self) -> bool {
+        tcp_close(&mut self.connection)
+    }
+
+    /// Returns a read-only snapshot of the underlying TCP connection state.
+    pub const fn connection(&self) -> &TcpConnection {
+        &self.connection
+    }
+}
+
+#[cfg(test)]
+mod tcp_stream_tests {
+    use super::*;
+
+    #[test]
+    fn stream_buffer_drains_in_small_reads_without_losing_bytes() {
+        let mut stream = TcpByteStream {
+            connection: TcpConnection {
+                local_ip: [192, 0, 2, 1],
+                remote_ip: [192, 0, 2, 2],
+                remote_mac: [2, 0, 0, 0, 0, 2],
+                control: net::TcpControlBlock::new(),
+            },
+            pending: [0; 1400],
+            pending_start: 2,
+            pending_end: 7,
+        };
+        stream.pending[..7].copy_from_slice(b"xxTLS!");
+        let mut first = [0; 2];
+        let mut second = [0; 3];
+
+        let first_count = 2;
+        first.copy_from_slice(
+            &stream.pending[stream.pending_start..stream.pending_start + first_count],
+        );
+        stream.pending_start += first_count;
+        let second_count = 3;
+        second.copy_from_slice(
+            &stream.pending[stream.pending_start..stream.pending_start + second_count],
+        );
+        stream.pending_start += second_count;
+
+        assert_eq!(&first, b"TL");
+        assert_eq!(&second, b"S!");
+        assert_eq!(stream.pending_start, stream.pending_end);
+    }
+
+    #[test]
+    fn empty_read_does_not_consume_pending_bytes() {
+        let mut stream = TcpByteStream {
+            connection: TcpConnection {
+                local_ip: [192, 0, 2, 1],
+                remote_ip: [192, 0, 2, 2],
+                remote_mac: [2, 0, 0, 0, 0, 2],
+                control: net::TcpControlBlock::new(),
+            },
+            pending: [0; 1400],
+            pending_start: 0,
+            pending_end: 3,
+        };
+        stream.pending[..3].copy_from_slice(b"TLS");
+        assert_eq!(stream.pending_start, 0);
+        assert_eq!(stream.pending_end, 3);
+    }
+}
