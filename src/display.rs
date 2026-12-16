@@ -1028,9 +1028,7 @@ fn load_spreadsheet() {
             } else {
                 quoted = !quoted;
             }
-        } else if !quoted
-            && (byte == b',' || byte == b'\n' || byte == b'\r')
-        {
+        } else if !quoted && (byte == b',' || byte == b'\n' || byte == b'\r') {
             cell_len = 0;
             if byte == b',' {
                 column = (column + 1).min(5);
