@@ -165,6 +165,16 @@ if [[ ! -s "$serial_log" ]]; then
     exit 1
 fi
 
+# Resolve fatal kernel instruction pointers against the exact ELF used by QEMU.
+if grep -Fq 'FATAL CPU EXCEPTION:' "$serial_log"; then
+    fault_rip="$(sed -n 's/.* rip=\(0x[0-9a-fA-F]*\).*/\1/p' "$serial_log" | tail -n 1)"
+    if [[ -n "$fault_rip" ]]; then
+        printf 'ERROR: resolving fatal kernel RIP %s against %s\n' "$fault_rip" "$kernel_elf" >&2
+        addr2line -f -C -e "$kernel_elf" "$fault_rip" >&2 || true
+        readelf -Ws "$kernel_elf" | awk -v rip="$fault_rip" 'BEGIN { value=strtonum(rip) } $4 == "FUNC" { start=strtonum("0x" $2); size=$3+0; if (value >= start && value < start+size) print $8, $2, $3 }' >&2 || true
+    fi
+fi
+
 required_markers=(
     "Wesikernel: boot sequence started"
     "[OK] BSP GDT and TSS"
