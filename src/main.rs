@@ -74,6 +74,7 @@ static SCHEDULER_WAKER_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
 static mut SCHEDULER_BLOCKED_TASK_ID: Option<scheduler::TaskId> = None;
 static SCHEDULER_AP_STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static QEMU_FAT32_VOLUME: fat32::Fat32Volume = fat32::Fat32Volume::new();
+static INSTALLED_SYSTEM_VOLUME: fat32::Fat32Volume = fat32::Fat32Volume::new();
 
 fn run_ahci_block_rw_self_test(
     device: &ahci::AhciSataDeviceInfo,
@@ -231,6 +232,47 @@ fn verify_fat32_write(path: &[u8]) -> Result<(), &'static str> {
         return Err("FAT32 extended data mismatch");
     }
     Ok(())
+}
+
+fn mount_installed_system_volume(device_id: usize) -> bool {
+    if vfs::stat(b"/fat32").is_ok() {
+        return false;
+    }
+    let Ok(table) = gpt::read(device_id) else {
+        return false;
+    };
+    let partition = table.partitions[2];
+    const BASIC_DATA_GUID: [u8; 16] = [
+        0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99,
+        0xc7,
+    ];
+    if partition.type_guid != BASIC_DATA_GUID {
+        return false;
+    }
+    let mut boot_sector = [0u8; 512];
+    if block::read(device_id, partition.first_lba, 1, &mut boot_sector).is_err()
+        || boot_sector[71..82] != *b"SAWITOS    "
+        || boot_sector[82..90] != *b"FAT32   "
+        || boot_sector[510..512] != [0x55, 0xaa]
+    {
+        return false;
+    }
+    let hidden_sectors = u32::from_le_bytes([
+        boot_sector[28],
+        boot_sector[29],
+        boot_sector[30],
+        boot_sector[31],
+    ]);
+    if u64::from(hidden_sectors) != partition.first_lba {
+        return false;
+    }
+    fat32::mount(
+        device_id,
+        partition.first_lba,
+        b"/fat32",
+        &INSTALLED_SYSTEM_VOLUME,
+    )
+    .is_ok()
 }
 
 fn run_ac97_qemu_self_test() -> Result<(), &'static str> {
@@ -1277,6 +1319,13 @@ pub extern "C" fn _start() -> ! {
                                                                     "[OK] SawitOS installer disk already partitioned; destructive integration test skipped",
                                                                 );
                                                             }
+                                                        }
+                                                        if mount_installed_system_volume(
+                                                            device_info.block_device_id,
+                                                        ) {
+                                                            let _ = serial::write_line(
+                                                                "[OK] SawitOS system volume mounted at /fat32",
+                                                            );
                                                         }
                                                         let _ = writeln!(
                                                             serial::SerialWriter,
