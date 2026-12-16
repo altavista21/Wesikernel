@@ -233,6 +233,27 @@ fn verify_fat32_write(path: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn run_ac97_qemu_self_test() -> Result<(), &'static str> {
+    if ac97::info().is_none() {
+        return Err("AC97 controller is not initialized");
+    }
+    let mut file =
+        vfs::open(b"/fat32/AC97.WAV", vfs::OpenFlags::READ_ONLY)
+            .map_err(|_| "AC97 test WAV is missing")?;
+    let mut input = [0u8; 2048];
+    let read = file
+        .read(0, &mut input)
+        .map_err(|_| "AC97 test WAV read failed")?;
+    file.close()
+        .map_err(|_| "AC97 test WAV close failed")?;
+    let info = media::inspect(&input[..read]).map_err(|_| "AC97 test WAV is invalid")?;
+    if info.sample_rate != 48_000 || info.channels != 2 || info.bits_per_sample != 16 {
+        return Err("AC97 test WAV geometry mismatch");
+    }
+    ac97::play_wav(&input[..read]).map_err(|_| "AC97 DMA playback failed")?;
+    Ok(())
+}
+
 fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'static str> {
     fat32::mount_auto(device.block_device_id, b"/fat32", &QEMU_FAT32_VOLUME)
         .map_err(|_| "FAT32 mount failed")?;
@@ -1293,6 +1314,15 @@ pub extern "C" fn _start() -> ! {
                                                                     let _ = serial::write_line(
                                                                         "[OK] FAT32 QEMU integration: lookup, directory enumeration, nested reads, in-place writes, file create, 700-byte cluster-extending write/readback, truncate and metadata verified",
                                                                     );
+                                                                    match run_ac97_qemu_self_test() {
+                                                                        Ok(()) => {
+                                                                            let _ = serial::write_line("[OK] AC97 PCM playback test: WAV decoded and DMA completion verified");
+                                                                        }
+                                                                        Err(error) => {
+                                                                            let _ = writeln!(serial::SerialWriter, "ERROR: AC97 PCM playback test failed: {}", error);
+                                                                            halt_forever();
+                                                                        }
+                                                                    }
                                                                 }
                                                                 Err(error) => {
                                                                     let _ = writeln!(
