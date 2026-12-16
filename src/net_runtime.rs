@@ -577,7 +577,6 @@ pub fn tcp_close(connection: &mut TcpConnection) -> bool {
     true
 }
 
-
 /// Byte-stream adapter for protocols such as TLS that may read smaller chunks
 /// than the TCP segments delivered by the network driver.
 ///
@@ -610,11 +609,7 @@ impl TcpByteStream {
 
         if self.pending_start == self.pending_end {
             self.pending_start = 0;
-            self.pending_end = tcp_receive(
-                &mut self.connection,
-                &mut self.pending,
-                poll_budget,
-            )?;
+            self.pending_end = tcp_receive(&mut self.connection, &mut self.pending, poll_budget)?;
             if self.pending_end == 0 {
                 return Some(0);
             }
@@ -628,9 +623,8 @@ impl TcpByteStream {
         }
         let available = self.pending_end - self.pending_start;
         let count = core::cmp::min(available, output.len());
-        output[..count].copy_from_slice(
-            &self.pending[self.pending_start..self.pending_start + count],
-        );
+        output[..count]
+            .copy_from_slice(&self.pending[self.pending_start..self.pending_start + count]);
         self.pending_start += count;
         if self.pending_start == self.pending_end {
             self.pending_start = 0;
