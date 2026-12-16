@@ -93,6 +93,9 @@ static PDF_PATH_LEN: AtomicU64 = AtomicU64::new(0);
 static PDF_TEXT: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
 static PDF_TEXT_LEN: AtomicU64 = AtomicU64::new(0);
 static PDF_STATUS: AtomicU64 = AtomicU64::new(0);
+static PDF_PAGE_COUNT: AtomicU64 = AtomicU64::new(0);
+static PDF_FLATE_STREAMS: AtomicU64 = AtomicU64::new(0);
+static PDF_SCROLL: AtomicU64 = AtomicU64::new(0);
 static PDF_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);
 static MEDIA_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static MEDIA_PATH_LEN: AtomicU64 = AtomicU64::new(0);
@@ -1804,7 +1807,7 @@ fn draw_window() {
         }
         draw_text(x + 14, y + 91, "KLIK LALU KETIK LOKASI, ENTER UNTUK BUKA", 0x00556870);
         let status = match PDF_STATUS.load(Ordering::Acquire) {
-            1 => "PDF TERBACA (TEKS SAJA)",
+            1 => "PDF CONTENT TERBACA",
             2 => "UKURAN FILE DI ATAS 8 KB / BUKAN FILE",
             3 => "FILE TIDAK DAPAT DIBUKA",
             4 => "GAGAL MEMBACA FILE",
@@ -1812,6 +1815,13 @@ fn draw_window() {
             _ => "MASUKKAN LOKASI FILE PDF",
         };
         draw_text(x + 14, y + 108, status, if PDF_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
+        if PDF_STATUS.load(Ordering::Acquire) == 1 {
+            draw_text(x + 14, y + 120, "HALAMAN:", 0x001a303d);
+            draw_number(x + 72, y + 120, PDF_PAGE_COUNT.load(Ordering::Acquire));
+            draw_text(x + 120, y + 120, "FLATE:", 0x001a303d);
+            draw_number(x + 164, y + 120, PDF_FLATE_STREAMS.load(Ordering::Acquire));
+        }
+        fill_rect(x + 10, y + 134, window_width - 20, window_height.saturating_sub(144), 0x00ffffff);
         let text_len = (PDF_TEXT_LEN.load(Ordering::Acquire) as usize).min(4096);
         let mut text = [0_u8; 4096];
         for (index, byte) in text[..text_len].iter_mut().enumerate() {
@@ -1821,16 +1831,29 @@ fn draw_window() {
         let max_rows = ((window_height.saturating_sub(132)) / 11).min(7) as usize;
         let mut start = 0usize;
         let mut row = 0usize;
+        let mut skipped = 0u64;
+        let scroll = PDF_SCROLL.load(Ordering::Acquire);
         while start < text_len && row < max_rows {
             let end = (start + max_columns).min(text_len);
-            let line_end = text[start..end].iter().position(|byte| *byte == b'\n')
-                .map(|offset| start + offset).unwrap_or(end);
-            if let Ok(line) = core::str::from_utf8(&text[start..line_end]) {
-                draw_text(x + 14, y + 130 + row as u64 * 11, line, 0x001a303d);
+            let line_end = text[start..end]
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map(|offset| start + offset)
+                .unwrap_or(end);
+            if skipped >= scroll {
+                if let Ok(line) = core::str::from_utf8(&text[start..line_end]) {
+                    draw_text(x + 14, y + 140 + row as u64 * 11, line, 0x001a303d);
+                }
+                row += 1;
             }
-            start = if line_end < text_len && text[line_end] == b'\n' { line_end + 1 } else { end };
-            row += 1;
+            start = if line_end < text_len && text[line_end] == b'\n' {
+                line_end + 1
+            } else {
+                end
+            };
+            skipped += 1;
         }
+        draw_text(x + 14, y + window_height.saturating_sub(16), "J = LANJUT, K = KEMBALI", 0x00556870);
         return;
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 6 {
@@ -2279,6 +2302,9 @@ fn load_pdf_document() {
             PDF_TEXT[index].store(byte, Ordering::Relaxed);
         }
         PDF_TEXT_LEN.store(info.extracted_bytes as u64, Ordering::Release);
+        PDF_PAGE_COUNT.store(info.page_count as u64, Ordering::Release);
+        PDF_FLATE_STREAMS.store(info.flate_streams as u64, Ordering::Release);
+        PDF_SCROLL.store(0, Ordering::Release);
         Ok(info.page_count)
     })();
     PDF_STATUS.store(match result {
@@ -2377,8 +2403,19 @@ pub fn media_key(byte: u8) -> bool {
 }
 
 pub fn pdf_key(byte: u8) -> bool {
-    if ACTIVE_APP.load(Ordering::Acquire) != 9 || PDF_INPUT_FOCUSED.load(Ordering::Acquire) == 0 {
+    if ACTIVE_APP.load(Ordering::Acquire) != 9 {
         return false;
+    }
+    if PDF_INPUT_FOCUSED.load(Ordering::Acquire) == 0 {
+        if byte == b'j' || byte == b'J' {
+            PDF_SCROLL.fetch_add(5, Ordering::AcqRel);
+        } else if byte == b'k' || byte == b'K' {
+            let _ = PDF_SCROLL.fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| Some(value.saturating_sub(5)));
+        } else {
+            return false;
+        }
+        draw_desktop();
+        return true;
     }
     if byte == 27 {
         PDF_INPUT_FOCUSED.store(0, Ordering::Release);
