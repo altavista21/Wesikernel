@@ -811,7 +811,6 @@ fn file_manager_click(
     true
 }
 
-
 fn draw_application_menu() {
     let width = WIDTH.load(Ordering::Acquire);
     let height = HEIGHT.load(Ordering::Acquire);
