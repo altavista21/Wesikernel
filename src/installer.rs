@@ -772,18 +772,18 @@ fn write_partition_entry(
     }
 }
 
-fn fill_gpt_entry_chunk(
+fn fill_gpt_entry_sector(
     device_id: usize,
     layout: PartitionPlan,
-    chunk_index: usize,
-    chunk: &mut [u8; SECTOR_SIZE * 8],
+    sector_index: usize,
+    sector: &mut [u8; SECTOR_SIZE],
 ) {
-    chunk.fill(0);
-    if chunk_index != 0 {
+    sector.fill(0);
+    if sector_index != 0 {
         return;
     }
     write_partition_entry(
-        &mut chunk[0..GPT_ENTRY_SIZE],
+        &mut sector[0..GPT_ENTRY_SIZE],
         BIOS_BOOT_GUID,
         make_guid(device_id as u64, layout.bios_start),
         layout.bios_start,
@@ -791,7 +791,7 @@ fn fill_gpt_entry_chunk(
         "SAWIT BIOS",
     );
     write_partition_entry(
-        &mut chunk[GPT_ENTRY_SIZE..GPT_ENTRY_SIZE * 2],
+        &mut sector[GPT_ENTRY_SIZE..GPT_ENTRY_SIZE * 2],
         EFI_SYSTEM_GUID,
         make_guid(device_id as u64, layout.efi_start),
         layout.efi_start,
@@ -799,21 +799,29 @@ fn fill_gpt_entry_chunk(
         "SAWIT EFI",
     );
     write_partition_entry(
-        &mut chunk[GPT_ENTRY_SIZE * 2..GPT_ENTRY_SIZE * 3],
+        &mut sector[GPT_ENTRY_SIZE * 2..GPT_ENTRY_SIZE * 3],
         BASIC_DATA_GUID,
         make_guid(device_id as u64, layout.system_start),
         layout.system_start,
         layout.system_start + layout.system_sectors - 1,
         "SAWITOS",
     );
+    write_partition_entry(
+        &mut sector[GPT_ENTRY_SIZE * 3..GPT_ENTRY_SIZE * 4],
+        [0; 16],
+        [0; 16],
+        0,
+        0,
+        "",
+    );
 }
 
 fn gpt_entries_crc(device_id: usize, layout: PartitionPlan) -> u32 {
     let mut crc = !0u32;
-    let mut chunk = [0u8; SECTOR_SIZE * 8];
-    for chunk_index in 0..(GPT_ENTRY_SECTORS as usize / 8) {
-        fill_gpt_entry_chunk(device_id, layout, chunk_index, &mut chunk);
-        for byte in &chunk {
+    let mut sector = [0u8; SECTOR_SIZE];
+    for sector_index in 0..GPT_ENTRY_SECTORS as usize {
+        fill_gpt_entry_sector(device_id, layout, sector_index, &mut sector);
+        for byte in &sector {
             crc ^= u32::from(*byte);
             for _ in 0..8 {
                 crc = (crc >> 1) ^ (0xedb8_8320 & (0u32.wrapping_sub(crc & 1)));
@@ -828,16 +836,10 @@ fn write_gpt_entries(
     start_lba: u64,
     layout: PartitionPlan,
 ) -> Result<(), InstallError> {
-    const GPT_WRITE_SECTORS: usize = 8;
-    let mut chunk = [0u8; SECTOR_SIZE * GPT_WRITE_SECTORS];
-    for chunk_index in 0..(GPT_ENTRY_SECTORS as usize / GPT_WRITE_SECTORS) {
-        fill_gpt_entry_chunk(device_id, layout, chunk_index, &mut chunk);
-        block::write(
-            device_id,
-            start_lba + (chunk_index * GPT_WRITE_SECTORS) as u64,
-            GPT_WRITE_SECTORS as u32,
-            &chunk,
-        )?;
+    let mut sector = [0u8; SECTOR_SIZE];
+    for sector_index in 0..GPT_ENTRY_SECTORS as usize {
+        fill_gpt_entry_sector(device_id, layout, sector_index, &mut sector);
+        block::write(device_id, start_lba + sector_index as u64, 1, &sector)?;
     }
     Ok(())
 }
