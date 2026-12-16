@@ -1233,7 +1233,11 @@ fn execute_ata_command(
     }
     if let Err(error) = wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0) {
         if port == 5 && command == 0x25 {
-            let _ = writeln!(crate::serial::SerialWriter, "[DEBUG] AHCI port 5 TFD wait failed: {:?}", error);
+            let _ = writeln!(
+                crate::serial::SerialWriter,
+                "[DEBUG] AHCI port 5 TFD wait failed: {:?}",
+                error
+            );
         }
         return Err(error);
     }
@@ -1320,7 +1324,13 @@ fn execute_ata_command(
             let tfd = read_mmio_register(window, port_base + 0x20).unwrap_or(u32::MAX);
             let ci = read_mmio_register(window, port_base + 0x38).unwrap_or(u32::MAX);
             let is = read_mmio_register(window, port_base + 0x10).unwrap_or(u32::MAX);
-            let _ = writeln!(crate::serial::SerialWriter, "[DEBUG] AHCI port 5 READ timeout: TFD={:#x} CI={:#x} IS={:#x}", tfd, ci, is);
+            let _ = writeln!(
+                crate::serial::SerialWriter,
+                "[DEBUG] AHCI port 5 READ timeout: TFD={:#x} CI={:#x} IS={:#x}",
+                tfd,
+                ci,
+                is
+            );
         }
         return Err(AhciError::Timeout);
     }
