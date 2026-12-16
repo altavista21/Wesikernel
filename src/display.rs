@@ -640,9 +640,18 @@ fn file_manager_click(
             draw_desktop();
         } else if pointer_x < window_x + 110 {
             let page_size = ((window_height.saturating_sub(88)) / 14).min(8).max(1);
-            FILE_MANAGER_PAGE_OFFSET.fetch_add(page_size, Ordering::AcqRel);
-            FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
-            FILE_MANAGER_DELETE_ARMED.store(0, Ordering::Release);
+            let next = current.saturating_add(page_size);
+            let mut probe = [0_u8; 255];
+            match crate::vfs::read_dir(path_text.as_bytes(), next as usize, &mut probe) {
+                Ok(count) if count != 0 => {
+                    FILE_MANAGER_PAGE_OFFSET.store(next, Ordering::Release);
+                    FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
+                    FILE_MANAGER_DELETE_ARMED.store(0, Ordering::Release);
+                    FILE_MANAGER_STATUS.store(0, Ordering::Release);
+                }
+                Ok(_) => FILE_MANAGER_STATUS.store(3, Ordering::Release),
+                Err(error) => FILE_MANAGER_STATUS.store(file_manager_status_code(Err(error)), Ordering::Release),
+            }
             draw_desktop();
         } else if pointer_x < window_x + 140 {
             FILE_MANAGER_EDIT_BUFFER
@@ -706,7 +715,16 @@ fn file_manager_click(
     let mut name = [0_u8; 255];
     let count = match crate::vfs::read_dir(path_text.as_bytes(), index, &mut name) {
         Ok(value) if value != 0 => value,
-        _ => return true,
+        Ok(_) => {
+            FILE_MANAGER_STATUS.store(3, Ordering::Release);
+            draw_desktop();
+            return true;
+        }
+        Err(error) => {
+            FILE_MANAGER_STATUS.store(file_manager_status_code(Err(error)), Ordering::Release);
+            draw_desktop();
+            return true;
+        }
     };
     let mut child = [0_u8; 256];
     let separator = if path_text.ends_with('/') { 0 } else { 1 };
@@ -747,7 +765,10 @@ fn file_manager_click(
             length += 2;
             let _ = crate::keyboard::queue_text(&command[..length]);
         }
-        Err(_) => {}
+        Err(error) => {
+            FILE_MANAGER_STATUS.store(file_manager_status_code(Err(error)), Ordering::Release);
+            draw_desktop();
+        }
     }
     true
 }
