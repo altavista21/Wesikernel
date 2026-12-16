@@ -4,7 +4,7 @@
 //! literal strings, escaped/octal characters, and basic page-tree counting.
 //! It does not yet rasterize embedded images, arbitrary vector paths, font
 //! subsets, transparency groups, or encrypted documents.
-pub const MAX_INPUT: usize = 8 * 1024;
+pub const MAX_INPUT: usize = 1024 * 1024;
 const MAX_INFLATED_STREAM: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
