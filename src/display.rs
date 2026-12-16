@@ -98,6 +98,10 @@ static PDF_PAGE_COUNT: AtomicU64 = AtomicU64::new(0);
 static PDF_FLATE_STREAMS: AtomicU64 = AtomicU64::new(0);
 static PDF_SCROLL: AtomicU64 = AtomicU64::new(0);
 static PDF_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);
+static PDF_FILE_LOCK: AtomicBool = AtomicBool::new(false);
+struct PdfFileBuffer(UnsafeCell<[u8; 1_048_576]>);
+unsafe impl Sync for PdfFileBuffer {}
+static PDF_FILE_BUFFER: PdfFileBuffer = PdfFileBuffer(UnsafeCell::new([0; 1_048_576]));
 static MEDIA_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static MEDIA_PATH_LEN: AtomicU64 = AtomicU64::new(0);
 static MEDIA_STATUS: AtomicU64 = AtomicU64::new(0);
@@ -1813,10 +1817,10 @@ fn draw_window() {
         draw_text(x + 14, y + 91, "KLIK LALU KETIK LOKASI, ENTER UNTUK BUKA", 0x00556870);
         let status = match PDF_STATUS.load(Ordering::Acquire) {
             1 => "PDF CONTENT TERBACA",
-            2 => "UKURAN FILE DI ATAS 8 KB / BUKAN FILE",
+            2 => "FILE TIDAK DITEMUKAN / DI ATAS 1 MB",
             3 => "FILE TIDAK DAPAT DIBUKA",
             4 => "GAGAL MEMBACA FILE",
-            5 => "FORMAT PDF BELUM DIDUKUNG / TEKS TERKOMPRES",
+            5 => "PDF RUSAK / FILTER BELUM DIDUKUNG",\n            6 => "PDF READER SEDANG MEMUAT",
             _ => "MASUKKAN LOKASI FILE PDF",
         };
         draw_text(x + 14, y + 108, status, if PDF_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
@@ -2283,27 +2287,40 @@ fn topmost_window_at(x: u64, y: u64) -> Option<crate::window_manager::Window> {
 }
 
 fn load_pdf_document() {
+    if PDF_FILE_LOCK
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        PDF_STATUS.store(6, Ordering::Release);
+        return;
+    }
     let path_len = (PDF_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
-    let mut path = [0_u8; 256];
+    let mut path = [0u8; 256];
     for (index, byte) in path[..path_len].iter_mut().enumerate() {
         *byte = PDF_PATH[index].load(Ordering::Relaxed);
     }
-    let mut input = [0_u8; 8192];
     let result = (|| {
-        let metadata = crate::vfs::stat(&path[..path_len]).map_err(|_| 1_u64)?;
-        if metadata.node_type != crate::vfs::NodeType::File || metadata.size > input.len() as u64 {
+        let metadata = crate::vfs::stat(&path[..path_len]).map_err(|_| 2_u64)?;
+        if metadata.node_type != crate::vfs::NodeType::File || metadata.size > 1_048_576 {
             return Err(2);
         }
+        let input = unsafe { &mut *PDF_FILE_BUFFER.0.get() };
         let mut file = crate::vfs::open(&path[..path_len], crate::vfs::OpenFlags::READ_ONLY)
             .map_err(|_| 3_u64)?;
-        let read = file.read(0, &mut input[..metadata.size as usize]).map_err(|_| 4_u64)?;
+        let read = file
+            .read(0, &mut input[..metadata.size as usize])
+            .map_err(|_| 4_u64)?;
         let _ = file.close();
         if read != metadata.size as usize {
             return Err(4);
         }
         let mut extracted = [0_u8; 4096];
         let info = crate::pdf::inspect(&input[..read], &mut extracted).map_err(|_| 5_u64)?;
-        for (index, byte) in extracted[..info.extracted_bytes].iter().copied().enumerate() {
+        for (index, byte) in extracted[..info.extracted_bytes]
+            .iter()
+            .copied()
+            .enumerate()
+        {
             PDF_TEXT[index].store(byte, Ordering::Relaxed);
         }
         PDF_TEXT_LEN.store(info.extracted_bytes as u64, Ordering::Release);
@@ -2312,56 +2329,14 @@ fn load_pdf_document() {
         PDF_SCROLL.store(0, Ordering::Release);
         Ok(info.page_count)
     })();
-    PDF_STATUS.store(match result {
-        Ok(_) => 1,
-        Err(code) => code,
-    }, Ordering::Release);
-}
-
-fn inspect_wave_file() {
-    if MEDIA_FILE_LOCK
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        MEDIA_STATUS.store(5, Ordering::Release);
-        return;
-    }
-    let path_len = (MEDIA_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
-    let mut path = [0u8; 256];
-    for (index, byte) in path[..path_len].iter_mut().enumerate() {
-        *byte = MEDIA_PATH[index].load(Ordering::Relaxed);
-    }
-    let result = (|| {
-        let metadata = crate::vfs::stat(&path[..path_len]).map_err(|_| 2u64)?;
-        if metadata.size > 1_048_576 {
-            return Err(3);
-        }
-        let input = unsafe { &mut *MEDIA_FILE_BUFFER.0.get() };
-        let mut file = crate::vfs::open(&path[..path_len], crate::vfs::OpenFlags::READ_ONLY)
-            .map_err(|_| 2u64)?;
-        let read = file.read(0, &mut input[..metadata.size as usize]).map_err(|_| 2u64)?;
-        let _ = file.close();
-        if read != metadata.size as usize {
-            return Err(2);
-        }
-        let info = crate::media::inspect(&input[..read]).map_err(|_| 4u64)?;
-        MEDIA_INFO[0].store(u64::from(info.channels), Ordering::Release);
-        MEDIA_INFO[1].store(u64::from(info.sample_rate), Ordering::Release);
-        MEDIA_INFO[2].store(u64::from(info.bits_per_sample), Ordering::Release);
-        MEDIA_INFO[3].store(info.duration_millis, Ordering::Release);
-        crate::ac97::play_wav(&input[..read]).map_err(|error| match error {
-            crate::ac97::Ac97Error::PlaybackTimeout => 6u64,
-            crate::ac97::Ac97Error::DeviceNotReady
-            | crate::ac97::Ac97Error::DmaUnavailable
-            | crate::ac97::Ac97Error::DmaMapping
-            | crate::ac97::Ac97Error::Pci
-            | crate::ac97::Ac97Error::CodecNotReady => 5u64,
-            _ => 4u64,
-        })?;
-        Ok(())
-    })();
-    MEDIA_STATUS.store(match result { Ok(()) => 1, Err(code) => code }, Ordering::Release);
-    MEDIA_FILE_LOCK.store(false, Ordering::Release);
+    PDF_STATUS.store(
+        match result {
+            Ok(_) => 1,
+            Err(code) => code,
+        },
+        Ordering::Release,
+    );
+    PDF_FILE_LOCK.store(false, Ordering::Release);
 }
 
 pub fn installer_key(byte: u8) -> bool {
