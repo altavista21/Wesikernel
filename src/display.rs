@@ -1741,14 +1741,22 @@ fn draw_window() {
         draw_text(
             x + 42,
             y + 202,
-            if crate::ac97::info().is_some() { "OK" } else { "N/A" },
+            if crate::ac97::info().is_some() {
+                "OK"
+            } else {
+                "N/A"
+            },
             0x00556870,
         );
         draw_text(x + 72, y + 202, "LAN", 0x00556870);
         draw_text(
             x + 100,
             y + 202,
-            if crate::ne2000::mac_address().is_some() { "OK" } else { "N/A" },
+            if crate::ne2000::mac_address().is_some() {
+                "OK"
+            } else {
+                "N/A"
+            },
             0x00556870,
         );
         draw_text(x + 132, y + 202, "DISK", 0x00556870);
