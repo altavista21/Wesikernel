@@ -1228,7 +1228,15 @@ fn execute_ata_command(
         return Err(AhciError::ControllerNotReady);
     }
 
-    wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0)?;
+    if port == 5 && command == 0x25 {
+        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 READ DMA EXT waiting for TFD idle");
+    }
+    if let Err(error) = wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0) {
+        if port == 5 && command == 0x25 {
+            let _ = writeln!(crate::serial::SerialWriter, "[DEBUG] AHCI port 5 TFD wait failed: {:?}", error);
+        }
+        return Err(error);
+    }
     let task_file = read_mmio_register(window, port_base + 0x20)?;
     if task_file & 1 != 0 {
         return Err(AhciError::DeviceError);
@@ -1282,6 +1290,9 @@ fn execute_ata_command(
     fence(Ordering::SeqCst);
 
     write_mmio_register(window, port_base + 0x38, 1)?;
+    if port == 5 && command == 0x25 {
+        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 READ DMA EXT issued");
+    }
     let mut completed = false;
     for _ in 0..AHCI_COMMAND_TIMEOUT {
         let interrupt_status = read_mmio_register(window, port_base + 0x10)?;
@@ -1305,6 +1316,12 @@ fn execute_ata_command(
     }
 
     if !completed {
+        if port == 5 && command == 0x25 {
+            let tfd = read_mmio_register(window, port_base + 0x20).unwrap_or(u32::MAX);
+            let ci = read_mmio_register(window, port_base + 0x38).unwrap_or(u32::MAX);
+            let is = read_mmio_register(window, port_base + 0x10).unwrap_or(u32::MAX);
+            let _ = writeln!(crate::serial::SerialWriter, "[DEBUG] AHCI port 5 READ timeout: TFD={:#x} CI={:#x} IS={:#x}", tfd, ci, is);
+        }
         return Err(AhciError::Timeout);
     }
     fence(Ordering::SeqCst);
@@ -1316,6 +1333,9 @@ fn execute_ata_command(
     write_mmio_register(window, port_base + 0x10, u32::MAX)?;
     if transferred < byte_count as u32 {
         return Err(AhciError::DeviceError);
+    }
+    if port == 5 && command == 0x25 {
+        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 READ DMA EXT completed");
     }
     Ok(())
 }
@@ -1540,7 +1560,13 @@ pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), 
     if port_index >= MAX_AHCI_PORTS {
         return Err(AhciError::UnsupportedDmaDevice);
     }
+    if port_index == 5 {
+        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 block transfer waiting for lock");
+    }
     let _guard = acquire_io_lock(port_index);
+    if port_index == 5 {
+        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 block transfer lock acquired");
+    }
     if !AHCI_IO_READY[port_index].load(Ordering::Acquire) {
         return Err(AhciError::ControllerNotReady);
     }
