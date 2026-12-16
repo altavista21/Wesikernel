@@ -416,9 +416,8 @@ pub fn format_fat32(
     block::read(device_id, partition_start, 1, &mut verify_boot)?;
     block::read(device_id, partition_start + 6, 1, &mut verify_backup_boot)?;
 
-    let read_u16 = |bytes: &[u8], offset: usize| {
-        u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
-    };
+    let read_u16 =
+        |bytes: &[u8], offset: usize| u16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
     let read_u32 = |bytes: &[u8], offset: usize| {
         u32::from_le_bytes([
             bytes[offset],
