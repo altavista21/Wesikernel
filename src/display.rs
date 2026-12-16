@@ -929,6 +929,11 @@ fn draw_number(x: u64, y: u64, value: u64) {
 }
 
 fn draw_text(x: u64, y: u64, text: &str, color: u32) {
+    let scale = if crate::settings::get().display_scale == crate::settings::DisplayScale::Large {
+        2
+    } else {
+        1
+    };
     let mut cursor = x;
     for byte in text.bytes() {
         if byte.is_ascii() {
@@ -936,12 +941,18 @@ fn draw_text(x: u64, y: u64, text: &str, color: u32) {
             for (row, bits) in rows.iter().copied().enumerate() {
                 for column in 0..5 {
                     if bits & (1 << (4 - column)) != 0 {
-                        pixel(cursor + column, y + row as u64, color);
+                        fill_rect(
+                            cursor + column * scale,
+                            y + row as u64 * scale,
+                            scale,
+                            scale,
+                            color,
+                        );
                     }
                 }
             }
         }
-        cursor += 7;
+        cursor = cursor.saturating_add(7 * scale);
     }
 }
 
@@ -1702,7 +1713,24 @@ fn draw_window() {
             let value_x = x + window_width.saturating_sub(94);
             draw_text(value_x, row_y + 9, value, 0x003b6572);
         }
-        draw_text(x + 14, y + 188, "KLIK BARIS UNTUK MENGUBAH", 0x00556870);
+        draw_text(x + 14, y + 188, "LAYAR:", 0x00556870);
+        draw_number(x + 62, y + 188, width);
+        draw_text(x + 82, y + 188, "X", 0x00556870);
+        draw_number(x + 96, y + 188, height);
+        draw_text(x + 14, y + 202, "AUDIO:", 0x00556870);
+        draw_text(
+            x + 62,
+            y + 202,
+            if crate::ac97::info().is_some() { "SIAP" } else { "TIDAK TERDETEKSI" },
+            0x00556870,
+        );
+        draw_text(x + 190, y + 202, "LAN:", 0x00556870);
+        draw_text(
+            x + 218,
+            y + 202,
+            if crate::ne2000::mac_address().is_some() { "TERDETEKSI" } else { "TIDAK TERDETEKSI" },
+            0x00556870,
+        );
         return;
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 10 {
