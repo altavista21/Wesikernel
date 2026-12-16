@@ -27,15 +27,15 @@ impl EntropyCapabilities {
     /// Detects entropy instructions using the architectural CPUID feature bits.
     pub fn detect() -> Self {
         // SAFETY: CPUID is available in long mode on supported x86-64 CPUs.
-        let basic = unsafe { __cpuid_count(1, 0) };
+        let basic = __cpuid_count(1, 0);
         let rdrand = basic.ecx & (1 << 30) != 0;
 
         // RDSEED is enumerated by structured extended feature leaf 7, subleaf 0.
         // SAFETY: Querying an unsupported CPUID leaf returns zeroed feature data.
-        let maximum = unsafe { __cpuid_count(0, 0) }.eax;
+        let maximum = __cpuid_count(0, 0).eax;
         let rdseed = if maximum >= 7 {
             // SAFETY: Leaf 7 is present according to the maximum basic leaf.
-            unsafe { __cpuid_count(7, 0) }.ebx & (1 << 18) != 0
+            __cpuid_count(7, 0).ebx & (1 << 18) != 0
         } else {
             false
         };
