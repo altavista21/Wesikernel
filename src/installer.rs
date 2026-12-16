@@ -411,17 +411,80 @@ pub fn format_fat32(
     let zero_sector = [0u8; SECTOR_SIZE];
     block::write(device_id, data_start_lba, 1, &zero_sector)?;
 
-    let mut verify = [0u8; SECTOR_SIZE];
-    block::read(device_id, partition_start, 1, &mut verify)?;
-    if verify[510..512] != [0x55, 0xaa]
-        || u32::from_le_bytes(
-            verify[36..40]
-                .try_into()
-                .map_err(|_| InstallError::VerificationFailed)?,
-        ) != fat_sectors
+    let mut verify_boot = [0u8; SECTOR_SIZE];
+    let mut verify_backup_boot = [0u8; SECTOR_SIZE];
+    block::read(device_id, partition_start, 1, &mut verify_boot)?;
+    block::read(device_id, partition_start + 6, 1, &mut verify_backup_boot)?;
+
+    let read_u16 = |bytes: &[u8], offset: usize| {
+        u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
+    };
+    let read_u32 = |bytes: &[u8], offset: usize| {
+        u32::from_le_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ])
+    };
+
+    if verify_boot != verify_backup_boot
+        || verify_boot[510..512] != [0x55, 0xaa]
+        || &verify_boot[3..11] != b"SAWITOS "
+        || read_u16(&verify_boot, 11) != SECTOR_SIZE as u16
+        || verify_boot[13] != sectors_per_cluster
+        || read_u16(&verify_boot, 14) != FAT_RESERVED_SECTORS as u16
+        || u32::from(verify_boot[16]) != FAT_COUNT
+        || read_u32(&verify_boot, 28) != partition_start as u32
+        || read_u32(&verify_boot, 32) != total_sectors
+        || read_u32(&verify_boot, 36) != fat_sectors
+        || read_u32(&verify_boot, 44) != 2
+        || read_u16(&verify_boot, 48) != 1
+        || read_u16(&verify_boot, 50) != 6
+        || &verify_boot[71..82] != volume_label
+        || &verify_boot[82..90] != b"FAT32   "
     {
         return Err(InstallError::VerificationFailed);
     }
+
+    let mut verify_fsinfo = [0u8; SECTOR_SIZE];
+    let mut verify_backup_fsinfo = [0u8; SECTOR_SIZE];
+    block::read(device_id, partition_start + 1, 1, &mut verify_fsinfo)?;
+    block::read(device_id, partition_start + 7, 1, &mut verify_backup_fsinfo)?;
+    if verify_fsinfo != verify_backup_fsinfo
+        || read_u32(&verify_fsinfo, 0) != 0x4161_5252
+        || read_u32(&verify_fsinfo, 484) != 0x6141_7272
+        || read_u32(&verify_fsinfo, 488) != cluster_count - 1
+        || read_u32(&verify_fsinfo, 492) != 3
+        || read_u32(&verify_fsinfo, 508) != 0xaa55_0000
+    {
+        return Err(InstallError::VerificationFailed);
+    }
+
+    let first_fat_lba = partition_start + u64::from(FAT_RESERVED_SECTORS);
+    let second_fat_lba = first_fat_lba + u64::from(fat_sectors);
+    let mut first_fat = [0u8; SECTOR_SIZE];
+    let mut second_fat = [0u8; SECTOR_SIZE];
+    block::read(device_id, first_fat_lba, 1, &mut first_fat)?;
+    block::read(device_id, second_fat_lba, 1, &mut second_fat)?;
+    if first_fat != second_fat
+        || read_u32(&first_fat, 0) != 0x0fff_fff8
+        || read_u32(&first_fat, 4) != 0xffff_ffff
+        || read_u32(&first_fat, 8) != 0x0fff_ffff
+        || first_fat[12..] != [0; SECTOR_SIZE - 12]
+    {
+        return Err(InstallError::VerificationFailed);
+    }
+
+    let mut verify_root = [0u8; SECTOR_SIZE];
+    block::read(device_id, data_start_lba, 1, &mut verify_root)?;
+    if verify_root != [0; SECTOR_SIZE] {
+        return Err(InstallError::VerificationFailed);
+    }
+
+    let _ = crate::serial::write_line(
+        "[OK] FAT32 primary/backup boot sectors, FSInfo, FAT copies and root cluster verified",
+    );
     Ok(Fat32Info {
         total_sectors,
         sectors_per_cluster,
