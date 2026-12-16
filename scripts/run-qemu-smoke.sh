@@ -109,6 +109,22 @@ with wave.open(sys.argv[1], "wb") as audio:
         audio.writeframesraw(struct.pack("<hh", sample, sample))
 PY
 mcopy -i "$disk_image" "$work_dir/AC97.WAV" ::/AC97.WAV
+python3 - "$work_dir/COMPRESS.PDF" <<'PY'
+import sys
+import zlib
+
+content = b"BT /F1 12 Tf 72 720 Td (SawitOS compressed PDF) Tj ET"
+compressed = zlib.compress(content)
+pdf = (
+    b"%PDF-1.4\n"
+    b"1 0 obj\n<< /Type /Page /MediaBox [0 0 612 792] /Contents 2 0 R >>\nendobj\n"
+    b"2 0 obj\n<< /Length " + str(len(compressed)).encode() + b" /Filter /FlateDecode >>\nstream\n"
+    + compressed + b"\nendstream\nendobj\n%%EOF\n"
+)
+with open(sys.argv[1], "wb") as output:
+    output.write(pdf)
+PY
+mcopy -i "$disk_image" "$work_dir/COMPRESS.PDF" ::/COMPRESS.PDF
 
 serial_log="$work_dir/serial.log"
 set +e
