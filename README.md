@@ -6,6 +6,11 @@ SawitOS adalah lingkungan sistem operasi eksperimental yang dibangun di atas ker
 
 > **Status proyek:** SawitOS masih berupa bootstrap/prototipe. Panduan ini menjelaskan cara membangun dan mencoba ISO yang tersedia di branch `sawitos-bootstrap`. Belum ada installer grafis untuk memasang SawitOS secara permanen ke SSD/HDD, dan kompatibilitas komputer fisik belum divalidasi secara menyeluruh.
 
+### Status Kidang dan jaringan
+
+Kidang saat ini mendukung HTTP melalui stack IPv4/TCP eksperimental. Parser URL HTTPS, TLS handshake, enkripsi TLS 1.3, verifikasi rantai sertifikat, validasi hostname, dan pemeriksaan masa berlaku sertifikat belum selesai. Modul pembaca TLS record yang sedang dikembangkan hanya menangani framing record dan bukan implementasi TLS. Karena itu, browser belum boleh menampilkan koneksi HTTPS sebagai aman. Dukungan jaringan juga masih terbatas pada driver NE2000 dan belum memiliki seluruh mekanisme TCP produksi seperti retransmisi, pengurutan ulang segmen, serta congestion control.
+
+
 ## Daftar isi
 
 - [Fitur saat ini](#fitur-saat-ini)
