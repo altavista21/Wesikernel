@@ -237,27 +237,6 @@ fn run_ac97_qemu_self_test() -> Result<(), &'static str> {
     if ac97::info().is_none() {
         return Err("AC97 controller is not initialized");
     }
-    let mut file =
-        vfs::open(b"/fat32/AC97.WAV", vfs::OpenFlags::READ_ONLY)
-            .map_err(|_| "AC97 test WAV is missing")?;
-    let mut input = [0u8; 2048];
-    let read = file
-        .read(0, &mut input)
-        .map_err(|_| "AC97 test WAV read failed")?;
-    file.close()
-        .map_err(|_| "AC97 test WAV close failed")?;
-    let info = media::inspect(&input[..read]).map_err(|_| "AC97 test WAV is invalid")?;
-    if info.sample_rate != 48_000 || info.channels != 2 || info.bits_per_sample != 16 {
-        return Err("AC97 test WAV geometry mismatch");
-    }
-    ac97::play_wav(&input[..read]).map_err(|_| "AC97 DMA playback failed")?;
-    Ok(())
-}
-
-fn run_ac97_qemu_self_test() -> Result<(), &'static str> {
-    if ac97::info().is_none() {
-        return Err("AC97 controller is not initialized");
-    }
     let mut file = vfs::open(b"/fat32/AC97.WAV", vfs::OpenFlags::READ_ONLY)
         .map_err(|_| "AC97 test WAV is missing")?;
     let mut input = [0u8; 2048];
