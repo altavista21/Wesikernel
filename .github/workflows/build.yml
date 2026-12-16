@@ -22,11 +22,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: wesikernel-build-${{ github.ref }}
-  cancel-in-progress: true
+  queue: max
 
 jobs:
   build:
@@ -37,7 +37,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout source
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
 
       - name: Install inspection and runtime tools
         run: |
@@ -47,18 +47,6 @@ jobs:
 
       - name: Install freestanding Rust target
         run: rustup target add x86_64-unknown-none
-
-      - name: Format Rust sources
-        run: |
-          cargo fmt --all
-          rustfmt --edition 2024 sawitos/src/main.rs drivers/ahci/src/main.rs
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -- '*.rs'
-            git commit -m "Apply rustfmt to Rust sources"
-            git push
-          fi
 
       - name: Verify formatting
         run: |
@@ -102,7 +90,7 @@ jobs:
         run: bash scripts/run-qemu-smoke.sh target/x86_64-unknown-none/release/wesikernel "$RUNNER_TEMP/limine-binary"
 
       - name: Upload standalone AHCI Ring 3 driver ELF
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: wesikernel-ahci-ring3-driver-elf
           path: target/ahci-driver.elf
@@ -111,7 +99,7 @@ jobs:
           retention-days: 14
 
       - name: Upload kernel ELF
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: wesikernel-elf
           path: target/x86_64-unknown-none/release/wesikernel
@@ -120,7 +108,7 @@ jobs:
           retention-days: 14
 
       - name: Upload bootable Wesikernel ISO
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: wesikernel-boot-iso
           path: dist/wesikernel.iso
