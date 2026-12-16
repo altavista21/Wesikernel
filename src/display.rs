@@ -1731,7 +1731,12 @@ fn draw_window() {
         if let Ok(value) = core::str::from_utf8(&path[..path_len]) {
             draw_text(x + 18, y + 67, value, 0x001a303d);
         }
-        draw_text(x + 14, y + 91, "KLIK LALU KETIK LOKASI WAV, ENTER UNTUK PERIKSA", 0x00556870);
+        draw_text(
+            x + 14,
+            y + 91,
+            "KLIK LALU KETIK LOKASI WAV, ENTER UNTUK PERIKSA",
+            0x00556870,
+        );
         let status = match MEDIA_STATUS.load(Ordering::Acquire) {
             1 => "AUDIO SELESAI DIPUTAR",
             2 => "FILE TIDAK DITEMUKAN / GAGAL DIBUKA",
@@ -1741,7 +1746,16 @@ fn draw_window() {
             6 => "PEMUTARAN AUDIO TIMEOUT",
             _ => "PILIH FILE PCM WAV 48 KHZ",
         };
-        draw_text(x + 14, y + 112, status, if MEDIA_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
+        draw_text(
+            x + 14,
+            y + 112,
+            status,
+            if MEDIA_STATUS.load(Ordering::Acquire) == 1 {
+                0x003b6572
+            } else {
+                0x00805050
+            },
+        );
         if MEDIA_STATUS.load(Ordering::Acquire) == 1 {
             let channels = MEDIA_INFO[0].load(Ordering::Acquire);
             let rate = MEDIA_INFO[1].load(Ordering::Acquire);
@@ -1760,7 +1774,12 @@ fn draw_window() {
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 11 {
         draw_text(x + 14, y + 42, "INSTALLER PERMANEN BIOS + UEFI", 0x001a303d);
-        draw_text(x + 14, y + 57, "DATA DISK TARGET DIHAPUS. JANGAN PILIH DISK BOOT.", 0x00a33b35);
+        draw_text(
+            x + 14,
+            y + 57,
+            "DATA DISK TARGET DIHAPUS. JANGAN PILIH DISK BOOT.",
+            0x00a33b35,
+        );
         let selected = INSTALL_SELECTED_DISK.load(Ordering::Acquire);
         let mut visible_row = 0u64;
         for device_id in 0..crate::block::MAX_BLOCK_DEVICES {
@@ -1774,18 +1793,38 @@ fn draw_window() {
                     row_y,
                     window_width - 24,
                     17,
-                    if selected == device_id as u64 { 0x00d1e5e8 } else { 0x00e9edef },
+                    if selected == device_id as u64 {
+                        0x00d1e5e8
+                    } else {
+                        0x00e9edef
+                    },
                 );
                 draw_text(x + 18, row_y + 4, "DISK", 0x001a303d);
                 draw_number(x + 52, row_y + 4, device_id as u64);
-                let capacity_mb = info.sector_count
-                    .saturating_mul(u64::from(info.sector_size)) / 1_000_000;
+                let capacity_mb = info
+                    .sector_count
+                    .saturating_mul(u64::from(info.sector_size))
+                    / 1_000_000;
                 draw_number(x + 82, row_y + 4, capacity_mb);
-                draw_text(x + 135, row_y + 4, if info.read_only { "READ ONLY" } else { "WRITABLE" }, 0x003b6572);
+                draw_text(
+                    x + 135,
+                    row_y + 4,
+                    if info.read_only {
+                        "READ ONLY"
+                    } else {
+                        "WRITABLE"
+                    },
+                    0x003b6572,
+                );
                 visible_row += 1;
             }
         }
-        draw_text(x + 14, y + 138, "KONFIRMASI: KETIK INSTALL SAWITOS", 0x001a303d);
+        draw_text(
+            x + 14,
+            y + 138,
+            "KONFIRMASI: KETIK INSTALL SAWITOS",
+            0x001a303d,
+        );
         fill_rect(x + 12, y + 150, window_width - 24, 18, 0x00dce5e8);
         let confirm_len = (INSTALL_CONFIRM_LEN.load(Ordering::Acquire) as usize).min(32);
         let mut confirmation = [0u8; 32];
@@ -1796,7 +1835,12 @@ fn draw_window() {
             draw_text(x + 18, y + 155, value, 0x001a303d);
         }
         fill_rect(x + 12, y + 172, window_width - 24, 20, 0x003b6572);
-        draw_text(x + 20, y + 179, "PASANG SAWITOS KE DISK TERPILIH", 0x00ffffff);
+        draw_text(
+            x + 20,
+            y + 179,
+            "PASANG SAWITOS KE DISK TERPILIH",
+            0x00ffffff,
+        );
         let status = match INSTALL_STATUS.load(Ordering::Acquire) {
             1 => "INSTALASI BIOS/UEFI BERHASIL",
             2 => "KONFIRMASI SALAH",
@@ -1806,7 +1850,16 @@ fn draw_window() {
             6 => "DISK BOOT AKTIF DILINDUNGI",
             _ => "PILIH DISK, KETIK KONFIRMASI, LALU PASANG",
         };
-        draw_text(x + 14, y + 196, status, if INSTALL_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
+        draw_text(
+            x + 14,
+            y + 196,
+            status,
+            if INSTALL_STATUS.load(Ordering::Acquire) == 1 {
+                0x003b6572
+            } else {
+                0x00805050
+            },
+        );
         return;
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 9 {
@@ -1820,7 +1873,12 @@ fn draw_window() {
         if let Ok(value) = core::str::from_utf8(&path[..path_len]) {
             draw_text(x + 18, y + 67, value, 0x001a303d);
         }
-        draw_text(x + 14, y + 91, "KLIK LALU KETIK LOKASI, ENTER UNTUK BUKA", 0x00556870);
+        draw_text(
+            x + 14,
+            y + 91,
+            "KLIK LALU KETIK LOKASI, ENTER UNTUK BUKA",
+            0x00556870,
+        );
         let status = match PDF_STATUS.load(Ordering::Acquire) {
             1 => "PDF CONTENT TERBACA",
             2 => "FILE TIDAK DITEMUKAN / DI ATAS 1 MB",
@@ -1830,14 +1888,29 @@ fn draw_window() {
             6 => "PDF READER SEDANG MEMUAT",
             _ => "MASUKKAN LOKASI FILE PDF",
         };
-        draw_text(x + 14, y + 108, status, if PDF_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
+        draw_text(
+            x + 14,
+            y + 108,
+            status,
+            if PDF_STATUS.load(Ordering::Acquire) == 1 {
+                0x003b6572
+            } else {
+                0x00805050
+            },
+        );
         if PDF_STATUS.load(Ordering::Acquire) == 1 {
             draw_text(x + 14, y + 120, "HALAMAN:", 0x001a303d);
             draw_number(x + 72, y + 120, PDF_PAGE_COUNT.load(Ordering::Acquire));
             draw_text(x + 120, y + 120, "FLATE:", 0x001a303d);
             draw_number(x + 164, y + 120, PDF_FLATE_STREAMS.load(Ordering::Acquire));
         }
-        fill_rect(x + 10, y + 134, window_width - 20, window_height.saturating_sub(144), 0x00ffffff);
+        fill_rect(
+            x + 10,
+            y + 134,
+            window_width - 20,
+            window_height.saturating_sub(144),
+            0x00ffffff,
+        );
         let text_len = (PDF_TEXT_LEN.load(Ordering::Acquire) as usize).min(4096);
         let mut text = [0_u8; 4096];
         for (index, byte) in text[..text_len].iter_mut().enumerate() {
@@ -1869,7 +1942,12 @@ fn draw_window() {
             };
             skipped += 1;
         }
-        draw_text(x + 14, y + window_height.saturating_sub(16), "J = LANJUT, K = KEMBALI", 0x00556870);
+        draw_text(
+            x + 14,
+            y + window_height.saturating_sub(16),
+            "J = LANJUT, K = KEMBALI",
+            0x00556870,
+        );
         return;
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 6 {
@@ -2201,14 +2279,17 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
                 } else {
                     crate::installer::install_disk(selected as usize, &phrase[..length])
                 };
-                INSTALL_STATUS.store(match result {
-                    Ok(_) => 1,
-                    Err(crate::installer::InstallError::InvalidConfirmation) => 2,
-                    Err(crate::installer::InstallError::MissingBootAsset) => 3,
-                    Err(crate::installer::InstallError::BootDeviceTarget) => 6,
-                    Err(crate::installer::InstallError::FileSystem) => 4,
-                    Err(_) => 5,
-                }, Ordering::Release);
+                INSTALL_STATUS.store(
+                    match result {
+                        Ok(_) => 1,
+                        Err(crate::installer::InstallError::InvalidConfirmation) => 2,
+                        Err(crate::installer::InstallError::MissingBootAsset) => 3,
+                        Err(crate::installer::InstallError::BootDeviceTarget) => 6,
+                        Err(crate::installer::InstallError::FileSystem) => 4,
+                        Err(_) => 5,
+                    },
+                    Ordering::Release,
+                );
                 INSTALL_INPUT_FOCUSED.store(0, Ordering::Release);
                 draw_desktop();
                 return;
@@ -2427,7 +2508,8 @@ fn inspect_wave_file() {
 }
 
 pub fn media_key(byte: u8) -> bool {
-    if ACTIVE_APP.load(Ordering::Acquire) != 10 || MEDIA_INPUT_FOCUSED.load(Ordering::Acquire) == 0 {
+    if ACTIVE_APP.load(Ordering::Acquire) != 10 || MEDIA_INPUT_FOCUSED.load(Ordering::Acquire) == 0
+    {
         return false;
     }
     if byte == 27 {
@@ -2460,7 +2542,9 @@ pub fn pdf_key(byte: u8) -> bool {
         if byte == b'j' || byte == b'J' {
             PDF_SCROLL.fetch_add(5, Ordering::AcqRel);
         } else if byte == b'k' || byte == b'K' {
-            let _ = PDF_SCROLL.fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| Some(value.saturating_sub(5)));
+            let _ = PDF_SCROLL.fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+                Some(value.saturating_sub(5))
+            });
         } else {
             return false;
         }
