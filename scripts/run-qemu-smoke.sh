@@ -94,6 +94,21 @@ mcopy -i "$disk_image" "$work_dir/long-name.txt" "::/Long Filename.txt"
 mmd -i "$disk_image" ::/docs
 mcopy -i "$disk_image" "$work_dir/inside.txt" ::/docs/inside.txt
 mcopy -i "$disk_image" "$work_dir/multi-cluster.bin" ::/MULTI.BIN
+python3 - "$work_dir/AC97.WAV" <<'PY'
+import math
+import struct
+import sys
+import wave
+
+with wave.open(sys.argv[1], "wb") as audio:
+    audio.setnchannels(2)
+    audio.setsampwidth(2)
+    audio.setframerate(48000)
+    for frame in range(256):
+        sample = int(12000 * math.sin(2 * math.pi * 440 * frame / 48000))
+        audio.writeframesraw(struct.pack("<hh", sample, sample))
+PY
+mcopy -i "$disk_image" "$work_dir/AC97.WAV" ::/AC97.WAV
 
 serial_log="$work_dir/serial.log"
 set +e
@@ -165,6 +180,7 @@ required_markers=(
     "[OK] PCI bus discovery:"
     "[OK] NE2000 Ethernet PIO driver active"
     "[OK] AC97 audio:"
+    "[OK] AC97 PCM playback test:"
     "[OK] SawitOS installer QEMU test:"
     "[OK] Local APIC initialized:"
     "[OK] IOAPIC:"
