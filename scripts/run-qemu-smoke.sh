@@ -124,11 +124,11 @@ timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
     -m 512M \
     -cdrom "$iso" \
     -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \
-    -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
+    -device ide-hd,drive=wesikernel-disk,bus=ide.0,unit=0,serial=WESIKERNEL-TEST-DISK \
     -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
     -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \
     -drive "file=$installer_disk,format=raw,if=none,id=wesikernel-installer" \
-    -device ide-hd,drive=wesikernel-installer,bus=ide.2,serial="WESIKERNEL-INSTALL  " \
+    -device ide-hd,drive=wesikernel-installer,bus=ide.2,unit=0,serial="WESIKERNEL-INSTALL  " \
     -boot d \
     -display none \
     -serial "file:$serial_log" \
@@ -250,7 +250,7 @@ cat "$serial_log"
 # Reboot the newly installed disk using the legacy BIOS path.
 bios_log="$work_dir/installed-bios.log"
 set +e
-timeout --signal=TERM --kill-after=5s 30s qemu-system-x86_64 -machine q35 -device intel-iommu -cpu max -smp 2 -m 512M -drive "file=$installer_disk,format=raw,if=none,id=installed-disk" -device ide-hd,drive=installed-disk,bus=ide.0,serial="WESIKERNEL-INSTALL  " -boot c -display none -serial "file:$bios_log" -monitor none -no-reboot -no-shutdown
+timeout --signal=TERM --kill-after=5s 30s qemu-system-x86_64 -machine q35 -device intel-iommu -cpu max -smp 2 -m 512M -drive "file=$installer_disk,format=raw,if=none,id=installed-disk" -device ide-hd,drive=installed-disk,bus=ide.0,unit=0,serial="WESIKERNEL-INSTALL  " -boot c -display none -serial "file:$bios_log" -monitor none -no-reboot -no-shutdown
 bios_status=$?
 set -e
 if [[ "$bios_status" -ne 124 ]]; then
@@ -281,7 +281,7 @@ ovmf_vars="$work_dir/OVMF_VARS.fd"
 cp "$ovmf_vars_template" "$ovmf_vars"
 uefi_log="$work_dir/installed-uefi.log"
 set +e
-timeout --signal=TERM --kill-after=5s 30s qemu-system-x86_64 -machine q35 -device intel-iommu -cpu max -smp 2 -m 512M -drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" -drive "if=pflash,format=raw,file=$ovmf_vars" -drive "file=$installer_disk,format=raw,if=none,id=installed-uefi-disk" -device ide-hd,drive=installed-uefi-disk,bus=ide.0,serial="WESIKERNEL-INSTALL  " -boot c -display none -serial "file:$uefi_log" -monitor none -no-reboot -no-shutdown
+timeout --signal=TERM --kill-after=5s 30s qemu-system-x86_64 -machine q35 -device intel-iommu -cpu max -smp 2 -m 512M -drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" -drive "if=pflash,format=raw,file=$ovmf_vars" -drive "file=$installer_disk,format=raw,if=none,id=installed-uefi-disk" -device ide-hd,drive=installed-uefi-disk,bus=ide.0,unit=0,serial="WESIKERNEL-INSTALL  " -boot c -display none -serial "file:$uefi_log" -monitor none -no-reboot -no-shutdown
 uefi_status=$?
 set -e
 if [[ "$uefi_status" -ne 124 ]]; then
