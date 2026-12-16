@@ -1031,14 +1031,13 @@ fn load_spreadsheet() {
             } else {
                 quoted = !quoted;
             }
-        } else if !quoted && (byte == b',' || byte == b'\n' || byte == b'\r') {
+        } else if !quoted
+            && (byte == b',' || byte == b'\n' || byte == b'\r')
+        {
             cell_len = 0;
             if byte == b',' {
-                column += 1;
-                if column >= 6 {
-                    column = 5;
-                }
-            } else {
+                column = (column + 1).min(5);
+            } else if byte == b'\n' || input.get(index + 1) != Some(&b'\n') {
                 row += 1;
                 column = 0;
             }
@@ -1199,13 +1198,27 @@ fn save_spreadsheet() {
             while length < 48 && cell[length].load(Ordering::Relaxed) != 0 {
                 length += 1;
             }
+            let quoted = (0..length).any(|index| {
+                matches!(
+                    cell[index].load(Ordering::Relaxed),
+                    b',' | b'"' | b'\n' | b'\r'
+                )
+            });
+            if quoted {
+                output[used] = b'"';
+                used += 1;
+            }
             for index in 0..length {
                 let byte = cell[index].load(Ordering::Relaxed);
-                if byte == b',' || byte == b'"' || byte == b'\n' {
+                if quoted && byte == b'"' {
                     output[used] = b'"';
                     used += 1;
                 }
                 output[used] = byte;
+                used += 1;
+            }
+            if quoted {
+                output[used] = b'"';
                 used += 1;
             }
         }
