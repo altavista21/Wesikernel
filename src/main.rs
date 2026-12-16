@@ -22,8 +22,8 @@ pub mod gdt;
 pub mod gpt;
 mod hhdm;
 pub mod http;
-pub mod installer;
 pub mod idt;
+pub mod installer;
 mod ioapic;
 pub mod ipc;
 pub mod keyboard;
@@ -1054,7 +1054,11 @@ pub extern "C" fn _start() -> ! {
             }
             Ok(false) => {}
             Err(error) => {
-                let _ = writeln!(serial::SerialWriter, "[WARN] AC97 audio probe failed: {:?}", error);
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "[WARN] AC97 audio probe failed: {:?}",
+                    error
+                );
             }
         }
         match ne2000::probe(&device) {
@@ -1242,9 +1246,17 @@ pub extern "C" fn _start() -> ! {
                                                             device_info.serial
                                                         );
                                                         initialized_sata_devices += 1;
-                                                        if device_info.serial == *b"WESIKERNEL-INSTALL  " {
-                                                            if gpt::read(device_info.block_device_id).is_err() {
-                                                                match installer::qemu_self_test(device_info.block_device_id) {
+                                                        if device_info.serial
+                                                            == *b"WESIKERNEL-INSTALL  "
+                                                        {
+                                                            if gpt::read(
+                                                                device_info.block_device_id,
+                                                            )
+                                                            .is_err()
+                                                            {
+                                                                match installer::qemu_self_test(
+                                                                    device_info.block_device_id,
+                                                                ) {
                                                                     Ok(layout) => {
                                                                         let _ = writeln!(
                                                                             serial::SerialWriter,
@@ -1262,7 +1274,9 @@ pub extern "C" fn _start() -> ! {
                                                                     }
                                                                 }
                                                             } else {
-                                                                let _ = serial::write_line("[OK] SawitOS installer disk already partitioned; destructive integration test skipped");
+                                                                let _ = serial::write_line(
+                                                                    "[OK] SawitOS installer disk already partitioned; destructive integration test skipped",
+                                                                );
                                                             }
                                                         }
                                                         let _ = writeln!(
