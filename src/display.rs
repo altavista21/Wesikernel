@@ -1124,7 +1124,7 @@ fn draw_spreadsheet(x: u64, y: u64, width: u64, height: u64) {
     fill_rect(x + 12, y + 56, 54, 22, 0x003b6572);
     draw_text(x + 23, y + 64, "SIMPAN", 0x00ffffff);
     let cell_width = ((width - 28) / 6).max(1);
-    let cell_height = 20;
+    let cell_height = 17;
     for row in 0..6usize {
         for column in 0..6usize {
             let cx = x + 14 + column as u64 * cell_width;
@@ -1299,10 +1299,10 @@ fn office_click(app: u8, x: u64, y: u64, wx: u64, wy: u64, ww: u64) -> bool {
             draw_desktop();
             return true;
         }
-        if y >= wy + 88 && y < wy + 208 && x >= wx + 14 && x < wx + ww - 10 {
+        if y >= wy + 88 && y < wy + 190 && x >= wx + 14 && x < wx + ww - 10 {
             let cell_width = ((ww - 28) / 6).max(1);
             let column = ((x - wx - 14) / cell_width).min(5);
-            let row = ((y - wy - 88) / 20).min(5);
+            let row = ((y - wy - 88) / 17).min(5);
             OFFICE_SHEET_ROW.store(row, Ordering::Release);
             OFFICE_SHEET_COLUMN.store(column, Ordering::Release);
             let cell = &OFFICE_SHEET[row as usize * 6 + column as usize];
