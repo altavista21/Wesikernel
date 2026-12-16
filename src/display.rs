@@ -833,6 +833,7 @@ fn draw_application_menu() {
         "KIDANG BROWSER",
         "EDITOR DOKUMEN",
         "SPREADSHEET",
+        "PDF READER",
     ];
     for (index, label) in labels.iter().enumerate() {
         let row_y = y + 34 + index as u64 * row_height;
@@ -1616,6 +1617,7 @@ fn draw_window() {
         4 => "PENGELOLA BERKAS",
         5 => "PENGATURAN TAMPILAN",
         6 => "KIDANG BROWSER",
+        9 => "PDF READER",
         _ => "TERMINAL",
     };
     draw_text(x + 12, y + 11, title, 0x00ffffff);
