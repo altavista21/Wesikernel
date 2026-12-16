@@ -158,6 +158,7 @@ pub fn fetch_http(url: &[u8], output: &mut [u8]) -> Result<usize, BrowserError> 
     let mut response = [0_u8; RESPONSE_CAPACITY];
     let mut segment = [0_u8; SEGMENT_CAPACITY];
     let mut used = 0_usize;
+    let mut peer_closed = false;
     for _ in 0..64 {
         let count =
             match crate::net_runtime::tcp_receive(&mut connection, &mut segment, POLL_BUDGET) {
@@ -165,6 +166,7 @@ pub fn fetch_http(url: &[u8], output: &mut [u8]) -> Result<usize, BrowserError> 
                 None => break,
             };
         if count == 0 {
+            peer_closed = true;
             break;
         }
         let end = used
@@ -198,6 +200,10 @@ pub fn fetch_http(url: &[u8], output: &mut [u8]) -> Result<usize, BrowserError> 
         .content_length
         .is_some_and(|expected| parsed_response.body.len() < expected)
     {
+        return Err(BrowserError::ResponseFailure);
+    }
+    // Responses without explicit framing are complete only after the peer sends FIN.
+    if parsed_response.content_length.is_none() && !parsed_response.chunked && !peer_closed {
         return Err(BrowserError::ResponseFailure);
     }
     if !(200..300).contains(&parsed_response.status) {
