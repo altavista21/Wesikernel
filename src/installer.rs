@@ -486,10 +486,7 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
     write_vfs_file(b"/installer-efi/boot/wesikernel", kernel_bytes)?;
     write_vfs_file(b"/installer-root/boot/wesikernel", kernel_bytes)?;
     let _ = crate::serial::write_line("[INSTALL DEBUG] kernel copied to EFI and system volumes");
-    write_vfs_file(
-        b"/installer-root/boot/limine.conf",
-        INSTALLED_LIMINE_CONFIG,
-    )?;
+    write_vfs_file(b"/installer-root/boot/limine.conf", INSTALLED_LIMINE_CONFIG)?;
     write_vfs_file(b"/installer-efi/EFI/BOOT/BOOTX64.EFI", efi_bytes)?;
     let _ = crate::serial::write_line("[INSTALL DEBUG] EFI loader copied");
     write_vfs_file(
