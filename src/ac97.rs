@@ -42,11 +42,9 @@ static DEVICE_ID: AtomicU16 = AtomicU16::new(0);
 static BUS_MASTER_BASE: AtomicU16 = AtomicU16::new(0);
 static REQUESTER: AtomicU64 = AtomicU64::new(0);
 static BDL_PHYSICAL: AtomicU64 = AtomicU64::new(0);
-static PCM_PHYSICAL: [AtomicU64; 2] =
-    [const { AtomicU64::new(0) }; 2];
+static PCM_PHYSICAL: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static BDL_VIRTUAL: AtomicU64 = AtomicU64::new(0);
-static PCM_VIRTUAL: [AtomicU64; 2] =
-    [const { AtomicU64::new(0) }; 2];
+static PCM_VIRTUAL: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Ac97Error {
@@ -131,14 +129,8 @@ fn initialize(device: &PciDevice) -> Result<(), Ac97Error> {
         (frames[2], true, false),
     ];
     for (physical, readable, writable) in mappings {
-        crate::vtd::map_dma_page_for_requester(
-            requester,
-            physical,
-            physical,
-            readable,
-            writable,
-        )
-        .map_err(|_| Ac97Error::DmaMapping)?;
+        crate::vtd::map_dma_page_for_requester(requester, physical, physical, readable, writable)
+            .map_err(|_| Ac97Error::DmaMapping)?;
     }
 
     let bdl_virtual = crate::hhdm::physical_range_to_virtual(frames[0], PAGE_SIZE)
@@ -232,25 +224,21 @@ pub fn play_wav(input: &[u8]) -> Result<usize, Ac97Error> {
 
     let source_chunk_frames = ((MAX_PCM_FRAMES as u64 * u64::from(info.sample_rate))
         / u64::from(PCM_RATE))
-        .clamp(1, MAX_PCM_FRAMES as u64) as usize;
+    .clamp(1, MAX_PCM_FRAMES as u64) as usize;
     let mut decoded = [0_i16; MAX_PCM_FRAMES];
     let mut source_offset = 0usize;
     let mut total_output_frames = 0usize;
     while source_offset < source_frames {
         let requested = (source_frames - source_offset).min(source_chunk_frames);
-        let decoded_count = crate::media::decode_mono(
-            input,
-            info,
-            source_offset,
-            &mut decoded[..requested],
-        )
-        .map_err(|_| Ac97Error::InvalidWave)?;
+        let decoded_count =
+            crate::media::decode_mono(input, info, source_offset, &mut decoded[..requested])
+                .map_err(|_| Ac97Error::InvalidWave)?;
         if decoded_count == 0 {
             break;
         }
         let output_frames = ((decoded_count as u64 * u64::from(PCM_RATE))
             / u64::from(info.sample_rate))
-            .clamp(1, MAX_PCM_FRAMES as u64) as usize;
+        .clamp(1, MAX_PCM_FRAMES as u64) as usize;
         play_chunk(&decoded[..decoded_count], output_frames, info.sample_rate)?;
         source_offset += decoded_count;
         total_output_frames = total_output_frames.saturating_add(output_frames);
@@ -261,11 +249,7 @@ pub fn play_wav(input: &[u8]) -> Result<usize, Ac97Error> {
     Ok(total_output_frames)
 }
 
-fn play_chunk(
-    decoded: &[i16],
-    output_frames: usize,
-    source_rate: u32,
-) -> Result<(), Ac97Error> {
+fn play_chunk(decoded: &[i16], output_frames: usize, source_rate: u32) -> Result<(), Ac97Error> {
     let output_pages = PCM_VIRTUAL[0].load(Ordering::Acquire) as *mut u8;
     let output_pages_1 = PCM_VIRTUAL[1].load(Ordering::Acquire) as *mut u8;
     if output_pages.is_null() || output_pages_1.is_null() {
@@ -276,8 +260,8 @@ fn play_chunk(
         ptr::write_bytes(output_pages, 0, PAGE_SIZE as usize);
         ptr::write_bytes(output_pages_1, 0, PAGE_SIZE as usize);
         for frame in 0..output_frames {
-            let source_index = (frame as u64 * u64::from(source_rate)
-                / u64::from(PCM_RATE)) as usize;
+            let source_index =
+                (frame as u64 * u64::from(source_rate) / u64::from(PCM_RATE)) as usize;
             let sample = decoded[source_index.min(decoded.len() - 1)];
             let page = frame / FRAMES_PER_PAGE;
             let local_frame = frame % FRAMES_PER_PAGE;
@@ -300,7 +284,11 @@ fn play_chunk(
             BufferDescriptor {
                 address: PCM_PHYSICAL[0].load(Ordering::Acquire) as u32,
                 sample_count: (output_frames.min(FRAMES_PER_PAGE) * 2) as u16,
-                control: if output_frames > FRAMES_PER_PAGE { 0 } else { 1 << 15 },
+                control: if output_frames > FRAMES_PER_PAGE {
+                    0
+                } else {
+                    1 << 15
+                },
             },
         );
         if output_frames > FRAMES_PER_PAGE {
@@ -316,7 +304,11 @@ fn play_chunk(
     }
 
     let base = BUS_MASTER_BASE.load(Ordering::Acquire);
-    let descriptor_count = if output_frames > FRAMES_PER_PAGE { 2 } else { 1 };
+    let descriptor_count = if output_frames > FRAMES_PER_PAGE {
+        2
+    } else {
+        1
+    };
     io_outb(base + PO_CR, 1 << 1);
     let mut reset = false;
     for _ in 0..100_000 {
