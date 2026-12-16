@@ -1743,7 +1743,7 @@ fn draw_window() {
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 11 {
         draw_text(x + 14, y + 42, "INSTALLER PERMANEN BIOS + UEFI", 0x001a303d);
-        draw_text(x + 14, y + 57, "PERINGATAN: SELURUH DATA DISK TERPILIH DIHAPUS", 0x00a33b35);
+        draw_text(x + 14, y + 57, "DATA DISK TARGET DIHAPUS. JANGAN PILIH DISK BOOT.", 0x00a33b35);
         let selected = INSTALL_SELECTED_DISK.load(Ordering::Acquire);
         let mut visible_row = 0u64;
         for device_id in 0..crate::block::MAX_BLOCK_DEVICES {
@@ -1785,7 +1785,7 @@ fn draw_window() {
             2 => "KONFIRMASI SALAH",
             3 => "ASET BOOTLOADER TIDAK LENGKAP",
             4 => "GAGAL MENYIAPKAN FILESYSTEM",
-            5 => "GAGAL MENULIS DISK / FILE",
+            5 => "GAGAL MENULIS DISK / FILE",\n            6 => "DISK BOOT AKTIF DILINDUNGI",
             _ => "PILIH DISK, KETIK KONFIRMASI, LALU PASANG",
         };
         draw_text(x + 14, y + 196, status, if INSTALL_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
@@ -2165,7 +2165,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
                 INSTALL_STATUS.store(match result {
                     Ok(_) => 1,
                     Err(crate::installer::InstallError::InvalidConfirmation) => 2,
-                    Err(crate::installer::InstallError::MissingBootAsset) => 3,
+                    Err(crate::installer::InstallError::MissingBootAsset) => 3,\n                    Err(crate::installer::InstallError::BootDeviceTarget) => 6,
                     Err(crate::installer::InstallError::FileSystem) => 4,
                     Err(_) => 5,
                 }, Ordering::Release);
