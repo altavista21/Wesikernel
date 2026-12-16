@@ -1560,13 +1560,7 @@ pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), 
     if port_index >= MAX_AHCI_PORTS {
         return Err(AhciError::UnsupportedDmaDevice);
     }
-    if port_index == 5 {
-        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 block transfer waiting for lock");
-    }
     let _guard = acquire_io_lock(port_index);
-    if port_index == 5 {
-        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 block transfer lock acquired");
-    }
     if !AHCI_IO_READY[port_index].load(Ordering::Acquire) {
         return Err(AhciError::ControllerNotReady);
     }
@@ -1604,7 +1598,13 @@ fn transfer_block(
     if port_index >= MAX_AHCI_PORTS {
         return Err(crate::block::BlockError::InvalidDevice);
     }
+    if port_index == 5 {
+        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 block transfer waiting for lock");
+    }
     let _guard = acquire_io_lock(port_index);
+    if port_index == 5 {
+        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 block transfer lock acquired");
+    }
     if !AHCI_IO_READY[port_index].load(Ordering::Acquire) {
         return Err(crate::block::BlockError::IoFailure);
     }
