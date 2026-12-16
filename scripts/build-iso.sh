@@ -5,7 +5,7 @@ kernel_elf="${1:?Usage: build-iso.sh <kernel-elf> <limine-binary-directory> <out
 limine_root="${2:?Usage: build-iso.sh <kernel-elf> <limine-binary-directory> <output-iso>}"
 output_iso="${3:?Usage: build-iso.sh <kernel-elf> <limine-binary-directory> <output-iso>}"
 
-for command in xorriso make find install; do
+for command in xorriso make find install python3 mkfs.fat mcopy; do
     command -v "$command" >/dev/null 2>&1 || {
         printf 'ERROR: required command not found: %s\n' "$command" >&2
         exit 1
