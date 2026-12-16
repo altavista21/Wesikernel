@@ -188,8 +188,7 @@ pub fn cycle_focus() -> Option<usize> {
                 .iter()
                 .enumerate()
                 .filter(|(index, window)| {
-                    *index as u64 != current
-                        && window.state.load(Ordering::Relaxed) == OPEN
+                    *index as u64 != current && window.state.load(Ordering::Relaxed) == OPEN
                 })
                 .min_by_key(|(_, window)| window.z.load(Ordering::Relaxed))
                 .map(|(index, _)| index)
