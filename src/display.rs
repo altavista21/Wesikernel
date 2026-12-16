@@ -19,6 +19,7 @@ const TOP_PANEL_HEIGHT: u64 = 30;
 const TASKBAR_HEIGHT: u64 = 44;
 const SAWITOS_WALLPAPER: &[u8] = include_bytes!("../assets/sawitos-wallpaper.bmp");
 const MENU_OPEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static SETTINGS_SAVE_STATUS: AtomicU64 = AtomicU64::new(0);
 
 #[repr(C)]
 struct FramebufferRequest {
@@ -1674,6 +1675,17 @@ fn draw_window() {
         let light = settings.theme == crate::settings::Theme::Light;
         let large = settings.display_scale == crate::settings::DisplayScale::Large;
         draw_text(x + 14, y + 42, "PENGATURAN SISTEM", 0x001a303d);
+        let save_status = SETTINGS_SAVE_STATUS.load(Ordering::Acquire);
+        draw_text(
+            x + window_width.saturating_sub(104),
+            y + 42,
+            match save_status {
+                1 => "TERSIMPAN",
+                2 => "GAGAL SIMPAN",
+                _ => "BELUM SIMPAN",
+            },
+            0x00556870,
+        );
         let rows = [
             ("TEMA", if light { "TERANG" } else { "GELAP" }, light),
             (
@@ -2266,7 +2278,10 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
                 }
                 _ => {}
             }
-            let _ = crate::settings::save();
+            SETTINGS_SAVE_STATUS.store(
+                if crate::settings::save() { 1 } else { 2 },
+                Ordering::Release,
+            );
             draw_desktop();
             return;
         }
