@@ -45,6 +45,7 @@ pub enum InstallError {
     Fat32WriteFailed,
     VerificationFailed,
     InvalidConfirmation,
+    BootDeviceTarget,
     MissingBootAsset,
     FileSystem,
     BootloaderWrite,
@@ -379,6 +380,24 @@ pub fn install_disk(
         .ok_or(InstallError::MissingBootAsset)?;
     let bios_sys = crate::limine_boot::module(b"sawitos-limine-bios-sys")
         .ok_or(InstallError::MissingBootAsset)?;
+
+    let boot_file = crate::limine_boot::executable_file().ok_or(InstallError::MissingBootAsset)?;
+    if boot_file.gpt_disk_uuid != [0; 16] {
+        if let Ok(current_disk) = crate::gpt::read(device_id) {
+            if current_disk.disk_guid == boot_file.gpt_disk_uuid {
+                return Err(InstallError::BootDeviceTarget);
+            }
+        }
+    }
+    if boot_file.mbr_disk_id != 0 {
+        let mut sector = [0u8; SECTOR_SIZE];
+        block::read(device_id, 0, 1, &mut sector)?;
+        if u32::from_le_bytes([sector[440], sector[441], sector[442], sector[443]])
+            == boot_file.mbr_disk_id
+        {
+            return Err(InstallError::BootDeviceTarget);
+        }
+    }
 
     let layout = plan(device_id)?;
     let bios_capacity = layout.bios_sectors as usize * SECTOR_SIZE;
