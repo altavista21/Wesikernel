@@ -640,6 +640,7 @@ fn file_manager_click(
             draw_desktop();
         } else if pointer_x < window_x + 110 {
             let page_size = ((window_height.saturating_sub(88)) / 14).min(8).max(1);
+            let current = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire);
             let next = current.saturating_add(page_size);
             let mut probe = [0_u8; 255];
             match crate::vfs::read_dir(path_text.as_bytes(), next as usize, &mut probe) {
