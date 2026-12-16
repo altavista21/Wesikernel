@@ -1290,12 +1290,14 @@ pub fn office_key(byte: u8) -> bool {
 fn office_click(app: u8, x: u64, y: u64, wx: u64, wy: u64, ww: u64) -> bool {
     if app == 7 && y >= wy + 60 && y < wy + 88 && x >= wx + 10 && x < wx + 72 {
         save_document();
+        OFFICE_DOCUMENT_FOCUS.store(1, Ordering::Release);
         draw_desktop();
         return true;
     }
     if app == 8 {
         if y >= wy + 56 && y < wy + 82 && x >= wx + 10 && x < wx + 72 {
             save_spreadsheet();
+            OFFICE_DOCUMENT_FOCUS.store(2, Ordering::Release);
             draw_desktop();
             return true;
         }
@@ -1867,6 +1869,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
     }
 
     if let Some(window) = topmost_window_at(x, y) {
+        OFFICE_DOCUMENT_FOCUS.store(0, Ordering::Release);
         let _ = crate::window_manager::focus(window.slot);
         sync_active_window();
         let (ww, wh) = window_dimensions();
