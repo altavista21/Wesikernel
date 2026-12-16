@@ -82,6 +82,10 @@ static mut MODULE_REQUEST: ModuleRequest = ModuleRequest {
 pub struct BootFile {
     pub address: *const u8,
     pub size: usize,
+    pub media_type: u32,
+    pub mbr_disk_id: u32,
+    pub gpt_disk_uuid: [u8; 16],
+    pub partition_index: u32,
 }
 
 unsafe impl Send for BootFile {}
@@ -136,10 +140,14 @@ fn file_to_boot_file(file: *mut LimineFile) -> Option<BootFile> {
         return None;
     }
     // SAFETY: Limine guarantees file address and size for the lifetime of the kernel.
-    let (address, size) = unsafe {
+    let (address, size, media_type, mbr_disk_id, gpt_disk_uuid, partition_index) = unsafe {
         (
             ptr::addr_of!((*file).address).read_volatile(),
             ptr::addr_of!((*file).size).read_volatile(),
+            ptr::addr_of!((*file).media_type).read_volatile(),
+            ptr::addr_of!((*file).mbr_disk_id).read_volatile(),
+            ptr::addr_of!((*file).gpt_disk_uuid).read_volatile(),
+            ptr::addr_of!((*file).partition_index).read_volatile(),
         )
     };
     if address.is_null() || size == 0 || size > usize::MAX as u64 {
@@ -148,6 +156,10 @@ fn file_to_boot_file(file: *mut LimineFile) -> Option<BootFile> {
     Some(BootFile {
         address,
         size: size as usize,
+        media_type,
+        mbr_disk_id,
+        gpt_disk_uuid,
+        partition_index,
     })
 }
 
