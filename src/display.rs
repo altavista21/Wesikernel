@@ -2423,6 +2423,12 @@ fn launch_app(app: u8) {
             MEDIA_PATH_LEN.store(path.len() as u64, Ordering::Release);
             MEDIA_STATUS.store(0, Ordering::Release);
         }
+        11 => {
+            INSTALL_SELECTED_DISK.store(u64::MAX, Ordering::Release);
+            INSTALL_CONFIRM_LEN.store(0, Ordering::Release);
+            INSTALL_STATUS.store(0, Ordering::Release);
+            INSTALL_INPUT_FOCUSED.store(0, Ordering::Release);
+        }
         _ => {}
     }
     if app == 4 {
