@@ -264,7 +264,8 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
         || verified.last_usable_lba != layout.last_lba - GPT_ENTRY_SECTORS - 1
         || verified.partition_count != GPT_ENTRY_COUNT
     {
-        let _ = crate::serial::write_line("[GPT ERROR] GPT readback geometry or disk GUID mismatch");
+        let _ =
+            crate::serial::write_line("[GPT ERROR] GPT readback geometry or disk GUID mismatch");
         return Err(InstallError::VerificationFailed);
     }
 
