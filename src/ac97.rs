@@ -281,7 +281,7 @@ fn play_chunk(
             BufferDescriptor {
                 address: PCM_PHYSICAL[0].load(Ordering::Acquire) as u32,
                 sample_count: (output_frames.min(FRAMES_PER_PAGE) * 2) as u16,
-                control: 1 << 15,
+                control: if output_frames > FRAMES_PER_PAGE { 0 } else { 1 << 15 },
             },
         );
         if output_frames > FRAMES_PER_PAGE {
