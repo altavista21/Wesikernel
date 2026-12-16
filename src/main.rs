@@ -9,6 +9,7 @@ pub mod block;
 pub mod capability;
 pub mod cert_store;
 pub mod crypto_entropy;
+pub mod deflate;
 pub mod device_broker;
 pub mod display;
 pub mod dma_policy;
