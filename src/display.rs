@@ -434,7 +434,12 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     draw_text(x + 64, y + 42, path_text, 0x001a303d);
     fill_rect(x + 8, y + 54, window_width - 16, 1, 0x00c8d2d5);
     fill_rect(x + 8, y + 58, window_width - 16, 14, 0x00e2e9eb);
-    draw_text(x + 14, y + 62, "UP PREV NEXT +DIR +FILE DEL RENAME MOVE", 0x00223640);
+    draw_text(
+        x + 14,
+        y + 62,
+        "UP PREV NEXT +DIR +FILE DEL RENAME MOVE",
+        0x00223640,
+    );
     let edit_mode = FILE_MANAGER_EDIT_MODE.load(Ordering::Acquire);
     if edit_mode != 0 {
         let edit_len = (FILE_MANAGER_EDIT_LEN.load(Ordering::Acquire) as usize).min(256);
@@ -442,8 +447,23 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
         for (index, byte) in edit[..edit_len].iter_mut().enumerate() {
             *byte = FILE_MANAGER_EDIT_BUFFER[index].load(Ordering::Relaxed);
         }
-        fill_rect(x + 12, y + window_height - 42, window_width - 24, 24, 0x00dce5e8);
-        draw_text(x + 18, y + window_height - 33, if edit_mode == 1 { "NAMA BARU:" } else { "TUJUAN:" }, 0x001a303d);
+        fill_rect(
+            x + 12,
+            y + window_height - 42,
+            window_width - 24,
+            24,
+            0x00dce5e8,
+        );
+        draw_text(
+            x + 18,
+            y + window_height - 33,
+            if edit_mode == 1 {
+                "NAMA BARU:"
+            } else {
+                "TUJUAN:"
+            },
+            0x001a303d,
+        );
         if let Ok(value) = core::str::from_utf8(&edit[..edit_len]) {
             draw_text(x + 100, y + window_height - 33, value, 0x001a303d);
         }
@@ -722,14 +742,18 @@ fn file_manager_click(
             draw_desktop();
         } else if pointer_x < window_x + 310 {
             if FILE_MANAGER_SELECTED_LEN.load(Ordering::Acquire) != 0 {
-                FILE_MANAGER_EDIT_BUFFER.iter().for_each(|byte| byte.store(0, Ordering::Relaxed));
+                FILE_MANAGER_EDIT_BUFFER
+                    .iter()
+                    .for_each(|byte| byte.store(0, Ordering::Relaxed));
                 FILE_MANAGER_EDIT_LEN.store(0, Ordering::Release);
                 FILE_MANAGER_EDIT_MODE.store(1, Ordering::Release);
                 draw_desktop();
             }
         } else if pointer_x < window_x + 370 {
             if FILE_MANAGER_SELECTED_LEN.load(Ordering::Acquire) != 0 {
-                FILE_MANAGER_EDIT_BUFFER.iter().for_each(|byte| byte.store(0, Ordering::Relaxed));
+                FILE_MANAGER_EDIT_BUFFER
+                    .iter()
+                    .for_each(|byte| byte.store(0, Ordering::Relaxed));
                 FILE_MANAGER_EDIT_LEN.store(0, Ordering::Release);
                 FILE_MANAGER_EDIT_MODE.store(2, Ordering::Release);
                 draw_desktop();
@@ -955,7 +979,9 @@ fn submit_kidang_address() -> bool {
 /// Routes keyboard input to the file manager rename and move prompt.
 pub fn file_manager_key(byte: u8) -> bool {
     let mode = FILE_MANAGER_EDIT_MODE.load(Ordering::Acquire);
-    if mode == 0 { return false; }
+    if mode == 0 {
+        return false;
+    }
     if byte == 27 {
         FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
         FILE_MANAGER_EDIT_LEN.store(0, Ordering::Release);
@@ -972,7 +998,11 @@ pub fn file_manager_key(byte: u8) -> bool {
         let mut destination = [0_u8; 256];
         let destination_len;
         if mode == 1 {
-            if length == 0 || FILE_MANAGER_EDIT_BUFFER[..length].iter().any(|b| b.load(Ordering::Relaxed) == b'/') {
+            if length == 0
+                || FILE_MANAGER_EDIT_BUFFER[..length]
+                    .iter()
+                    .any(|b| b.load(Ordering::Relaxed) == b'/')
+            {
                 FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
                 draw_desktop();
                 return true;
@@ -985,9 +1015,12 @@ pub fn file_manager_key(byte: u8) -> bool {
                 draw_desktop();
                 return true;
             }
-            if separator != 0 { destination[parent_len] = b'/'; }
+            if separator != 0 {
+                destination[parent_len] = b'/';
+            }
             for index in 0..length {
-                destination[parent_len + separator + index] = FILE_MANAGER_EDIT_BUFFER[index].load(Ordering::Relaxed);
+                destination[parent_len + separator + index] =
+                    FILE_MANAGER_EDIT_BUFFER[index].load(Ordering::Relaxed);
             }
         } else {
             if length == 0 || FILE_MANAGER_EDIT_BUFFER[0].load(Ordering::Relaxed) != b'/' {
