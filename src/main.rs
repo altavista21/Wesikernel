@@ -545,6 +545,33 @@ const LIMINE_REQUESTS_END: [u64; 2] = [0xadc0_e053_1bb1_0d03, 0x9572_709f_3176_4
 #[unsafe(link_section = ".limine_requests_start")]
 static REQUESTS_START_MARKER: [u64; 4] = LIMINE_REQUESTS_START;
 
+#[repr(C)]
+struct LimineStackSizeResponse {
+    revision: u64,
+}
+
+#[repr(C)]
+struct LimineStackSizeRequest {
+    id: [u64; 4],
+    revision: u64,
+    response: *mut LimineStackSizeResponse,
+    stack_size: u64,
+}
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static mut STACK_SIZE_REQUEST: LimineStackSizeRequest = LimineStackSizeRequest {
+    id: [
+        0xc7b1_dd30_df4c_8b88,
+        0x0a82_e883_a194_f07b,
+        0x224e_f046_0a8e_8926,
+        0xe1cb_0fc2_5f46_ea3d,
+    ],
+    revision: 0,
+    response: core::ptr::null_mut(),
+    stack_size: 256 * 1024,
+};
+
 #[used]
 #[unsafe(link_section = ".limine_requests")]
 static mut BASE_REVISION: [u64; 3] = [0xf956_2b2d_5c95_a6c8, 0x6a7b_3849_4453_6bdc, 6];
@@ -558,6 +585,18 @@ pub extern "C" fn _start() -> ! {
     disable_interrupts();
     let _ = serial::initialize();
     let _ = serial::write_line("Wesikernel: boot sequence started");
+
+    // Limine's default 64 KiB stack is too small for the kernel's bounded
+    // GPT metadata and integration-test call frames. Request 256 KiB for BSP
+    // and protocol-managed AP stacks before entering the kernel workload.
+    let stack_response = unsafe {
+        core::ptr::addr_of!(STACK_SIZE_REQUEST.response).read_volatile()
+    };
+    if stack_response.is_null() {
+        let _ = serial::write_line("[WARN] Limine stack-size request was not acknowledged");
+    } else {
+        let _ = serial::write_line("[OK] Limine 256 KiB bootstrap stacks granted");
+    }
 
     // SAFETY: Limine updates the base-revision tag before transferring control.
     let loaded_revision = unsafe {
