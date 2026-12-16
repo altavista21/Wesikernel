@@ -57,9 +57,12 @@ work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 iso_root="$work_dir/iso-root"
 mkdir -p "$iso_root/boot" "$iso_root/EFI/BOOT"
+python3 scripts/make-limine-bios-template.py "$limine_tool" "$bios_sys" limine.conf "$work_dir/limine-bios-stage1.bin" "$work_dir/limine-bios-stage2.bin"
 
 install -m 0644 "$kernel_elf" "$iso_root/boot/wesikernel"
 install -m 0644 "$bios_sys" "$iso_root/limine-bios.sys"
+install -m 0644 "$work_dir/limine-bios-stage1.bin" "$iso_root/boot/limine-bios-stage1.bin"
+install -m 0644 "$work_dir/limine-bios-stage2.bin" "$iso_root/boot/limine-bios-stage2.bin"
 install -m 0644 "$bios_cd" "$iso_root/boot/limine-bios-cd.bin"
 install -m 0644 "$uefi_cd" "$iso_root/boot/limine-uefi-cd.bin"
 install -m 0644 "$uefi_loader" "$iso_root/EFI/BOOT/BOOTX64.EFI"
