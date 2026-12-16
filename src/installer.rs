@@ -281,7 +281,10 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
             protective_entry[13],
             protective_entry[14],
             protective_entry[15],
-        ]) != layout.sector_count.saturating_sub(1).min(u64::from(u32::MAX)) as u32
+        ]) != layout
+            .sector_count
+            .saturating_sub(1)
+            .min(u64::from(u32::MAX)) as u32
     {
         return Err(InstallError::VerificationFailed);
     }
