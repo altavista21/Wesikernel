@@ -131,7 +131,10 @@ pub fn receive_byte() -> Option<u8> {
         let caps = CAPS_LOCK.load(Ordering::Acquire);
         let byte = translate(scan, shifted, caps);
         if byte != 0 {
-            if crate::display::file_manager_key(byte) {\n                continue;\n            }\n            if crate::display::kidang_key(byte) {
+            if crate::display::file_manager_key(byte) {
+                continue;
+            }
+            if crate::display::kidang_key(byte) {
                 if let Some(queued) = dequeue_text() {
                     return Some(queued);
                 }
@@ -145,7 +148,8 @@ pub fn receive_byte() -> Option<u8> {
 
 fn translate(scan: u8, shifted: bool, caps: bool) -> u8 {
     let (normal, upper) = match scan {
-        0x01 => (27, 27),\n        0x02 => (b'1', b'!'),
+        0x01 => (27, 27),
+        0x02 => (b'1', b'!'),
         0x03 => (b'2', b'@'),
         0x04 => (b'3', b'#'),
         0x05 => (b'4', b'$'),
