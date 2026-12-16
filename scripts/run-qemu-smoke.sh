@@ -267,9 +267,13 @@ for marker in "Wesikernel: boot sequence started" "[OK] SawitOS installer disk a
 done
 
 # Reboot the same installed disk with OVMF to verify the removable UEFI path.
-ovmf_code="$(find /usr/share/OVMF -maxdepth 1 -type f -name 'OVMF_CODE*.fd' -print -quit)"
-ovmf_vars_template="$(find /usr/share/OVMF -maxdepth 1 -type f -name 'OVMF_VARS*.fd' -print -quit)"
-if [[ -z "$ovmf_code" || -z "$ovmf_vars_template" ]]; then
+ovmf_code="/usr/share/OVMF/OVMF_CODE.fd"
+ovmf_vars_template="/usr/share/OVMF/OVMF_VARS.fd"
+if [[ ! -f "$ovmf_code" || ! -f "$ovmf_vars_template" ]]; then
+    ovmf_code="/usr/share/OVMF/OVMF_CODE_4M.fd"
+    ovmf_vars_template="/usr/share/OVMF/OVMF_VARS_4M.fd"
+fi
+if [[ ! -f "$ovmf_code" || ! -f "$ovmf_vars_template" ]]; then
     printf '%s\n' 'ERROR: OVMF firmware files are missing; UEFI boot cannot be validated.' >&2
     exit 1
 fi
