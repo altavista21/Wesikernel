@@ -42,22 +42,42 @@ pub struct RtcDateTime {
 
 #[inline]
 unsafe fn read_register(register: u8) -> u8 {
-    // SAFETY: Accesses the architecturally defined CMOS index/data ports.
+    let previous_index: u8;
+    // SAFETY: Read the current selector so the NMI-enable bit can be preserved.
+    unsafe {
+        asm!(
+            "in al, dx",
+            in("dx") CMOS_INDEX,
+            out("al") previous_index,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    let selected = (previous_index & 0x80) | (register & 0x7f);
+    // SAFETY: Selects the requested CMOS register without changing NMI state.
     unsafe {
         asm!(
             "out dx, al",
             in("dx") CMOS_INDEX,
-            in("al") register | 0x80,
+            in("al") selected,
             options(nomem, nostack, preserves_flags)
         );
     }
     let value: u8;
-    // SAFETY: Reads the CMOS data port selected immediately above.
+    // SAFETY: Reads the selected CMOS data register.
     unsafe {
         asm!(
             "in al, dx",
             in("dx") CMOS_DATA,
             out("al") value,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    // SAFETY: Restore the prior CMOS selector and its NMI-enable state.
+    unsafe {
+        asm!(
+            "out dx, al",
+            in("dx") CMOS_INDEX,
+            in("al") previous_index,
             options(nomem, nostack, preserves_flags)
         );
     }
