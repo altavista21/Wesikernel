@@ -358,13 +358,16 @@ pub fn format_fat32(
 /// Creates the GPT layout and formats the EFI and system partitions as FAT32.
 pub fn prepare_disk(device_id: usize) -> Result<PartitionPlan, InstallError> {
     let layout = plan(device_id)?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] writing GPT");
     write_gpt(device_id, layout)?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] GPT written");
     format_fat32(
         device_id,
         layout.efi_start,
         layout.efi_sectors,
         b"SAWIT_EFI  ",
     )?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] EFI FAT32 formatted");
     format_fat32(
         device_id,
         layout.system_start,
@@ -376,6 +379,7 @@ pub fn prepare_disk(device_id: usize) -> Result<PartitionPlan, InstallError> {
 
 /// Performs a permanent installation after the UI supplies the exact confirmation phrase.
 pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPlan, InstallError> {
+    let _ = crate::serial::write_line("[INSTALL DEBUG] install_disk entered");
     if confirmation != b"INSTALL SAWITOS" {
         return Err(InstallError::InvalidConfirmation);
     }
@@ -390,6 +394,7 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
     let bios_sys = crate::limine_boot::module(b"sawitos-limine-bios-sys")
         .ok_or(InstallError::MissingBootAsset)?;
 
+    let _ = crate::serial::write_line("[INSTALL DEBUG] boot assets resolved");
     let boot_file = crate::limine_boot::executable_file().ok_or(InstallError::MissingBootAsset)?;
     if boot_file.gpt_disk_uuid != [0; 16] {
         if let Ok(current_disk) = crate::gpt::read(device_id) {
@@ -408,7 +413,9 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
         }
     }
 
+    let _ = crate::serial::write_line("[INSTALL DEBUG] boot target checks passed");
     let layout = plan(device_id)?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] disk plan computed");
     let bios_capacity = layout.bios_sectors as usize * SECTOR_SIZE;
     if bios_stage1.size != 440
         || bios_stage2.size > bios_capacity
@@ -431,6 +438,7 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
         layout.system_sectors,
         b"SAWITOS    ",
     )?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] system FAT32 formatted");
 
     crate::fat32::mount(
         device_id,
@@ -439,6 +447,7 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
         &INSTALL_EFI_VOLUME,
     )
     .map_err(|_| InstallError::FileSystem)?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] EFI volume mounted");
     crate::fat32::mount(
         device_id,
         layout.system_start,
@@ -446,6 +455,7 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
         &INSTALL_SYSTEM_VOLUME,
     )
     .map_err(|_| InstallError::FileSystem)?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] system volume mounted");
 
     for directory in [
         b"/installer-efi/boot".as_slice(),
@@ -459,8 +469,11 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
     let efi_bytes = unsafe { core::slice::from_raw_parts(efi_loader.address, efi_loader.size) };
     let bios_sys_bytes = unsafe { core::slice::from_raw_parts(bios_sys.address, bios_sys.size) };
 
+    let _ = crate::serial::write_line("[INSTALL DEBUG] copying kernel");
     write_vfs_file(b"/installer-efi/boot/wesikernel", kernel_bytes)?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] kernel copied");
     write_vfs_file(b"/installer-efi/EFI/BOOT/BOOTX64.EFI", efi_bytes)?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] EFI loader copied");
     write_vfs_file(
         b"/installer-efi/EFI/BOOT/limine.conf",
         INSTALLED_LIMINE_CONFIG,
@@ -469,13 +482,16 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
     write_vfs_file(b"/installer-efi/limine-bios.sys", bios_sys_bytes)?;
 
     let stage2 = unsafe { core::slice::from_raw_parts(bios_stage2.address, bios_stage2.size) };
+    let _ = crate::serial::write_line("[INSTALL DEBUG] writing BIOS stage2");
     write_partition_bytes(device_id, layout.bios_start, layout.bios_sectors, stage2)?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] BIOS stage2 written");
 
     let mut mbr = [0u8; SECTOR_SIZE];
     block::read(device_id, 0, 1, &mut mbr)?;
     let stage1 = unsafe { core::slice::from_raw_parts(bios_stage1.address, bios_stage1.size) };
     mbr[..440].copy_from_slice(stage1);
     block::write(device_id, 0, 1, &mbr)?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] BIOS stage1 written");
 
     let mut verify = [0u8; SECTOR_SIZE];
     block::read(device_id, 0, 1, &mut verify)?;
@@ -538,7 +554,9 @@ fn write_vfs_file(path: &[u8], bytes: &[u8]) -> Result<(), InstallError> {
 
 /// Destructive integration test intended only for an explicitly attached disposable QEMU disk.
 pub fn qemu_self_test(device_id: usize) -> Result<PartitionPlan, InstallError> {
+    let _ = crate::serial::write_line("[INSTALL DEBUG] qemu_self_test entered");
     let layout = install_disk(device_id, b"INSTALL SAWITOS")?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] install_disk returned");
     let gpt = crate::gpt::read(device_id).map_err(|_| InstallError::VerificationFailed)?;
     if gpt.partitions[0].type_guid != BIOS_BOOT_GUID
         || gpt.partitions[1].type_guid != EFI_SYSTEM_GUID
