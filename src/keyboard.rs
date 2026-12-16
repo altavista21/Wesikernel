@@ -14,6 +14,7 @@ const AUXILIARY_DATA: u8 = 1 << 5;
 const QUEUE_CAPACITY: usize = 256;
 const SHIFT: AtomicBool = AtomicBool::new(false);
 const CAPS_LOCK: AtomicBool = AtomicBool::new(false);
+const ALT: AtomicBool = AtomicBool::new(false);
 static QUEUE: [AtomicU8; QUEUE_CAPACITY] = [const { AtomicU8::new(0) }; QUEUE_CAPACITY];
 static QUEUE_HEAD: AtomicUsize = AtomicUsize::new(0);
 static QUEUE_TAIL: AtomicUsize = AtomicUsize::new(0);
@@ -116,12 +117,28 @@ pub fn receive_byte() -> Option<u8> {
             let key = scan & 0x7f;
             if key == 0x2a || key == 0x36 {
                 SHIFT.store(false, Ordering::Release);
+            } else if key == 0x38 {
+                ALT.store(false, Ordering::Release);
             }
             continue;
         }
         if scan == 0x2a || scan == 0x36 {
             SHIFT.store(true, Ordering::Release);
             continue;
+        }
+        if scan == 0x38 {
+            ALT.store(true, Ordering::Release);
+            continue;
+        }
+        if ALT.load(Ordering::Acquire) {
+            if scan == 0x0f {
+                crate::display::cycle_window_focus();
+                continue;
+            }
+            if scan == 0x3e {
+                crate::display::close_active_window();
+                continue;
+            }
         }
         if scan == 0x3a {
             CAPS_LOCK.fetch_xor(true, Ordering::AcqRel);
