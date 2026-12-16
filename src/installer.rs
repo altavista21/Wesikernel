@@ -21,16 +21,13 @@ static INSTALL_SYSTEM_VOLUME: crate::fat32::Fat32Volume = crate::fat32::Fat32Vol
 const INSTALLED_LIMINE_CONFIG: &[u8] = b"# SawitOS installed boot configuration\ntimeout: 0\nserial: yes\n\n/SawitOS\n    protocol: limine\n    path: boot():/boot/wesikernel\n";
 
 const BIOS_BOOT_GUID: [u8; 16] = [
-    0x48, 0x61, 0x68, 0x21, 0x49, 0x64, 0x6f, 0x6e,
-    0x74, 0x4e, 0x65, 0x65, 0x64, 0x45, 0x46, 0x49,
+    0x48, 0x61, 0x68, 0x21, 0x49, 0x64, 0x6f, 0x6e, 0x74, 0x4e, 0x65, 0x65, 0x64, 0x45, 0x46, 0x49,
 ];
 const EFI_SYSTEM_GUID: [u8; 16] = [
-    0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11,
-    0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b,
+    0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b,
 ];
 const BASIC_DATA_GUID: [u8; 16] = [
-    0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44,
-    0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7,
+    0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7,
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -173,7 +170,10 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
     mbr[451..454].copy_from_slice(&[0xff, 0xff, 0xff]);
     mbr[454..458].copy_from_slice(&1u32.to_le_bytes());
     mbr[458..462].copy_from_slice(
-        &(layout.sector_count.saturating_sub(1).min(u64::from(u32::MAX)) as u32)
+        &(layout
+            .sector_count
+            .saturating_sub(1)
+            .min(u64::from(u32::MAX)) as u32)
             .to_le_bytes(),
     );
     mbr[510..512].copy_from_slice(&[0x55, 0xaa]);
@@ -247,7 +247,11 @@ pub fn format_fat32(
     let mut cluster_count = 0u32;
     for _ in 0..16 {
         let overhead = FAT_RESERVED_SECTORS
-            .checked_add(FAT_COUNT.checked_mul(fat_sectors).ok_or(InstallError::Fat32Geometry)?)
+            .checked_add(
+                FAT_COUNT
+                    .checked_mul(fat_sectors)
+                    .ok_or(InstallError::Fat32Geometry)?,
+            )
             .ok_or(InstallError::Fat32Geometry)?;
         if overhead >= total_sectors {
             return Err(InstallError::Fat32Geometry);
@@ -334,8 +338,11 @@ pub fn format_fat32(
     let mut verify = [0u8; SECTOR_SIZE];
     block::read(device_id, partition_start, 1, &mut verify)?;
     if verify[510..512] != [0x55, 0xaa]
-        || u32::from_le_bytes(verify[36..40].try_into().map_err(|_| InstallError::VerificationFailed)?)
-            != fat_sectors
+        || u32::from_le_bytes(
+            verify[36..40]
+                .try_into()
+                .map_err(|_| InstallError::VerificationFailed)?,
+        ) != fat_sectors
     {
         return Err(InstallError::VerificationFailed);
     }
@@ -352,7 +359,12 @@ pub fn format_fat32(
 pub fn prepare_disk(device_id: usize) -> Result<PartitionPlan, InstallError> {
     let layout = plan(device_id)?;
     write_gpt(device_id, layout)?;
-    format_fat32(device_id, layout.efi_start, layout.efi_sectors, b"SAWIT_EFI  ")?;
+    format_fat32(
+        device_id,
+        layout.efi_start,
+        layout.efi_sectors,
+        b"SAWIT_EFI  ",
+    )?;
     format_fat32(
         device_id,
         layout.system_start,
@@ -363,10 +375,7 @@ pub fn prepare_disk(device_id: usize) -> Result<PartitionPlan, InstallError> {
 }
 
 /// Performs a permanent installation after the UI supplies the exact confirmation phrase.
-pub fn install_disk(
-    device_id: usize,
-    confirmation: &[u8],
-) -> Result<PartitionPlan, InstallError> {
+pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPlan, InstallError> {
     if confirmation != b"INSTALL SAWITOS" {
         return Err(InstallError::InvalidConfirmation);
     }
@@ -376,8 +385,8 @@ pub fn install_disk(
         .ok_or(InstallError::MissingBootAsset)?;
     let bios_stage2 = crate::limine_boot::module(b"sawitos-limine-bios-stage2")
         .ok_or(InstallError::MissingBootAsset)?;
-    let efi_loader = crate::limine_boot::module(b"sawitos-bootx64-efi")
-        .ok_or(InstallError::MissingBootAsset)?;
+    let efi_loader =
+        crate::limine_boot::module(b"sawitos-bootx64-efi").ok_or(InstallError::MissingBootAsset)?;
     let bios_sys = crate::limine_boot::module(b"sawitos-limine-bios-sys")
         .ok_or(InstallError::MissingBootAsset)?;
 
@@ -449,7 +458,10 @@ pub fn install_disk(
     write_vfs_file(b"/installer-efi/boot/wesikernel", kernel_bytes)?;
     write_vfs_file(b"/installer-root/boot/wesikernel", kernel_bytes)?;
     write_vfs_file(b"/installer-efi/EFI/BOOT/BOOTX64.EFI", efi_bytes)?;
-    write_vfs_file(b"/installer-efi/EFI/BOOT/limine.conf", INSTALLED_LIMINE_CONFIG)?;
+    write_vfs_file(
+        b"/installer-efi/EFI/BOOT/limine.conf",
+        INSTALLED_LIMINE_CONFIG,
+    )?;
     write_vfs_file(b"/installer-efi/limine.conf", INSTALLED_LIMINE_CONFIG)?;
     write_vfs_file(b"/installer-efi/limine-bios.sys", bios_sys_bytes)?;
     write_vfs_file(b"/installer-efi/boot/limine-bios.sys", bios_sys_bytes)?;
