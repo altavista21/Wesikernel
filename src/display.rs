@@ -1713,24 +1713,40 @@ fn draw_window() {
             let value_x = x + window_width.saturating_sub(94);
             draw_text(value_x, row_y + 9, value, 0x003b6572);
         }
-        draw_text(x + 14, y + 188, "LAYAR:", 0x00556870);
-        draw_number(x + 62, y + 188, width);
-        draw_text(x + 82, y + 188, "X", 0x00556870);
-        draw_number(x + 96, y + 188, height);
-        draw_text(x + 14, y + 202, "AUDIO:", 0x00556870);
+        draw_text(x + 14, y + 188, "FB", 0x00556870);
+        draw_number(x + 35, y + 188, width);
+        draw_text(x + 56, y + 188, "X", 0x00556870);
+        draw_number(x + 70, y + 188, height);
+        draw_text(x + 104, y + 188, "JAM", 0x00556870);
+        if let Ok(time) = crate::rtc::read_datetime() {
+            draw_number(x + 132, y + 188, u64::from(time.hour));
+            draw_text(x + 146, y + 188, ":", 0x00556870);
+            draw_number(x + 153, y + 188, u64::from(time.minute));
+        } else {
+            draw_text(x + 132, y + 188, "RTC N/A", 0x00556870);
+        }
+        draw_text(x + 14, y + 202, "AUD", 0x00556870);
         draw_text(
-            x + 62,
+            x + 42,
             y + 202,
-            if crate::ac97::info().is_some() { "SIAP" } else { "TIDAK TERDETEKSI" },
+            if crate::ac97::info().is_some() { "OK" } else { "N/A" },
             0x00556870,
         );
-        draw_text(x + 190, y + 202, "LAN:", 0x00556870);
+        draw_text(x + 72, y + 202, "LAN", 0x00556870);
         draw_text(
-            x + 218,
+            x + 100,
             y + 202,
-            if crate::ne2000::mac_address().is_some() { "TERDETEKSI" } else { "TIDAK TERDETEKSI" },
+            if crate::ne2000::mac_address().is_some() { "OK" } else { "N/A" },
             0x00556870,
         );
+        draw_text(x + 132, y + 202, "DISK", 0x00556870);
+        let mut disk_count = 0u64;
+        for device_id in 0..crate::block::MAX_BLOCK_DEVICES {
+            if crate::block::info(device_id).is_ok() {
+                disk_count += 1;
+            }
+        }
+        draw_number(x + 167, y + 202, disk_count);
         return;
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 10 {
