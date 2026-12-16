@@ -132,7 +132,10 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
         return Err(GptError::OutOfRange);
     }
 
-    const SECTORS_PER_READ: usize = 8;
+    // Keep the read workspace to one sector. The GPT result itself is a
+    // fixed 128-entry table, so large temporary buffers needlessly amplify
+    // stack pressure on the kernel's boot/test stack.
+    const SECTORS_PER_READ: usize = 1;
     const READ_BYTES: usize = SECTORS_PER_READ * SECTOR_SIZE;
     let mut partitions = [Partition::EMPTY; MAX_PARTITIONS];
     let mut crc = Crc32::new();
