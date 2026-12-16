@@ -12,6 +12,7 @@ fn main() {
 
     println!("cargo:rerun-if-changed={}", source.display());
     println!("cargo:rerun-if-changed={}", linker.display());
+    println!("cargo:rerun-if-changed={}", manifest.join("assets/cacert.pem").display());
 
     let status = Command::new(&rustc)
         .current_dir(&manifest)
