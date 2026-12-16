@@ -944,10 +944,9 @@ pub fn file_manager_key(byte: u8) -> bool {
             1 | 2 => {
                 let mut source = [0_u8; 256];
                 match file_manager_selected_path(&mut source) {
-                    Some(source_len) => crate::vfs::rename(
-                        &source[..source_len],
-                        &destination[..destination_len],
-                    ),
+                    Some(source_len) => {
+                        crate::vfs::rename(&source[..source_len], &destination[..destination_len])
+                    }
                     None => Err(crate::vfs::VfsError::NotFound),
                 }
             }
