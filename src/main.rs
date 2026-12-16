@@ -1317,8 +1317,9 @@ pub extern "C" fn _start() -> ! {
                                                             let _ = serial::write_line(
                                                                 "[DEBUG] installer disk GPT probe starting",
                                                             );
-                                                            let target_gpt =
-                                                                gpt::read(device_info.block_device_id);
+                                                            let target_gpt = gpt::read(
+                                                                device_info.block_device_id,
+                                                            );
                                                             let _ = serial::write_line(
                                                                 "[DEBUG] installer disk GPT probe completed",
                                                             );
