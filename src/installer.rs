@@ -16,6 +16,9 @@ const ALIGNMENT_SECTORS: u64 = 2_048;
 const FAT_RESERVED_SECTORS: u32 = 32;
 const FAT_COUNT: u32 = 2;
 const FAT_SECTORS_PER_WRITE: u32 = 8;
+static INSTALL_EFI_VOLUME: crate::fat32::Fat32Volume = crate::fat32::Fat32Volume::new();
+static INSTALL_SYSTEM_VOLUME: crate::fat32::Fat32Volume = crate::fat32::Fat32Volume::new();
+const INSTALLED_LIMINE_CONFIG: &[u8] = b"# SawitOS installed boot configuration\\ntimeout: 0\\nserial: yes\\n\\n/SawitOS\\n    protocol: limine\\n    path: boot():/boot/wesikernel\\n";
 
 const BIOS_BOOT_GUID: [u8; 16] = [
     0x48, 0x61, 0x68, 0x21, 0x49, 0x64, 0x6f, 0x6e,
@@ -41,6 +44,11 @@ pub enum InstallError {
     Fat32Geometry,
     Fat32WriteFailed,
     VerificationFailed,
+    InvalidConfirmation,
+    MissingBootAsset,
+    FileSystem,
+    BootloaderWrite,
+    FileCopy,
 }
 
 impl From<block::BlockError> for InstallError {
@@ -351,6 +359,150 @@ pub fn prepare_disk(device_id: usize) -> Result<PartitionPlan, InstallError> {
         b"SAWITOS    ",
     )?;
     Ok(layout)
+}
+
+/// Performs a permanent installation after the UI supplies the exact confirmation phrase.
+pub fn install_disk(
+    device_id: usize,
+    confirmation: &[u8],
+) -> Result<PartitionPlan, InstallError> {
+    if confirmation != b"INSTALL SAWITOS" {
+        return Err(InstallError::InvalidConfirmation);
+    }
+
+    let kernel = crate::limine_boot::executable_file().ok_or(InstallError::MissingBootAsset)?;
+    let bios_stage1 = crate::limine_boot::module(b"sawitos-limine-bios-stage1")
+        .ok_or(InstallError::MissingBootAsset)?;
+    let bios_stage2 = crate::limine_boot::module(b"sawitos-limine-bios-stage2")
+        .ok_or(InstallError::MissingBootAsset)?;
+    let efi_loader = crate::limine_boot::module(b"sawitos-bootx64-efi")
+        .ok_or(InstallError::MissingBootAsset)?;
+    let bios_sys = crate::limine_boot::module(b"sawitos-limine-bios-sys")
+        .ok_or(InstallError::MissingBootAsset)?;
+
+    let layout = plan(device_id)?;
+    let bios_capacity = layout.bios_sectors as usize * SECTOR_SIZE;
+    if bios_stage1.size != 440
+        || bios_stage2.size > bios_capacity
+        || kernel.size > 64 * 1024 * 1024
+        || efi_loader.size > layout.efi_sectors as usize * SECTOR_SIZE
+    {
+        return Err(InstallError::MissingBootAsset);
+    }
+
+    write_gpt(device_id, layout)?;
+    format_fat32(device_id, layout.efi_start, layout.efi_sectors, b"SAWIT_EFI  ")?;
+    format_fat32(
+        device_id,
+        layout.system_start,
+        layout.system_sectors,
+        b"SAWITOS    ",
+    )?;
+
+    crate::fat32::mount(
+        device_id,
+        layout.efi_start,
+        b"/installer-efi",
+        &INSTALL_EFI_VOLUME,
+    )
+    .map_err(|_| InstallError::FileSystem)?;
+    crate::fat32::mount(
+        device_id,
+        layout.system_start,
+        b"/installer-root",
+        &INSTALL_SYSTEM_VOLUME,
+    )
+    .map_err(|_| InstallError::FileSystem)?;
+
+    for directory in [
+        b"/installer-efi/boot".as_slice(),
+        b"/installer-efi/EFI".as_slice(),
+        b"/installer-efi/EFI/BOOT".as_slice(),
+        b"/installer-root/boot".as_slice(),
+    ] {
+        crate::vfs::create_dir(directory).map_err(|_| InstallError::FileSystem)?;
+    }
+
+    let kernel_bytes = unsafe { core::slice::from_raw_parts(kernel.address, kernel.size) };
+    let efi_bytes = unsafe { core::slice::from_raw_parts(efi_loader.address, efi_loader.size) };
+    let bios_sys_bytes = unsafe { core::slice::from_raw_parts(bios_sys.address, bios_sys.size) };
+
+    write_vfs_file(b"/installer-efi/boot/wesikernel", kernel_bytes)?;
+    write_vfs_file(b"/installer-root/boot/wesikernel", kernel_bytes)?;
+    write_vfs_file(b"/installer-efi/EFI/BOOT/BOOTX64.EFI", efi_bytes)?;
+    write_vfs_file(b"/installer-efi/EFI/BOOT/limine.conf", INSTALLED_LIMINE_CONFIG)?;
+    write_vfs_file(b"/installer-efi/limine.conf", INSTALLED_LIMINE_CONFIG)?;
+    write_vfs_file(b"/installer-efi/limine-bios.sys", bios_sys_bytes)?;
+    write_vfs_file(b"/installer-efi/boot/limine-bios.sys", bios_sys_bytes)?;
+    write_vfs_file(b"/installer-root/limine.conf", INSTALLED_LIMINE_CONFIG)?;
+    write_vfs_file(b"/installer-root/limine-bios.sys", bios_sys_bytes)?;
+
+    let stage2 = unsafe { core::slice::from_raw_parts(bios_stage2.address, bios_stage2.size) };
+    write_partition_bytes(device_id, layout.bios_start, layout.bios_sectors, stage2)?;
+
+    let mut mbr = [0u8; SECTOR_SIZE];
+    block::read(device_id, 0, 1, &mut mbr)?;
+    let stage1 = unsafe { core::slice::from_raw_parts(bios_stage1.address, bios_stage1.size) };
+    mbr[..440].copy_from_slice(stage1);
+    block::write(device_id, 0, 1, &mbr)?;
+
+    let mut verify = [0u8; SECTOR_SIZE];
+    block::read(device_id, 0, 1, &mut verify)?;
+    if verify[..440] != stage1[..] || verify[510..512] != [0x55, 0xaa] {
+        return Err(InstallError::VerificationFailed);
+    }
+    Ok(layout)
+}
+
+fn write_partition_bytes(
+    device_id: usize,
+    partition_start: u64,
+    partition_sectors: u64,
+    bytes: &[u8],
+) -> Result<(), InstallError> {
+    if bytes.len() as u64 > partition_sectors * SECTOR_SIZE as u64 {
+        return Err(InstallError::BootloaderWrite);
+    }
+    let mut buffer = [0u8; SECTOR_SIZE * FAT_SECTORS_PER_WRITE as usize];
+    let mut offset = 0usize;
+    while offset < bytes.len() {
+        buffer.fill(0);
+        let count = (bytes.len() - offset).min(buffer.len());
+        buffer[..count].copy_from_slice(&bytes[offset..offset + count]);
+        let sectors = count.div_ceil(SECTOR_SIZE) as u32;
+        block::write(
+            device_id,
+            partition_start + (offset / SECTOR_SIZE) as u64,
+            sectors,
+            &buffer[..sectors as usize * SECTOR_SIZE],
+        )
+        .map_err(|_| InstallError::BootloaderWrite)?;
+        offset += count;
+    }
+    Ok(())
+}
+
+fn write_vfs_file(path: &[u8], bytes: &[u8]) -> Result<(), InstallError> {
+    let flags = crate::vfs::OpenFlags {
+        read: false,
+        write: true,
+        create: true,
+        truncate: true,
+        append: false,
+    };
+    let mut file = crate::vfs::open(path, flags).map_err(|_| InstallError::FileCopy)?;
+    let mut offset = 0u64;
+    for chunk in bytes.chunks(2048) {
+        let written = file
+            .write(offset, chunk)
+            .map_err(|_| InstallError::FileCopy)?;
+        if written != chunk.len() {
+            let _ = file.close();
+            return Err(InstallError::FileCopy);
+        }
+        offset += written as u64;
+    }
+    file.close().map_err(|_| InstallError::FileCopy)
 }
 
 /// Destructive integration test intended only for an explicitly attached disposable QEMU disk.
