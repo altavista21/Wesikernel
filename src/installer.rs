@@ -137,33 +137,8 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
         return Err(InstallError::InvalidLayout);
     }
 
-    let mut entries = [0u8; GPT_ENTRY_BYTES];
-    write_partition_entry(
-        &mut entries[0..GPT_ENTRY_SIZE],
-        BIOS_BOOT_GUID,
-        make_guid(device_id as u64, layout.bios_start),
-        layout.bios_start,
-        layout.bios_start + layout.bios_sectors - 1,
-        "SAWIT BIOS",
-    );
-    write_partition_entry(
-        &mut entries[GPT_ENTRY_SIZE..GPT_ENTRY_SIZE * 2],
-        EFI_SYSTEM_GUID,
-        make_guid(device_id as u64, layout.efi_start),
-        layout.efi_start,
-        layout.efi_start + layout.efi_sectors - 1,
-        "SAWIT EFI",
-    );
-    write_partition_entry(
-        &mut entries[GPT_ENTRY_SIZE * 2..GPT_ENTRY_SIZE * 3],
-        BASIC_DATA_GUID,
-        make_guid(device_id as u64, layout.system_start),
-        layout.system_start,
-        layout.system_start + layout.system_sectors - 1,
-        "SAWITOS",
-    );
-    let entries_crc = crc32(&entries);
-    let _ = crate::serial::write_line("[GPT DEBUG] entries and CRC ready");
+    let entries_crc = gpt_entries_crc(device_id, layout);
+    let _ = crate::serial::write_line("[GPT DEBUG] entries CRC ready");
 
     let mut mbr = [0u8; SECTOR_SIZE];
     mbr[446] = 0;
@@ -184,11 +159,11 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
     let _ = crate::serial::write_line("[GPT DEBUG] protective MBR written");
 
     let _ = crate::serial::write_line("[GPT DEBUG] writing primary entries");
-    write_gpt_entries(device_id, 2, &entries)?;
+    write_gpt_entries(device_id, 2, layout)?;
     let _ = crate::serial::write_line("[GPT DEBUG] primary entries written");
     let backup_entries_lba = layout.last_lba - GPT_ENTRY_SECTORS;
     let _ = crate::serial::write_line("[GPT DEBUG] writing backup entries");
-    write_gpt_entries(device_id, backup_entries_lba, &entries)?;
+    write_gpt_entries(device_id, backup_entries_lba, layout)?;
     let _ = crate::serial::write_line("[GPT DEBUG] backup entries written");
 
     let disk_guid = make_guid(device_id as u64, layout.sector_count);
@@ -797,24 +772,71 @@ fn write_partition_entry(
     }
 }
 
+fn fill_gpt_entry_chunk(
+    device_id: usize,
+    layout: PartitionPlan,
+    chunk_index: usize,
+    chunk: &mut [u8; SECTOR_SIZE * 8],
+) {
+    chunk.fill(0);
+    if chunk_index != 0 {
+        return;
+    }
+    write_partition_entry(
+        &mut chunk[0..GPT_ENTRY_SIZE],
+        BIOS_BOOT_GUID,
+        make_guid(device_id as u64, layout.bios_start),
+        layout.bios_start,
+        layout.bios_start + layout.bios_sectors - 1,
+        "SAWIT BIOS",
+    );
+    write_partition_entry(
+        &mut chunk[GPT_ENTRY_SIZE..GPT_ENTRY_SIZE * 2],
+        EFI_SYSTEM_GUID,
+        make_guid(device_id as u64, layout.efi_start),
+        layout.efi_start,
+        layout.efi_start + layout.efi_sectors - 1,
+        "SAWIT EFI",
+    );
+    write_partition_entry(
+        &mut chunk[GPT_ENTRY_SIZE * 2..GPT_ENTRY_SIZE * 3],
+        BASIC_DATA_GUID,
+        make_guid(device_id as u64, layout.system_start),
+        layout.system_start,
+        layout.system_start + layout.system_sectors - 1,
+        "SAWITOS",
+    );
+}
+
+fn gpt_entries_crc(device_id: usize, layout: PartitionPlan) -> u32 {
+    let mut crc = !0u32;
+    let mut chunk = [0u8; SECTOR_SIZE * 8];
+    for chunk_index in 0..(GPT_ENTRY_SECTORS as usize / 8) {
+        fill_gpt_entry_chunk(device_id, layout, chunk_index, &mut chunk);
+        for byte in &chunk {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb8_8320 & (0u32.wrapping_sub(crc & 1)));
+            }
+        }
+    }
+    !crc
+}
+
 fn write_gpt_entries(
     device_id: usize,
     start_lba: u64,
-    entries: &[u8; GPT_ENTRY_BYTES],
+    layout: PartitionPlan,
 ) -> Result<(), InstallError> {
-    // AHCI currently uses one 4 KiB DMA data page per command.
-    // Write the GPT entry array in aligned 8-sector batches to avoid
-    // issuing 32 separate commands for each 16 KiB GPT copy.
     const GPT_WRITE_SECTORS: usize = 8;
-    for index in (0..GPT_ENTRY_SECTORS as usize).step_by(GPT_WRITE_SECTORS) {
-        let count = (GPT_ENTRY_SECTORS as usize - index).min(GPT_WRITE_SECTORS);
-        let start = index * SECTOR_SIZE;
-        let end = start + count * SECTOR_SIZE;
+    let mut chunk = [0u8; SECTOR_SIZE * GPT_WRITE_SECTORS];
+    for chunk_index in 0..(GPT_ENTRY_SECTORS as usize / GPT_WRITE_SECTORS) {
+        fill_gpt_entry_chunk(device_id, layout, chunk_index, &mut chunk);
         block::write(
             device_id,
-            start_lba + index as u64,
-            count as u32,
-            &entries[start..end],
+            start_lba + (chunk_index * GPT_WRITE_SECTORS) as u64,
+            GPT_WRITE_SECTORS as u32,
+            &chunk,
         )?;
     }
     Ok(())
