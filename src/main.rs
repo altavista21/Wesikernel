@@ -21,6 +21,7 @@ pub mod gdt;
 pub mod gpt;
 mod hhdm;
 pub mod http;
+pub mod installer;
 pub mod idt;
 mod ioapic;
 pub mod ipc;
@@ -1219,6 +1220,25 @@ pub extern "C" fn _start() -> ! {
                                                             device_info.serial
                                                         );
                                                         initialized_sata_devices += 1;
+                                                        if device_info.serial == *b"WESIKERNEL-INSTALL  " {
+                                                            match installer::qemu_self_test(device_info.block_device_id) {
+                                                                Ok(layout) => {
+                                                                    let _ = writeln!(
+                                                                        serial::SerialWriter,
+                                                                        "[OK] SawitOS installer QEMU test: GPT primary/backup, protective MBR, BIOS/EFI/system partitions, FAT32 format and readback; EFI LBA {}, system LBA {}",
+                                                                        layout.efi_start,
+                                                                        layout.system_start
+                                                                    );
+                                                                }
+                                                                Err(error) => {
+                                                                    let _ = writeln!(
+                                                                        serial::SerialWriter,
+                                                                        "ERROR: SawitOS installer QEMU test failed: {:?}",
+                                                                        error
+                                                                    );
+                                                                }
+                                                            }
+                                                        }
                                                         let _ = writeln!(
                                                             serial::SerialWriter,
                                                             "[OK] AHCI block device registered: id {}, {} sectors",
