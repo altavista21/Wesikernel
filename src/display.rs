@@ -92,8 +92,7 @@ static OFFICE_DOCUMENT: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
 static OFFICE_DOCUMENT_LEN: AtomicU64 = AtomicU64::new(0);
 static OFFICE_DOCUMENT_FOCUS: AtomicU64 = AtomicU64::new(0);
 static OFFICE_STATUS: AtomicU64 = AtomicU64::new(0);
-static OFFICE_SHEET: [[AtomicU8; 48]; 72] =
-    [const { [const { AtomicU8::new(0) }; 48] }; 72];
+static OFFICE_SHEET: [[AtomicU8; 48]; 72] = [const { [const { AtomicU8::new(0) }; 48] }; 72];
 static OFFICE_SHEET_ROW: AtomicU64 = AtomicU64::new(0);
 static OFFICE_SHEET_COLUMN: AtomicU64 = AtomicU64::new(0);
 static OFFICE_SHEET_CELL_LEN: AtomicU64 = AtomicU64::new(0);
@@ -948,7 +947,6 @@ fn submit_kidang_address() -> bool {
     true
 }
 
-
 fn load_office_file(
     path: &[u8],
     output: &mut [u8],
@@ -1073,7 +1071,12 @@ fn save_office_file(path: &[u8], bytes: &[u8]) -> Result<(), crate::vfs::VfsErro
 }
 
 fn draw_document_editor(x: u64, y: u64, width: u64, height: u64) {
-    draw_text(x + 14, y + 42, "DOKUMEN TEKS | KETIK UNTUK MENULIS", 0x001a303d);
+    draw_text(
+        x + 14,
+        y + 42,
+        "DOKUMEN TEKS | KETIK UNTUK MENULIS",
+        0x001a303d,
+    );
     fill_rect(x + 12, y + 56, width - 24, 1, 0x00c8d2d5);
     fill_rect(x + 12, y + 62, 54, 22, 0x003b6572);
     draw_text(x + 23, y + 70, "SIMPAN", 0x00ffffff);
@@ -1108,7 +1111,12 @@ fn draw_document_editor(x: u64, y: u64, width: u64, height: u64) {
 }
 
 fn draw_spreadsheet(x: u64, y: u64, width: u64, height: u64) {
-    draw_text(x + 14, y + 42, "SPREADSHEET CSV | KLIK SEL, KETIK, TAB PINDAH", 0x001a303d);
+    draw_text(
+        x + 14,
+        y + 42,
+        "SPREADSHEET CSV | KLIK SEL, KETIK, TAB PINDAH",
+        0x001a303d,
+    );
     fill_rect(x + 12, y + 56, 54, 22, 0x003b6572);
     draw_text(x + 23, y + 64, "SIMPAN", 0x00ffffff);
     let cell_width = ((width - 28) / 6).max(1);
