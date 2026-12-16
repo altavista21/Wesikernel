@@ -1229,9 +1229,6 @@ fn execute_ata_command(
         return Err(AhciError::ControllerNotReady);
     }
 
-    if port == 5 && command == 0x25 {
-        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 READ DMA EXT waiting for TFD idle");
-    }
     if let Err(error) = wait_register(window, port_base + 0x20, (1 << 7) | (1 << 3), 0) {
         if port == 5 && command == 0x25 {
             let _ = writeln!(
@@ -1295,9 +1292,6 @@ fn execute_ata_command(
     fence(Ordering::SeqCst);
 
     write_mmio_register(window, port_base + 0x38, 1)?;
-    if port == 5 && command == 0x25 {
-        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 READ DMA EXT issued");
-    }
     let mut completed = false;
     for _ in 0..AHCI_COMMAND_TIMEOUT {
         let interrupt_status = read_mmio_register(window, port_base + 0x10)?;
@@ -1344,9 +1338,6 @@ fn execute_ata_command(
     write_mmio_register(window, port_base + 0x10, u32::MAX)?;
     if transferred < byte_count as u32 {
         return Err(AhciError::DeviceError);
-    }
-    if port == 5 && command == 0x25 {
-        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 READ DMA EXT completed");
     }
     Ok(())
 }
@@ -1609,13 +1600,7 @@ fn transfer_block(
     if port_index >= MAX_AHCI_PORTS {
         return Err(crate::block::BlockError::InvalidDevice);
     }
-    if port_index == 5 {
-        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 block transfer waiting for lock");
-    }
     let _guard = acquire_io_lock(port_index);
-    if port_index == 5 {
-        let _ = crate::serial::write_line("[DEBUG] AHCI port 5 block transfer lock acquired");
-    }
     if !AHCI_IO_READY[port_index].load(Ordering::Acquire) {
         return Err(crate::block::BlockError::IoFailure);
     }
