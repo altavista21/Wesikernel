@@ -174,6 +174,56 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
         return Err(GptError::InvalidEntryCrc);
     }
 
+    let expected_backup_entries_lba = backup_lba
+        .checked_sub(sectors as u64)
+        .ok_or(GptError::OutOfRange)?;
+    if backup_lba != info.sector_count - 1
+        || expected_backup_entries_lba < last_usable_lba + 1
+    {
+        return Err(GptError::UnsupportedEntryGeometry);
+    }
+
+    let mut backup_header = [0_u8; SECTOR_SIZE];
+    block::read(device_id, backup_lba, 1, &mut backup_header)?;
+    if &backup_header[..8] != GPT_SIGNATURE
+        || le32(&backup_header, 8)? != le32(&header, 8)?
+        || le32(&backup_header, 12)? != 92
+        || le64(&backup_header, 24)? != backup_lba
+        || le64(&backup_header, 32)? != 1
+        || le64(&backup_header, 40)? != first_usable_lba
+        || le64(&backup_header, 48)? != last_usable_lba
+        || backup_header[56..72] != disk_guid
+        || le64(&backup_header, 72)? != expected_backup_entries_lba
+        || le32(&backup_header, 80)? as usize != entry_count
+        || le32(&backup_header, 84)? as usize != entry_size
+        || le32(&backup_header, 88)? != entries_crc
+    {
+        return Err(GptError::InvalidHeader);
+    }
+
+    let backup_header_crc = le32(&backup_header, 16)?;
+    let mut backup_crc_header = backup_header;
+    backup_crc_header[16..20].fill(0);
+    if crc32(&backup_crc_header[..92]) != backup_header_crc {
+        return Err(GptError::InvalidHeaderCrc);
+    }
+
+    let mut backup_entries_crc = Crc32::new();
+    for sector_index in 0..sectors {
+        block::read(
+            device_id,
+            expected_backup_entries_lba + sector_index as u64,
+            1,
+            &mut sector,
+        )?;
+        let start = sector_index * SECTOR_SIZE;
+        let valid = (entries_bytes - start).min(SECTOR_SIZE);
+        backup_entries_crc.update(&sector[..valid]);
+    }
+    if backup_entries_crc.finish() != entries_crc {
+        return Err(GptError::InvalidEntryCrc);
+    }
+
     Ok(PartitionTable {
         disk_guid,
         first_usable_lba,
