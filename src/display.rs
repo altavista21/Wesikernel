@@ -1737,7 +1737,9 @@ fn draw_window() {
             2 => "FILE TIDAK DITEMUKAN / GAGAL DIBUKA",
             3 => "FILE TERLALU BESAR (BATAS 1 MB)",
             4 => "FORMAT WAV TIDAK DIDUKUNG",
-            _ => "PEMERIKSA WAV, BUKAN PEMUTAR AUDIO",
+            5 => "DRIVER AUDIO / DMA BELUM SIAP",
+            6 => "PEMUTARAN AUDIO TIMEOUT",
+            _ => "PILIH FILE PCM WAV 48 KHZ",
         };
         draw_text(x + 14, y + 112, status, if MEDIA_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
         if MEDIA_STATUS.load(Ordering::Acquire) == 1 {
