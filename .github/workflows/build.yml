@@ -5,6 +5,7 @@ on:
     branches: [main, sawitos-bootstrap]
     paths:
       - "src/**"
+      - "assets/**"
       - "drivers/**"
       - "Cargo.toml"
       - "build.rs"
