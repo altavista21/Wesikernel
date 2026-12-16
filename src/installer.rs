@@ -419,7 +419,12 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
     }
 
     write_gpt(device_id, layout)?;
-    format_fat32(device_id, layout.efi_start, layout.efi_sectors, b"SAWIT_EFI  ")?;
+    format_fat32(
+        device_id,
+        layout.efi_start,
+        layout.efi_sectors,
+        b"SAWIT_EFI  ",
+    )?;
     format_fat32(
         device_id,
         layout.system_start,
