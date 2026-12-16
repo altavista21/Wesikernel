@@ -128,7 +128,7 @@ timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
     -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
     -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \
     -drive "file=$installer_disk,format=raw,if=none,id=wesikernel-installer" \
-    -device ide-hd,drive=wesikernel-installer,bus=ide.2,unit=0,serial="WESIKERNEL-INSTALL  " \
+    -device ide-hd,drive=wesikernel-installer,bus=ide.5,unit=0,serial="WESIKERNEL-INSTALL  " \
     -boot d \
     -display none \
     -serial "file:$serial_log" \
