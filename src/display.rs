@@ -84,6 +84,9 @@ static FILE_MANAGER_PAGE_OFFSET: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_SELECTED: [AtomicU8; 255] = [const { AtomicU8::new(0) }; 255];
 static FILE_MANAGER_SELECTED_LEN: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_DELETE_ARMED: AtomicU64 = AtomicU64::new(0);
+static FILE_MANAGER_EDIT_MODE: AtomicU64 = AtomicU64::new(0);
+static FILE_MANAGER_EDIT_LEN: AtomicU64 = AtomicU64::new(0);
+static FILE_MANAGER_EDIT_BUFFER: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static KIDANG_URL: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static KIDANG_URL_LEN: AtomicU64 = AtomicU64::new(0);
 static KIDANG_PAGE: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
@@ -431,7 +434,20 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     draw_text(x + 64, y + 42, path_text, 0x001a303d);
     fill_rect(x + 8, y + 54, window_width - 16, 1, 0x00c8d2d5);
     fill_rect(x + 8, y + 58, window_width - 16, 14, 0x00e2e9eb);
-    draw_text(x + 14, y + 62, "UP PREV NEXT +DIR +FILE DEL", 0x00223640);
+    draw_text(x + 14, y + 62, "UP PREV NEXT +DIR +FILE DEL RENAME MOVE", 0x00223640);
+    let edit_mode = FILE_MANAGER_EDIT_MODE.load(Ordering::Acquire);
+    if edit_mode != 0 {
+        let edit_len = (FILE_MANAGER_EDIT_LEN.load(Ordering::Acquire) as usize).min(256);
+        let mut edit = [0_u8; 256];
+        for (index, byte) in edit[..edit_len].iter_mut().enumerate() {
+            *byte = FILE_MANAGER_EDIT_BUFFER[index].load(Ordering::Relaxed);
+        }
+        fill_rect(x + 12, y + 82, window_width - 24, 24, 0x00dce5e8);
+        draw_text(x + 18, y + 91, if edit_mode == 1 { "NAMA BARU:" } else { "TUJUAN:" }, 0x001a303d);
+        if let Ok(value) = core::str::from_utf8(&edit[..edit_len]) {
+            draw_text(x + 100, y + 91, value, 0x001a303d);
+        }
+    }
 
     let mut index = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire) as usize;
     let mut row = 0_usize;
@@ -704,6 +720,20 @@ fn file_manager_click(
                 FILE_MANAGER_DELETE_ARMED.store(0, Ordering::Release);
             }
             draw_desktop();
+        } else if pointer_x < window_x + 310 {
+            if FILE_MANAGER_SELECTED_LEN.load(Ordering::Acquire) != 0 {
+                FILE_MANAGER_EDIT_BUFFER.iter().for_each(|byte| byte.store(0, Ordering::Relaxed));
+                FILE_MANAGER_EDIT_LEN.store(0, Ordering::Release);
+                FILE_MANAGER_EDIT_MODE.store(1, Ordering::Release);
+                draw_desktop();
+            }
+        } else if pointer_x < window_x + 370 {
+            if FILE_MANAGER_SELECTED_LEN.load(Ordering::Acquire) != 0 {
+                FILE_MANAGER_EDIT_BUFFER.iter().for_each(|byte| byte.store(0, Ordering::Relaxed));
+                FILE_MANAGER_EDIT_LEN.store(0, Ordering::Release);
+                FILE_MANAGER_EDIT_MODE.store(2, Ordering::Release);
+                draw_desktop();
+            }
         }
         return true;
     }
@@ -922,6 +952,72 @@ fn submit_kidang_address() -> bool {
 }
 
 /// Routes printable keys to the Kidang address bar while it has focus.
+/// Routes keyboard input to the file manager rename and move prompt.
+pub fn file_manager_key(byte: u8) -> bool {
+    let mode = FILE_MANAGER_EDIT_MODE.load(Ordering::Acquire);
+    if mode == 0 { return false; }
+    if byte == 27 {
+        FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
+        FILE_MANAGER_EDIT_LEN.store(0, Ordering::Release);
+        draw_desktop();
+        return true;
+    }
+    let mut length = (FILE_MANAGER_EDIT_LEN.load(Ordering::Acquire) as usize).min(256);
+    if byte == b'\n' {
+        let mut source = [0_u8; 256];
+        let Some(source_len) = file_manager_selected_path(&mut source) else {
+            FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
+            return true;
+        };
+        let mut destination = [0_u8; 256];
+        let destination_len;
+        if mode == 1 {
+            if length == 0 || FILE_MANAGER_EDIT_BUFFER[..length].iter().any(|b| b.load(Ordering::Relaxed) == b'/') {
+                FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
+                draw_desktop();
+                return true;
+            }
+            let parent_len = get_file_manager_path(&mut destination);
+            let separator = usize::from(parent_len > 0 && destination[parent_len - 1] != b'/');
+            destination_len = parent_len + separator + length;
+            if destination_len > destination.len() {
+                FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
+                draw_desktop();
+                return true;
+            }
+            if separator != 0 { destination[parent_len] = b'/'; }
+            for index in 0..length {
+                destination[parent_len + separator + index] = FILE_MANAGER_EDIT_BUFFER[index].load(Ordering::Relaxed);
+            }
+        } else {
+            if length == 0 || FILE_MANAGER_EDIT_BUFFER[0].load(Ordering::Relaxed) != b'/' {
+                FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
+                draw_desktop();
+                return true;
+            }
+            destination_len = length;
+            for index in 0..length {
+                destination[index] = FILE_MANAGER_EDIT_BUFFER[index].load(Ordering::Relaxed);
+            }
+        }
+        let _ = crate::vfs::rename(&source[..source_len], &destination[..destination_len]);
+        FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
+        FILE_MANAGER_EDIT_MODE.store(0, Ordering::Release);
+        FILE_MANAGER_EDIT_LEN.store(0, Ordering::Release);
+        draw_desktop();
+        return true;
+    }
+    if byte == 8 || byte == 127 {
+        length = length.saturating_sub(1);
+        FILE_MANAGER_EDIT_LEN.store(length as u64, Ordering::Release);
+    } else if (0x20..=0x7e).contains(&byte) && length < 256 {
+        FILE_MANAGER_EDIT_BUFFER[length].store(byte, Ordering::Relaxed);
+        FILE_MANAGER_EDIT_LEN.store((length + 1) as u64, Ordering::Release);
+    }
+    draw_desktop();
+    true
+}
+
 pub fn kidang_key(byte: u8) -> bool {
     if KIDANG_INPUT_FOCUSED.load(Ordering::Acquire) == 0 {
         return false;
