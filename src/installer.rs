@@ -18,7 +18,7 @@ const FAT_COUNT: u32 = 2;
 const FAT_SECTORS_PER_WRITE: u32 = 8;
 static INSTALL_EFI_VOLUME: crate::fat32::Fat32Volume = crate::fat32::Fat32Volume::new();
 static INSTALL_SYSTEM_VOLUME: crate::fat32::Fat32Volume = crate::fat32::Fat32Volume::new();
-const INSTALLED_LIMINE_CONFIG: &[u8] = b"# SawitOS installed boot configuration\\ntimeout: 0\\nserial: yes\\n\\n/SawitOS\\n    protocol: limine\\n    path: boot():/boot/wesikernel\\n";
+const INSTALLED_LIMINE_CONFIG: &[u8] = b"# SawitOS installed boot configuration\ntimeout: 0\nserial: yes\n\n/SawitOS\n    protocol: limine\n    path: boot():/boot/wesikernel\n";
 
 const BIOS_BOOT_GUID: [u8; 16] = [
     0x48, 0x61, 0x68, 0x21, 0x49, 0x64, 0x6f, 0x6e,
