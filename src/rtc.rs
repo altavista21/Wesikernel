@@ -94,7 +94,11 @@ fn decode_bcd(value: u8) -> Result<u8, RtcError> {
 }
 
 fn decode_value(value: u8, binary_mode: bool) -> Result<u8, RtcError> {
-    if binary_mode { Ok(value) } else { decode_bcd(value) }
+    if binary_mode {
+        Ok(value)
+    } else {
+        decode_bcd(value)
+    }
 }
 
 fn is_leap_year(year: u16) -> bool {
@@ -183,7 +187,9 @@ pub fn read_datetime() -> Result<RtcDateTime, RtcError> {
                 return Err(RtcError::InvalidTime);
             }
             hour_value %= 12;
-            if pm { hour_value += 12; }
+            if pm {
+                hour_value += 12;
+            }
         }
 
         let year_value = decode_value(year, binary_mode)?;
@@ -200,7 +206,8 @@ pub fn read_datetime() -> Result<RtcDateTime, RtcError> {
             hour: hour_value,
             minute: decode_value(minute, binary_mode)?,
             second: decode_value(second_a, binary_mode)?,
-        }.validate();
+        }
+        .validate();
     }
     Err(RtcError::UnstableRead)
 }
@@ -212,7 +219,12 @@ mod tests {
     #[test]
     fn converts_wib_to_utc() {
         let local = RtcDateTime {
-            year: 2026, month: 12, day: 16, hour: 10, minute: 0, second: 0,
+            year: 2026,
+            month: 12,
+            day: 16,
+            hour: 10,
+            minute: 0,
+            second: 0,
         };
         assert_eq!(local.unix_seconds_utc(420).unwrap(), 1_797_396_000);
     }
@@ -220,7 +232,12 @@ mod tests {
     #[test]
     fn rejects_invalid_calendar_date() {
         let invalid = RtcDateTime {
-            year: 2025, month: 2, day: 29, hour: 12, minute: 0, second: 0,
+            year: 2025,
+            month: 2,
+            day: 29,
+            hour: 12,
+            minute: 0,
+            second: 0,
         };
         assert_eq!(invalid.validate(), Err(RtcError::InvalidDate));
     }
