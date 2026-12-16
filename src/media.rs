@@ -41,7 +41,9 @@ pub fn inspect(input: &[u8]) -> Result<WaveInfo, WaveError> {
     while cursor.checked_add(8).is_some_and(|end| end <= riff_end) {
         let chunk_length = read_u32(input, cursor + 4)? as usize;
         let chunk_start = cursor + 8;
-        let chunk_end = chunk_start.checked_add(chunk_length).ok_or(WaveError::InvalidChunk)?;
+        let chunk_end = chunk_start
+            .checked_add(chunk_length)
+            .ok_or(WaveError::InvalidChunk)?;
         if chunk_end > riff_end {
             return Err(WaveError::TruncatedData);
         }
@@ -61,7 +63,9 @@ pub fn inspect(input: &[u8]) -> Result<WaveInfo, WaveError> {
             b"data" => data = Some((chunk_start, chunk_length)),
             _ => {}
         }
-        cursor = chunk_end.checked_add(chunk_length & 1).ok_or(WaveError::InvalidChunk)?;
+        cursor = chunk_end
+            .checked_add(chunk_length & 1)
+            .ok_or(WaveError::InvalidChunk)?;
     }
 
     let (encoding, channels, sample_rate, block_align, bits) =
@@ -78,7 +82,9 @@ pub fn inspect(input: &[u8]) -> Result<WaveInfo, WaveError> {
     if !(bits == 8 || bits == 16) {
         return Err(WaveError::UnsupportedBitDepth);
     }
-    let expected_align = channels.checked_mul(bits / 8).ok_or(WaveError::InvalidChunk)?;
+    let expected_align = channels
+        .checked_mul(bits / 8)
+        .ok_or(WaveError::InvalidChunk)?;
     if block_align != expected_align {
         return Err(WaveError::InvalidChunk);
     }
@@ -117,7 +123,8 @@ pub fn decode_mono(
     let count = output.len().min(frames - first_frame);
     let bytes_per_sample = usize::from(info.bits_per_sample / 8);
     for (index, sample) in output[..count].iter_mut().enumerate() {
-        let frame_offset = info.data_offset
+        let frame_offset = info
+            .data_offset
             .checked_add((first_frame + index) * usize::from(info.block_align))
             .ok_or(WaveError::InvalidChunk)?;
         if frame_offset + usize::from(info.block_align) > input.len() {
@@ -139,12 +146,16 @@ pub fn decode_mono(
 }
 
 fn read_u16(input: &[u8], offset: usize) -> Result<u16, WaveError> {
-    let bytes = input.get(offset..offset + 2).ok_or(WaveError::TruncatedData)?;
+    let bytes = input
+        .get(offset..offset + 2)
+        .ok_or(WaveError::TruncatedData)?;
     Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
 }
 
 fn read_u32(input: &[u8], offset: usize) -> Result<u32, WaveError> {
-    let bytes = input.get(offset..offset + 4).ok_or(WaveError::TruncatedData)?;
+    let bytes = input
+        .get(offset..offset + 4)
+        .ok_or(WaveError::TruncatedData)?;
     Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
