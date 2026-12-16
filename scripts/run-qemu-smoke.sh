@@ -76,8 +76,10 @@ xorriso -as mkisofs \
 
 disk_image="$work_dir/wesikernel-sata-1.raw"
 disk_image_2="$work_dir/wesikernel-sata-2.raw"
+installer_disk="$work_dir/wesikernel-installer.raw"
 truncate -s 128M "$disk_image"
 truncate -s 16M "$disk_image_2"
+truncate -s 512M "$installer_disk"
 
 mkfs.fat -F 32 -s 1 -n WESIKERNEL "$disk_image"
 printf '%s\n' "Wesikernel FAT32 short-name test" > "$work_dir/hello.txt"
@@ -107,6 +109,8 @@ timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
     -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
     -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
     -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \
+    -drive "file=$installer_disk,format=raw,if=none,id=wesikernel-installer" \
+    -device ide-hd,drive=wesikernel-installer,bus=ide.2,serial="WESIKERNEL-INSTALL  " \
     -boot d \
     -display none \
     -serial "file:$serial_log" \
@@ -158,6 +162,7 @@ required_markers=(
     "[OK] PCI bus discovery:"
     "[OK] NE2000 Ethernet PIO driver active"
     "[OK] AC97 audio:"
+    "[OK] SawitOS installer QEMU test:"
     "[OK] Local APIC initialized:"
     "[OK] IOAPIC:"
     "[OK] SMP topology:"
