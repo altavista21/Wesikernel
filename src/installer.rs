@@ -451,7 +451,6 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
         b"/installer-efi/boot".as_slice(),
         b"/installer-efi/EFI".as_slice(),
         b"/installer-efi/EFI/BOOT".as_slice(),
-        b"/installer-root/boot".as_slice(),
     ] {
         crate::vfs::create_dir(directory).map_err(|_| InstallError::FileSystem)?;
     }
@@ -461,7 +460,6 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
     let bios_sys_bytes = unsafe { core::slice::from_raw_parts(bios_sys.address, bios_sys.size) };
 
     write_vfs_file(b"/installer-efi/boot/wesikernel", kernel_bytes)?;
-    write_vfs_file(b"/installer-root/boot/wesikernel", kernel_bytes)?;
     write_vfs_file(b"/installer-efi/EFI/BOOT/BOOTX64.EFI", efi_bytes)?;
     write_vfs_file(
         b"/installer-efi/EFI/BOOT/limine.conf",
@@ -469,9 +467,6 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
     )?;
     write_vfs_file(b"/installer-efi/limine.conf", INSTALLED_LIMINE_CONFIG)?;
     write_vfs_file(b"/installer-efi/limine-bios.sys", bios_sys_bytes)?;
-    write_vfs_file(b"/installer-efi/boot/limine-bios.sys", bios_sys_bytes)?;
-    write_vfs_file(b"/installer-root/limine.conf", INSTALLED_LIMINE_CONFIG)?;
-    write_vfs_file(b"/installer-root/limine-bios.sys", bios_sys_bytes)?;
 
     let stage2 = unsafe { core::slice::from_raw_parts(bios_stage2.address, bios_stage2.size) };
     write_partition_bytes(device_id, layout.bios_start, layout.bios_sectors, stage2)?;
