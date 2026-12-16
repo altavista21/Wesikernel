@@ -266,13 +266,22 @@ fn mount_installed_system_volume(device_id: usize) -> bool {
     if u64::from(hidden_sectors) != partition.first_lba {
         return false;
     }
-    fat32::mount(
+    if fat32::mount(
         device_id,
         partition.first_lba,
         b"/fat32",
         &INSTALLED_SYSTEM_VOLUME,
     )
-    .is_ok()
+    .is_err()
+    {
+        return false;
+    }
+    if settings::load() {
+        let _ = serial::write_line("[OK] SawitOS user settings restored from SYSTEM.CFG");
+    } else {
+        let _ = serial::write_line("[INFO] No valid SYSTEM.CFG; using default settings");
+    }
+    true
 }
 
 fn run_pdf_qemu_self_test() -> Result<(), &'static str> {
