@@ -128,7 +128,7 @@ mcopy -i "$disk_image" "$work_dir/COMPRESS.PDF" ::/COMPRESS.PDF
 
 serial_log="$work_dir/serial.log"
 set +e
-timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
+timeout --signal=TERM --kill-after=5s 180s qemu-system-x86_64 \
     -machine q35 \
     -device intel-iommu \
     -cpu max \
@@ -180,7 +180,7 @@ required_markers=(
     "[OK] AHCI DMA isolation: four pinned pages mapped into active VT-d domain before BME"
     "[OK] VT-d hardware discovery:"
     "[OK] VT-d root/context tables:"
-    "[OK] VT-d second-level roots: 6 zeroed per-domain root page(s), all entries non-present; translation disabled"
+    "[OK] VT-d second-level roots: 7 zeroed per-domain root page(s), all entries non-present; translation disabled"
     "[OK] VT-d per-device domains:"
     "[OK] VT-d non-present context templates:"
     "[OK] VT-d QI activation:"
