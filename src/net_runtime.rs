@@ -619,7 +619,13 @@ impl TcpByteStream {
                 return Some(0);
             }
         }
+        self.drain_pending(output)
+    }
 
+    fn drain_pending(&mut self, output: &mut [u8]) -> Option<usize> {
+        if output.is_empty() || self.pending_start >= self.pending_end {
+            return None;
+        }
         let available = self.pending_end - self.pending_start;
         let count = core::cmp::min(available, output.len());
         output[..count].copy_from_slice(
@@ -671,20 +677,13 @@ mod tcp_stream_tests {
         let mut first = [0; 2];
         let mut second = [0; 3];
 
-        let first_count = 2;
-        first.copy_from_slice(
-            &stream.pending[stream.pending_start..stream.pending_start + first_count],
-        );
-        stream.pending_start += first_count;
-        let second_count = 3;
-        second.copy_from_slice(
-            &stream.pending[stream.pending_start..stream.pending_start + second_count],
-        );
-        stream.pending_start += second_count;
+        assert_eq!(stream.drain_pending(&mut first), Some(2));
+        assert_eq!(stream.drain_pending(&mut second), Some(3));
 
         assert_eq!(&first, b"TL");
         assert_eq!(&second, b"S!");
-        assert_eq!(stream.pending_start, stream.pending_end);
+        assert_eq!(stream.pending_start, 0);
+        assert_eq!(stream.pending_end, 0);
     }
 
     #[test]
@@ -701,6 +700,8 @@ mod tcp_stream_tests {
             pending_end: 3,
         };
         stream.pending[..3].copy_from_slice(b"TLS");
+        let mut empty = [];
+        assert_eq!(stream.drain_pending(&mut empty), None);
         assert_eq!(stream.pending_start, 0);
         assert_eq!(stream.pending_end, 3);
     }
