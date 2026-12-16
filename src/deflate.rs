@@ -315,7 +315,7 @@ fn inflate_codes(
                 *written += 1;
             }
             256 => return Ok(()),
-            257..=285 => {
+            symbol @ 257..=285 => {
                 let length_index = symbol as usize - 257;
                 let length = LENGTH_BASE[length_index]
                     + reader.read_bits(LENGTH_EXTRA[length_index])? as usize;
