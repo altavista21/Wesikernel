@@ -1319,6 +1319,9 @@ pub extern "C" fn _start() -> ! {
                                                             )
                                                             .is_err()
                                                             {
+                                                                let _ = serial::write_line(
+                                                                    "[INFO] SawitOS installer integration test starting on disposable QEMU disk",
+                                                                );
                                                                 match installer::qemu_self_test(
                                                                     device_info.block_device_id,
                                                                 ) {
