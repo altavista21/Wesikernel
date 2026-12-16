@@ -1382,6 +1382,22 @@ fn toggle_pointer(x: u64, y: u64) {
     }
 }
 
+/// Focuses the next visible application window (Alt+Tab).
+pub fn cycle_window_focus() {
+    let _ = crate::window_manager::cycle_focus();
+    sync_active_window();
+    draw_desktop();
+}
+
+/// Closes the active application window (Alt+F4).
+pub fn close_active_window() {
+    if let Some(window) = crate::window_manager::active() {
+        let _ = crate::window_manager::close(window.slot);
+        sync_active_window();
+        draw_desktop();
+    }
+}
+
 /// Consumes one byte from a standard three-byte PS/2 mouse packet.
 pub fn mouse_byte(byte: u8) {
     let index = MOUSE_PACKET_INDEX.load(Ordering::Relaxed);
