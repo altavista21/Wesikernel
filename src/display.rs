@@ -651,7 +651,8 @@ fn file_manager_click(
                     FILE_MANAGER_STATUS.store(0, Ordering::Release);
                 }
                 Ok(_) => FILE_MANAGER_STATUS.store(3, Ordering::Release),
-                Err(error) => FILE_MANAGER_STATUS.store(file_manager_status_code(Err(error)), Ordering::Release),
+                Err(error) => FILE_MANAGER_STATUS
+                    .store(file_manager_status_code(Err(error)), Ordering::Release),
             }
             draw_desktop();
         } else if pointer_x < window_x + 140 {
