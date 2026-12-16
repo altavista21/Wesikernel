@@ -177,9 +177,7 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
     let expected_backup_entries_lba = backup_lba
         .checked_sub(sectors as u64)
         .ok_or(GptError::OutOfRange)?;
-    if backup_lba != info.sector_count - 1
-        || expected_backup_entries_lba < last_usable_lba + 1
-    {
+    if backup_lba != info.sector_count - 1 || expected_backup_entries_lba < last_usable_lba + 1 {
         return Err(GptError::UnsupportedEntryGeometry);
     }
 
