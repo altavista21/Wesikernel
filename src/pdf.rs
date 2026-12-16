@@ -323,16 +323,22 @@ mod tests {
     #[test]
     fn extracts_text_from_flate_decode_stream() {
         let compressed = [
-            0x78, 0x9c, 0x73, 0x0a, 0x51, 0x70, 0x0a, 0x56, 0x08, 0x4e, 0x4d, 0x2e, 0x01, 0x00,
-            0x0e, 0x0a, 0x02, 0x8c,
+            0x78, 0x9c, 0x73, 0x0a, 0x51, 0xd0, 0x08, 0x70, 0x71, 0x53, 0x28, 0x49, 0xad, 0x28,
+            0xd1, 0x54, 0x08, 0xc9, 0x52, 0x70, 0x0d, 0x01, 0x00, 0x34, 0x26, 0x05, 0x5e,
         ];
-        let mut input = b"%PDF-1.4\n1 0 obj << /Length 18 /Filter /FlateDecode >>\nstream\n".to_vec();
-        input.extend_from_slice(&compressed);
-        input.extend_from_slice(b"\nendstream\nendobj");
+        let prefix = b"%PDF-1.4\\n1 0 obj << /Length 27 /Filter /FlateDecode >>\\nstream\\n";
+        let suffix = b"\\nendstream\\nendobj";
+        let mut input = [0u8; 128];
+        let mut length = prefix.len();
+        input[..length].copy_from_slice(prefix);
+        input[length..length + compressed.len()].copy_from_slice(&compressed);
+        length += compressed.len();
+        input[length..length + suffix.len()].copy_from_slice(suffix);
+        length += suffix.len();
         let mut output = [0u8; 128];
-        let info = inspect(&input, &mut output).unwrap();
+        let info = inspect(&input[..length], &mut output).unwrap();
         assert_eq!(info.flate_streams, 1);
-        assert_eq!(&output[..info.extracted_bytes], b"PDF text\n");
+        assert_eq!(&output[..info.extracted_bytes], b"PDF text\\n");
     }
 
     #[test]
