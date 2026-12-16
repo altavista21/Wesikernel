@@ -160,6 +160,9 @@ pub fn receive_byte() -> Option<u8> {
             if crate::display::media_key(byte) {
                 continue;
             }
+            if crate::display::installer_key(byte) {
+                continue;
+            }
             if crate::display::kidang_key(byte) {
                 if let Some(queued) = dequeue_text() {
                     return Some(queued);
