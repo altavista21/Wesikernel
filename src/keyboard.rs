@@ -151,6 +151,9 @@ pub fn receive_byte() -> Option<u8> {
             if crate::display::file_manager_key(byte) {
                 continue;
             }
+            if crate::display::office_key(byte) {
+                continue;
+            }
             if crate::display::kidang_key(byte) {
                 if let Some(queued) = dequeue_text() {
                     return Some(queued);
