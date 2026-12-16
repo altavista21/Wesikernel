@@ -800,8 +800,13 @@ fn active_app_title() -> &'static str {
 fn draw_application_menu() {
     let width = WIDTH.load(Ordering::Acquire);
     let height = HEIGHT.load(Ordering::Acquire);
-    let compact = height < 360;
-    let row_height = if compact { 30 } else { 36 };
+    let row_height = if height < 320 {
+        20
+    } else if height < 420 {
+        24
+    } else {
+        36
+    };
     let menu_width = width.min(224);
     let menu_height = row_height * 9 + 42;
     let x = 8;
@@ -832,8 +837,13 @@ fn draw_application_menu() {
 
 fn menu_bounds() -> (u64, u64, u64, u64, u64) {
     let height = HEIGHT.load(Ordering::Acquire);
-    let compact = height < 360;
-    let row_height = if compact { 30 } else { 36 };
+    let row_height = if height < 320 {
+        20
+    } else if height < 420 {
+        24
+    } else {
+        36
+    };
     let menu_height = row_height * 9 + 42;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
     (
