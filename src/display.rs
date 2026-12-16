@@ -1713,7 +1713,7 @@ fn draw_window() {
         }
         draw_text(x + 14, y + 91, "KLIK LALU KETIK LOKASI WAV, ENTER UNTUK PERIKSA", 0x00556870);
         let status = match MEDIA_STATUS.load(Ordering::Acquire) {
-            1 => "PCM WAV VALID, OUTPUT AUDIO BELUM TERSEDIA",
+            1 => "AUDIO SELESAI DIPUTAR",
             2 => "FILE TIDAK DITEMUKAN / GAGAL DIBUKA",
             3 => "FILE TERLALU BESAR (BATAS 8 KB)",
             4 => "FORMAT WAV TIDAK DIDUKUNG",
@@ -2220,6 +2220,15 @@ fn inspect_wave_file() {
         MEDIA_INFO[1].store(u64::from(info.sample_rate), Ordering::Release);
         MEDIA_INFO[2].store(u64::from(info.bits_per_sample), Ordering::Release);
         MEDIA_INFO[3].store(info.duration_millis, Ordering::Release);
+        crate::ac97::play_wav(&input[..read]).map_err(|error| match error {
+            crate::ac97::Ac97Error::PlaybackTimeout => 6u64,
+            crate::ac97::Ac97Error::DeviceNotReady
+            | crate::ac97::Ac97Error::DmaUnavailable
+            | crate::ac97::Ac97Error::DmaMapping
+            | crate::ac97::Ac97Error::Pci
+            | crate::ac97::Ac97Error::CodecNotReady => 5u64,
+            _ => 4u64,
+        })?;
         Ok(())
     })();
     MEDIA_STATUS.store(match result { Ok(()) => 1, Err(code) => code }, Ordering::Release);
