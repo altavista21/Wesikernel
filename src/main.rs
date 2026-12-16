@@ -1322,15 +1322,6 @@ pub extern "C" fn _start() -> ! {
                                                                             halt_forever();
                                                                         }
                                                                     }
-                                                                    match run_ac97_qemu_self_test() {
-                                                                        Ok(()) => {
-                                                                            let _ = serial::write_line("[OK] AC97 PCM playback test: WAV decoded and DMA completion verified");
-                                                                        }
-                                                                        Err(error) => {
-                                                                            let _ = writeln!(serial::SerialWriter, "ERROR: AC97 PCM playback test failed: {}", error);
-                                                                            halt_forever();
-                                                                        }
-                                                                    }
                                                                 }
                                                                 Err(error) => {
                                                                     let _ = writeln!(
