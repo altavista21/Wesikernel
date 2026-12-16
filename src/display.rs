@@ -804,6 +804,9 @@ fn active_app_title() -> &'static str {
         6 => "KIDANG BROWSER",
         7 => "EDITOR DOKUMEN",
         8 => "SPREADSHEET",
+        9 => "PDF READER",
+        10 => "MULTIMEDIA",
+        11 => "INSTALLER SISTEM",
         _ => "TERMINAL",
     }
 }
@@ -858,7 +861,7 @@ fn menu_bounds() -> (u64, u64, u64, u64, u64) {
     } else {
         36
     };
-    let menu_height = row_height * 9 + 42;
+    let menu_height = row_height * 12 + 42;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
     (
         8,
