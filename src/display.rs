@@ -1802,7 +1802,8 @@ fn draw_window() {
             2 => "KONFIRMASI SALAH",
             3 => "ASET BOOTLOADER TIDAK LENGKAP",
             4 => "GAGAL MENYIAPKAN FILESYSTEM",
-            5 => "GAGAL MENULIS DISK / FILE",\n            6 => "DISK BOOT AKTIF DILINDUNGI",
+            5 => "GAGAL MENULIS DISK / FILE",
+            6 => "DISK BOOT AKTIF DILINDUNGI",
             _ => "PILIH DISK, KETIK KONFIRMASI, LALU PASANG",
         };
         draw_text(x + 14, y + 196, status, if INSTALL_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
@@ -1825,7 +1826,8 @@ fn draw_window() {
             2 => "FILE TIDAK DITEMUKAN / DI ATAS 1 MB",
             3 => "FILE TIDAK DAPAT DIBUKA",
             4 => "GAGAL MEMBACA FILE",
-            5 => "PDF RUSAK / FILTER BELUM DIDUKUNG",\n            6 => "PDF READER SEDANG MEMUAT",
+            5 => "PDF RUSAK / FILTER BELUM DIDUKUNG",
+            6 => "PDF READER SEDANG MEMUAT",
             _ => "MASUKKAN LOKASI FILE PDF",
         };
         draw_text(x + 14, y + 108, status, if PDF_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
@@ -2202,7 +2204,8 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
                 INSTALL_STATUS.store(match result {
                     Ok(_) => 1,
                     Err(crate::installer::InstallError::InvalidConfirmation) => 2,
-                    Err(crate::installer::InstallError::MissingBootAsset) => 3,\n                    Err(crate::installer::InstallError::BootDeviceTarget) => 6,
+                    Err(crate::installer::InstallError::MissingBootAsset) => 3,
+                    Err(crate::installer::InstallError::BootDeviceTarget) => 6,
                     Err(crate::installer::InstallError::FileSystem) => 4,
                     Err(_) => 5,
                 }, Ordering::Release);
