@@ -88,6 +88,15 @@ static FILE_MANAGER_EDIT_MODE: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_STATUS: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_EDIT_LEN: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_EDIT_BUFFER: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+static OFFICE_DOCUMENT: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
+static OFFICE_DOCUMENT_LEN: AtomicU64 = AtomicU64::new(0);
+static OFFICE_DOCUMENT_FOCUS: AtomicU64 = AtomicU64::new(0);
+static OFFICE_STATUS: AtomicU64 = AtomicU64::new(0);
+static OFFICE_SHEET: [[AtomicU8; 48]; 72] =
+    [const { [const { AtomicU8::new(0) }; 48] }; 72];
+static OFFICE_SHEET_ROW: AtomicU64 = AtomicU64::new(0);
+static OFFICE_SHEET_COLUMN: AtomicU64 = AtomicU64::new(0);
+static OFFICE_SHEET_CELL_LEN: AtomicU64 = AtomicU64::new(0);
 static KIDANG_URL: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static KIDANG_URL_LEN: AtomicU64 = AtomicU64::new(0);
 static KIDANG_PAGE: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
@@ -783,6 +792,8 @@ fn active_app_title() -> &'static str {
         4 => "PENGELOLA BERKAS",
         5 => "PENGATURAN",
         6 => "KIDANG BROWSER",
+        7 => "EDITOR DOKUMEN",
+        8 => "SPREADSHEET",
         _ => "TERMINAL",
     }
 }
@@ -793,7 +804,7 @@ fn draw_application_menu() {
     let compact = height < 360;
     let row_height = if compact { 30 } else { 36 };
     let menu_width = width.min(224);
-    let menu_height = row_height * 7 + 42;
+    let menu_height = row_height * 9 + 42;
     let x = 8;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
     fill_rect(x + 3, y + 3, menu_width, menu_height, 0x0015232b);
@@ -808,6 +819,8 @@ fn draw_application_menu() {
         "PENGELOLA BERKAS",
         "PENGATURAN TAMPILAN",
         "KIDANG BROWSER",
+        "EDITOR DOKUMEN",
+        "SPREADSHEET",
     ];
     for (index, label) in labels.iter().enumerate() {
         let row_y = y + 34 + index as u64 * row_height;
@@ -822,7 +835,7 @@ fn menu_bounds() -> (u64, u64, u64, u64, u64) {
     let height = HEIGHT.load(Ordering::Acquire);
     let compact = height < 360;
     let row_height = if compact { 30 } else { 36 };
-    let menu_height = row_height * 7 + 42;
+    let menu_height = row_height * 9 + 42;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
     (
         8,
@@ -933,6 +946,252 @@ fn submit_kidang_address() -> bool {
     KIDANG_INPUT_FOCUSED.store(0, Ordering::Release);
     draw_desktop();
     true
+}
+
+
+fn save_office_file(path: &[u8], bytes: &[u8]) -> Result<(), crate::vfs::VfsError> {
+    let flags = crate::vfs::OpenFlags {
+        read: false,
+        write: true,
+        create: true,
+        truncate: true,
+        append: false,
+    };
+    let mut file = crate::vfs::open(path, flags)?;
+    let result = file.write(0, bytes);
+    let close_result = file.close();
+    match (result, close_result) {
+        (Ok(count), Ok(())) if count == bytes.len() => Ok(()),
+        (Ok(_), Ok(())) => Err(crate::vfs::VfsError::Io),
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+    }
+}
+
+fn draw_document_editor(x: u64, y: u64, width: u64, height: u64) {
+    draw_text(x + 14, y + 42, "DOKUMEN TEKS | KETIK UNTUK MENULIS", 0x001a303d);
+    fill_rect(x + 12, y + 56, width - 24, 1, 0x00c8d2d5);
+    fill_rect(x + 12, y + 62, 54, 22, 0x003b6572);
+    draw_text(x + 23, y + 70, "SIMPAN", 0x00ffffff);
+    let length = (OFFICE_DOCUMENT_LEN.load(Ordering::Acquire) as usize).min(4096);
+    let mut line_start = 0usize;
+    let mut row = 0u64;
+    let max_rows = height.saturating_sub(112) / 12;
+    for index in 0..=length {
+        if index == length || OFFICE_DOCUMENT[index].load(Ordering::Relaxed) == b'\n' {
+            let mut line = [0u8; 96];
+            let count = (index - line_start).min(line.len());
+            for (slot, byte) in line[..count].iter_mut().enumerate() {
+                *byte = OFFICE_DOCUMENT[line_start + slot].load(Ordering::Relaxed);
+            }
+            if row < max_rows {
+                if let Ok(text) = core::str::from_utf8(&line[..count]) {
+                    draw_text(x + 14, y + 98 + row * 12, text, 0x001a303d);
+                }
+            }
+            line_start = index + 1;
+            row += 1;
+        }
+    }
+    let status = if OFFICE_STATUS.load(Ordering::Acquire) == 1 {
+        "TERSIMPAN"
+    } else if OFFICE_STATUS.load(Ordering::Acquire) == 2 {
+        "GAGAL SIMPAN"
+    } else {
+        "BELUM DISIMPAN"
+    };
+    draw_text(x + 78, y + 70, status, 0x00556870);
+}
+
+fn draw_spreadsheet(x: u64, y: u64, width: u64, height: u64) {
+    draw_text(x + 14, y + 42, "SPREADSHEET CSV | KLIK SEL, KETIK, TAB PINDAH", 0x001a303d);
+    fill_rect(x + 12, y + 56, 54, 22, 0x003b6572);
+    draw_text(x + 23, y + 64, "SIMPAN", 0x00ffffff);
+    let cell_width = ((width - 28) / 6).max(1);
+    let cell_height = 20;
+    for row in 0..6usize {
+        for column in 0..6usize {
+            let cx = x + 14 + column as u64 * cell_width;
+            let cy = y + 88 + row as u64 * cell_height;
+            let selected = OFFICE_SHEET_ROW.load(Ordering::Acquire) as usize == row
+                && OFFICE_SHEET_COLUMN.load(Ordering::Acquire) as usize == column;
+            fill_rect(
+                cx,
+                cy,
+                cell_width.saturating_sub(2),
+                cell_height.saturating_sub(2),
+                if selected { 0x00dce9e9 } else { 0x00edf1f2 },
+            );
+            let mut value = [0u8; 48];
+            let mut length = 0usize;
+            while length < value.len() {
+                let byte = OFFICE_SHEET[row * 6 + column][length].load(Ordering::Relaxed);
+                if byte == 0 {
+                    break;
+                }
+                value[length] = byte;
+                length += 1;
+            }
+            if let Ok(text) = core::str::from_utf8(&value[..length]) {
+                draw_text(cx + 3, cy + 6, text, 0x001a303d);
+            }
+        }
+    }
+    let status = if OFFICE_STATUS.load(Ordering::Acquire) == 1 {
+        "TERSIMPAN"
+    } else if OFFICE_STATUS.load(Ordering::Acquire) == 2 {
+        "GAGAL SIMPAN"
+    } else {
+        "TAB PINDAH SEL | ENTER SIMPAN"
+    };
+    draw_text(x + 14, y + height - 16, status, 0x00556870);
+}
+
+fn save_document() {
+    let length = (OFFICE_DOCUMENT_LEN.load(Ordering::Acquire) as usize).min(4096);
+    let mut bytes = [0u8; 4096];
+    for (index, byte) in bytes[..length].iter_mut().enumerate() {
+        *byte = OFFICE_DOCUMENT[index].load(Ordering::Relaxed);
+    }
+    OFFICE_STATUS.store(
+        if save_office_file(b"/fat32/DOKUMEN.TXT", &bytes[..length]).is_ok() {
+            1
+        } else {
+            2
+        },
+        Ordering::Release,
+    );
+}
+
+fn save_spreadsheet() {
+    let mut output = [0u8; 4096];
+    let mut used = 0usize;
+    for row in 0..6usize {
+        let mut last = 6usize;
+        while last > 0 && OFFICE_SHEET[row * 6 + last - 1][0].load(Ordering::Relaxed) == 0 {
+            last -= 1;
+        }
+        if last == 0 {
+            if row == 0 {
+                continue;
+            }
+            break;
+        }
+        for column in 0..last {
+            if column != 0 {
+                output[used] = b',';
+                used += 1;
+            }
+            let cell = &OFFICE_SHEET[row * 6 + column];
+            let mut length = 0usize;
+            while length < 48 && cell[length].load(Ordering::Relaxed) != 0 {
+                length += 1;
+            }
+            for index in 0..length {
+                let byte = cell[index].load(Ordering::Relaxed);
+                if byte == b',' || byte == b'"' || byte == b'\n' {
+                    output[used] = b'"';
+                    used += 1;
+                }
+                output[used] = byte;
+                used += 1;
+            }
+        }
+        output[used] = b'\n';
+        used += 1;
+    }
+    OFFICE_STATUS.store(
+        if save_office_file(b"/fat32/DATA.CSV", &output[..used]).is_ok() {
+            1
+        } else {
+            2
+        },
+        Ordering::Release,
+    );
+}
+
+pub fn office_key(byte: u8) -> bool {
+    match OFFICE_DOCUMENT_FOCUS.load(Ordering::Acquire) {
+        1 => {
+            let length = (OFFICE_DOCUMENT_LEN.load(Ordering::Acquire) as usize).min(4096);
+            if byte == 8 || byte == 127 {
+                if length != 0 {
+                    OFFICE_DOCUMENT[length - 1].store(0, Ordering::Relaxed);
+                    OFFICE_DOCUMENT_LEN.store((length - 1) as u64, Ordering::Release);
+                }
+            } else if (0x20..=0x7e).contains(&byte) || byte == b'\n' {
+                if length < 4096 {
+                    OFFICE_DOCUMENT[length].store(byte, Ordering::Relaxed);
+                    OFFICE_DOCUMENT_LEN.store((length + 1) as u64, Ordering::Release);
+                }
+            }
+            OFFICE_STATUS.store(0, Ordering::Release);
+            draw_desktop();
+            true
+        }
+        2 => {
+            let row = (OFFICE_SHEET_ROW.load(Ordering::Acquire) as usize).min(5);
+            let column = (OFFICE_SHEET_COLUMN.load(Ordering::Acquire) as usize).min(5);
+            let cell = &OFFICE_SHEET[row * 6 + column];
+            let mut length = (OFFICE_SHEET_CELL_LEN.load(Ordering::Acquire) as usize).min(48);
+            if byte == b'\t' {
+                OFFICE_SHEET_COLUMN.store(((column + 1) % 6) as u64, Ordering::Release);
+                OFFICE_SHEET_CELL_LEN.store(0, Ordering::Release);
+            } else if byte == b'\n' {
+                save_spreadsheet();
+            } else if byte == 8 || byte == 127 {
+                if length != 0 {
+                    length -= 1;
+                    cell[length].store(0, Ordering::Relaxed);
+                    OFFICE_SHEET_CELL_LEN.store(length as u64, Ordering::Release);
+                }
+            } else if (0x20..=0x7e).contains(&byte) && length < 48 {
+                cell[length].store(byte, Ordering::Relaxed);
+                OFFICE_SHEET_CELL_LEN.store((length + 1) as u64, Ordering::Release);
+            }
+            OFFICE_STATUS.store(0, Ordering::Release);
+            draw_desktop();
+            true
+        }
+        _ => false,
+    }
+}
+
+fn office_click(app: u8, x: u64, y: u64, wx: u64, wy: u64, ww: u64) -> bool {
+    if app == 7 && y >= wy + 60 && y < wy + 88 && x >= wx + 10 && x < wx + 72 {
+        save_document();
+        draw_desktop();
+        return true;
+    }
+    if app == 8 {
+        if y >= wy + 56 && y < wy + 82 && x >= wx + 10 && x < wx + 72 {
+            save_spreadsheet();
+            draw_desktop();
+            return true;
+        }
+        if y >= wy + 88 && y < wy + 208 && x >= wx + 14 && x < wx + ww - 10 {
+            let cell_width = ((ww - 28) / 6).max(1);
+            let column = ((x - wx - 14) / cell_width).min(5);
+            let row = ((y - wy - 88) / 20).min(5);
+            OFFICE_SHEET_ROW.store(row, Ordering::Release);
+            OFFICE_SHEET_COLUMN.store(column, Ordering::Release);
+            let cell = &OFFICE_SHEET[row as usize * 6 + column as usize];
+            let mut length = 0usize;
+            while length < 48 && cell[length].load(Ordering::Relaxed) != 0 {
+                length += 1;
+            }
+            OFFICE_SHEET_CELL_LEN.store(length as u64, Ordering::Release);
+            OFFICE_STATUS.store(0, Ordering::Release);
+            OFFICE_DOCUMENT_FOCUS.store(2, Ordering::Release);
+            draw_desktop();
+            return true;
+        }
+    }
+    if app == 7 {
+        OFFICE_DOCUMENT_FOCUS.store(1, Ordering::Release);
+        return false;
+    }
+    false
 }
 
 /// Routes printable keys to the Kidang address bar while it has focus.
@@ -1107,6 +1366,8 @@ fn draw_window_tasks(width: u64, height: u64) {
             4 => "BERKAS",
             5 => "SETELAN",
             6 => "KIDANG",
+            7 => "DOKUMEN",
+            8 => "SHEET",
             _ => "TERMINAL",
         };
         let max_chars = cell_width.saturating_sub(12) / 7;
@@ -1313,6 +1574,14 @@ fn draw_window() {
         CURSOR_Y.store(y + 108, Ordering::Release);
         return;
     }
+    if ACTIVE_APP.load(Ordering::Acquire) == 7 {
+        draw_document_editor(x, y, window_width, window_height);
+        return;
+    }
+    if ACTIVE_APP.load(Ordering::Acquire) == 8 {
+        draw_spreadsheet(x, y, window_width, window_height);
+        return;
+    }
     draw_text(x + 14, y + 42, "SAWITOS DESKTOP", 0x001a303d);
     match ACTIVE_APP.load(Ordering::Acquire) {
         1 => draw_text(
@@ -1455,7 +1724,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
             MENU_OPEN.store(0, Ordering::Release);
             if y >= my + 34 {
                 let row = y.saturating_sub(my + 34) / row_height;
-                if row < 7 {
+                if row < 9 {
                     launch_app(row as u8);
                     return;
                 }
@@ -1507,11 +1776,21 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         if window.app == 4 && file_manager_click(x, y, wx, wy, ww, wh) {
             return;
         }
+        if (window.app == 7 || window.app == 8) && office_click(window.app, x, y, wx, wy, ww) {
+            return;
+        }
         if window.app == 6 && kidang_click(x, y, wx, wy, ww) {
             return;
         }
         if window.app == 6 {
             KIDANG_INPUT_FOCUSED.store(0, Ordering::Release);
+        }
+        if window.app == 7 {
+            OFFICE_DOCUMENT_FOCUS.store(1, Ordering::Release);
+        } else if window.app == 8 {
+            OFFICE_DOCUMENT_FOCUS.store(2, Ordering::Release);
+        } else {
+            OFFICE_DOCUMENT_FOCUS.store(0, Ordering::Release);
         }
         draw_desktop();
         return;
@@ -1600,7 +1879,7 @@ fn launch_app(app: u8) {
         1 => b"surat /fat32/Surat.txt\n",
         2 => b"agenda /fat32/Notulen.txt\n",
         3 => b"csv /fat32/Data.csv\n",
-        4 | 5 | 6 => b"",
+        4 | 5 | 6 | 7 | 8 => b"",
         _ => b"clear\n",
     };
     if !command.is_empty() {
