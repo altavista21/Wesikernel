@@ -28,12 +28,16 @@ pub fn inspect(input: &[u8], output: &mut [u8]) -> Result<PdfInfo, PdfError> {
     if input.len() < 8 || !input.starts_with(b"%PDF-") {
         return Err(PdfError::InvalidHeader);
     }
-    let major = input[5].checked_sub(b'0').filter(|value| *value <= 9)
+    let major = input[5]
+        .checked_sub(b'0')
+        .filter(|value| *value <= 9)
         .ok_or(PdfError::InvalidHeader)?;
     if input[6] != b'.' {
         return Err(PdfError::InvalidHeader);
     }
-    let minor = input[7].checked_sub(b'0').filter(|value| *value <= 9)
+    let minor = input[7]
+        .checked_sub(b'0')
+        .filter(|value| *value <= 9)
         .ok_or(PdfError::InvalidHeader)?;
 
     let mut pages = 0usize;
@@ -170,7 +174,10 @@ pub fn inspect(input: &[u8], output: &mut [u8]) -> Result<PdfInfo, PdfError> {
 }
 
 fn skip_whitespace(input: &[u8], index: &mut usize) {
-    while input.get(*index).is_some_and(|byte| byte.is_ascii_whitespace()) {
+    while input
+        .get(*index)
+        .is_some_and(|byte| byte.is_ascii_whitespace())
+    {
         *index += 1;
     }
 }
@@ -180,7 +187,9 @@ fn is_name_char(byte: u8) -> bool {
 }
 
 fn token_boundary(input: &[u8], start: usize, length: usize) -> bool {
-    let before = start.checked_sub(1).and_then(|position| input.get(position));
+    let before = start
+        .checked_sub(1)
+        .and_then(|position| input.get(position));
     let after = input.get(start + length);
     before.is_none_or(|byte| byte.is_ascii_whitespace() || *byte == b'>')
         && after.is_none_or(|byte| byte.is_ascii_whitespace() || *byte == b'<')
@@ -210,7 +219,10 @@ mod tests {
     #[test]
     fn rejects_non_pdf_and_unterminated_strings() {
         let mut output = [0u8; 32];
-        assert_eq!(inspect(b"not a pdf", &mut output), Err(PdfError::InvalidHeader));
+        assert_eq!(
+            inspect(b"not a pdf", &mut output),
+            Err(PdfError::InvalidHeader)
+        );
         assert_eq!(
             inspect(b"%PDF-1.4 BT (broken", &mut output),
             Err(PdfError::UnterminatedString)
