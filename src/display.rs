@@ -627,16 +627,22 @@ fn file_manager_click(
                 }
                 set_file_manager_path(&path[..parent_length]);
                 FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
+                FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
+                FILE_MANAGER_DELETE_ARMED.store(0, Ordering::Release);
                 draw_desktop();
             }
         } else if pointer_x < window_x + 69 {
             let page_size = ((window_height.saturating_sub(88)) / 14).min(8).max(1);
             let current = FILE_MANAGER_PAGE_OFFSET.load(Ordering::Acquire);
             FILE_MANAGER_PAGE_OFFSET.store(current.saturating_sub(page_size), Ordering::Release);
+            FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
+            FILE_MANAGER_DELETE_ARMED.store(0, Ordering::Release);
             draw_desktop();
         } else if pointer_x < window_x + 110 {
             let page_size = ((window_height.saturating_sub(88)) / 14).min(8).max(1);
             FILE_MANAGER_PAGE_OFFSET.fetch_add(page_size, Ordering::AcqRel);
+            FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
+            FILE_MANAGER_DELETE_ARMED.store(0, Ordering::Release);
             draw_desktop();
         } else if pointer_x < window_x + 140 {
             FILE_MANAGER_EDIT_BUFFER
@@ -717,6 +723,7 @@ fn file_manager_click(
     child[cursor..cursor + count].copy_from_slice(&name[..count]);
     if !file_manager_selection_matches(&name[..count]) {
         set_file_manager_selection(&name[..count]);
+        FILE_MANAGER_STATUS.store(0, Ordering::Release);
         draw_desktop();
         return true;
     }
@@ -725,6 +732,7 @@ fn file_manager_click(
             set_file_manager_path(&child[..child_length]);
             FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
             FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
+            FILE_MANAGER_DELETE_ARMED.store(0, Ordering::Release);
             draw_desktop();
         }
         Ok(_) => {
