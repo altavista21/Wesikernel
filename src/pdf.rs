@@ -1,8 +1,11 @@
-//! Bounded PDF text extraction for the SawitOS document viewer.
+//! Bounded PDF content-stream text extraction with zlib/DEFLATE support.
 //!
-//! This parser intentionally supports uncompressed page content streams and
-//! PDF literal strings. It does not claim full PDF rendering or decompression.
-pub const MAX_INPUT: usize = 64 * 1024;
+//! The reader handles uncompressed and FlateDecode content streams, nested
+//! literal strings, escaped/octal characters, and basic page-tree counting.
+//! It does not yet rasterize embedded images, arbitrary vector paths, font
+//! subsets, transparency groups, or encrypted documents.
+pub const MAX_INPUT: usize = 8 * 1024;
+const MAX_INFLATED_STREAM: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PdfError {
@@ -11,6 +14,8 @@ pub enum PdfError {
     OutputTooSmall,
     NoTextObjects,
     UnterminatedString,
+    InvalidStream,
+    UnsupportedFilter,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,6 +24,7 @@ pub struct PdfInfo {
     pub version_minor: u8,
     pub page_count: usize,
     pub extracted_bytes: usize,
+    pub flate_streams: usize,
 }
 
 pub fn inspect(input: &[u8], output: &mut [u8]) -> Result<PdfInfo, PdfError> {
@@ -56,10 +62,87 @@ pub fn inspect(input: &[u8], output: &mut [u8]) -> Result<PdfInfo, PdfError> {
         index += 1;
     }
 
-    let mut written = 0usize;
+    let (mut written, mut found_text) = extract_literal_text(input, output, 0)?;
+    let mut flate_streams = 0usize;
+    let mut scan = 0usize;
+    while let Some(relative) = find_bytes(&input[scan..], b"stream") {
+        let stream_position = scan + relative;
+        if !token_boundary(input, stream_position, 6) {
+            scan = stream_position + 6;
+            continue;
+        }
+        let dictionary_start = find_last_bytes(&input[..stream_position], b"<<")
+            .unwrap_or(stream_position.saturating_sub(1024));
+        let dictionary = &input[dictionary_start..stream_position];
+        if !contains_bytes(dictionary, b"/FlateDecode") {
+            scan = stream_position + 6;
+            continue;
+        }
+
+        let mut data_start = stream_position + 6;
+        if input.get(data_start..data_start + 2) == Some(b"\r\n") {
+            data_start += 2;
+        } else if input.get(data_start) == Some(&b'\n') || input.get(data_start) == Some(&b'\r') {
+            data_start += 1;
+        } else {
+            return Err(PdfError::InvalidStream);
+        }
+
+        let stream_length = parse_direct_length(dictionary);
+        let data_end = if let Some(length) = stream_length {
+            data_start.checked_add(length).filter(|end| *end <= input.len())
+                .ok_or(PdfError::InvalidStream)?
+        } else {
+            let relative_end = find_bytes(&input[data_start..], b"endstream")
+                .ok_or(PdfError::InvalidStream)?;
+            let mut end = data_start + relative_end;
+            while end > data_start && matches!(input[end - 1], b'\r' | b'\n') {
+                end -= 1;
+            }
+            end
+        };
+        if data_end <= data_start {
+            return Err(PdfError::InvalidStream);
+        }
+
+        let mut inflated = [0u8; MAX_INFLATED_STREAM];
+        match crate::deflate::inflate_zlib(&input[data_start..data_end], &mut inflated) {
+            Ok(inflated_length) => {
+                let (next_written, stream_has_text) =
+                    extract_literal_text(&inflated[..inflated_length], output, written)?;
+                written = next_written;
+                found_text |= stream_has_text;
+                flate_streams += 1;
+            }
+            Err(_) => {
+                if !found_text {
+                    return Err(PdfError::UnsupportedFilter);
+                }
+            }
+        }
+        scan = data_end;
+    }
+
+    if !found_text {
+        return Err(PdfError::NoTextObjects);
+    }
+    Ok(PdfInfo {
+        version_major: major,
+        version_minor: minor,
+        page_count: pages,
+        extracted_bytes: written,
+        flate_streams,
+    })
+}
+
+fn extract_literal_text(
+    input: &[u8],
+    output: &mut [u8],
+    mut written: usize,
+) -> Result<(usize, bool), PdfError> {
     let mut in_text = false;
     let mut found_text = false;
-    index = 0;
+    let mut index = 0usize;
     while index < input.len() {
         if input[index..].starts_with(b"BT") && token_boundary(input, index, 2) {
             in_text = true;
@@ -110,39 +193,23 @@ pub fn inspect(input: &[u8], output: &mut [u8]) -> Result<PdfInfo, PdfError> {
                             }
                             _ => escaped,
                         };
-                        if written == output.len() {
-                            return Err(PdfError::OutputTooSmall);
-                        }
-                        output[written] = decoded;
-                        written += 1;
+                        write_byte(output, &mut written, decoded)?;
                         line_has_text |= decoded.is_ascii_graphic() || decoded == b' ';
                     }
                     b'(' => {
                         depth += 1;
-                        if written == output.len() {
-                            return Err(PdfError::OutputTooSmall);
-                        }
-                        output[written] = byte;
-                        written += 1;
+                        write_byte(output, &mut written, byte)?;
                         line_has_text = true;
                     }
                     b')' => {
                         depth -= 1;
                         if depth != 0 {
-                            if written == output.len() {
-                                return Err(PdfError::OutputTooSmall);
-                            }
-                            output[written] = byte;
-                            written += 1;
+                            write_byte(output, &mut written, byte)?;
                             line_has_text = true;
                         }
                     }
                     _ => {
-                        if written == output.len() {
-                            return Err(PdfError::OutputTooSmall);
-                        }
-                        output[written] = byte;
-                        written += 1;
+                        write_byte(output, &mut written, byte)?;
                         line_has_text |= byte.is_ascii_graphic() || byte == b' ';
                     }
                 }
@@ -161,16 +228,34 @@ pub fn inspect(input: &[u8], output: &mut [u8]) -> Result<PdfInfo, PdfError> {
         }
         index += 1;
     }
+    Ok((written, found_text))
+}
 
-    if !found_text {
-        return Err(PdfError::NoTextObjects);
+fn write_byte(output: &mut [u8], written: &mut usize, byte: u8) -> Result<(), PdfError> {
+    if *written >= output.len() {
+        return Err(PdfError::OutputTooSmall);
     }
-    Ok(PdfInfo {
-        version_major: major,
-        version_minor: minor,
-        page_count: pages,
-        extracted_bytes: written,
-    })
+    output[*written] = byte;
+    *written += 1;
+    Ok(())
+}
+
+fn parse_direct_length(dictionary: &[u8]) -> Option<usize> {
+    let position = find_bytes(dictionary, b"/Length")? + 7;
+    let mut cursor = position;
+    skip_whitespace(dictionary, &mut cursor);
+    let start = cursor;
+    while dictionary.get(cursor).is_some_and(u8::is_ascii_digit) {
+        cursor += 1;
+    }
+    if cursor == start || dictionary.get(cursor).is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'>') {
+        return None;
+    }
+    let mut value = 0usize;
+    for byte in &dictionary[start..cursor] {
+        value = value.checked_mul(10)?.checked_add(usize::from(*byte - b'0'))?;
+    }
+    Some(value)
 }
 
 fn skip_whitespace(input: &[u8], index: &mut usize) {
@@ -195,6 +280,24 @@ fn token_boundary(input: &[u8], start: usize, length: usize) -> bool {
         && after.is_none_or(|byte| byte.is_ascii_whitespace() || *byte == b'<')
 }
 
+fn find_bytes(input: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > input.len() {
+        return None;
+    }
+    input.windows(needle.len()).position(|window| window == needle)
+}
+
+fn find_last_bytes(input: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > input.len() {
+        return None;
+    }
+    input.windows(needle.len()).rposition(|window| window == needle)
+}
+
+fn contains_bytes(input: &[u8], needle: &[u8]) -> bool {
+    find_bytes(input, needle).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +309,7 @@ mod tests {
         let info = inspect(input, &mut output).unwrap();
         assert_eq!(info.page_count, 1);
         assert_eq!(&output[..info.extracted_bytes], b"SawitOS\n");
+        assert_eq!(info.flate_streams, 0);
     }
 
     #[test]
@@ -214,6 +318,21 @@ mod tests {
         let mut output = [0u8; 64];
         let info = inspect(input, &mut output).unwrap();
         assert_eq!(&output[..info.extracted_bytes], b"A(B) C\n");
+    }
+
+    #[test]
+    fn extracts_text_from_flate_decode_stream() {
+        let compressed = [
+            0x78, 0x9c, 0x73, 0x0a, 0x51, 0x70, 0x0a, 0x56, 0x08, 0x4e, 0x4d, 0x2e, 0x01, 0x00,
+            0x0e, 0x0a, 0x02, 0x8c,
+        ];
+        let mut input = b"%PDF-1.4\n1 0 obj << /Length 18 /Filter /FlateDecode >>\nstream\n".to_vec();
+        input.extend_from_slice(&compressed);
+        input.extend_from_slice(b"\nendstream\nendobj");
+        let mut output = [0u8; 128];
+        let info = inspect(&input, &mut output).unwrap();
+        assert_eq!(info.flate_streams, 1);
+        assert_eq!(&output[..info.extracted_bytes], b"PDF text\n");
     }
 
     #[test]
