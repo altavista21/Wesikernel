@@ -947,10 +947,7 @@ fn submit_kidang_address() -> bool {
     true
 }
 
-fn load_office_file(
-    path: &[u8],
-    output: &mut [u8],
-) -> Result<usize, crate::vfs::VfsError> {
+fn load_office_file(path: &[u8], output: &mut [u8]) -> Result<usize, crate::vfs::VfsError> {
     let mut file = crate::vfs::open(path, crate::vfs::OpenFlags::READ_ONLY)?;
     let mut used = 0usize;
     loop {
