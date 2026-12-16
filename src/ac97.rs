@@ -35,6 +35,8 @@ struct BufferDescriptor {
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static INITIALIZING: AtomicBool = AtomicBool::new(false);
 static MIXER_BASE: AtomicU16 = AtomicU16::new(0);
+static VENDOR_ID: AtomicU16 = AtomicU16::new(0);
+static DEVICE_ID: AtomicU16 = AtomicU16::new(0);
 static BUS_MASTER_BASE: AtomicU16 = AtomicU16::new(0);
 static REQUESTER: AtomicU64 = AtomicU64::new(0);
 static BDL_PHYSICAL: AtomicU64 = AtomicU64::new(0);
@@ -123,8 +125,8 @@ fn initialize(device: &PciDevice) -> Result<(), Ac97Error> {
     let requester = device.address;
     let mappings = [
         (frames[0], true, false),
-        (frames[1], false, true),
-        (frames[2], false, true),
+        (frames[1], true, false),
+        (frames[2], true, false),
     ];
     for (physical, readable, writable) in mappings {
         crate::vtd::map_dma_page_for_requester(
@@ -151,6 +153,8 @@ fn initialize(device: &PciDevice) -> Result<(), Ac97Error> {
     PCM_VIRTUAL[0].store(pcm0_virtual, Ordering::Relaxed);
     PCM_VIRTUAL[1].store(pcm1_virtual, Ordering::Relaxed);
     MIXER_BASE.store(mixer_base, Ordering::Relaxed);
+    VENDOR_ID.store(device.vendor_id, Ordering::Relaxed);
+    DEVICE_ID.store(device.device_id, Ordering::Relaxed);
     BUS_MASTER_BASE.store(bus_master_base, Ordering::Relaxed);
     REQUESTER.store(
         (u64::from(requester.bus) << 16)
@@ -314,10 +318,10 @@ pub fn info() -> Option<Ac97Info> {
     if !INITIALIZED.load(Ordering::Acquire) {
         return None;
     }
-    let requester = REQUESTER.load(Ordering::Acquire);
+    let _requester = REQUESTER.load(Ordering::Acquire);
     Some(Ac97Info {
-        vendor_id: 0,
-        device_id: 0,
+        vendor_id: VENDOR_ID.load(Ordering::Acquire),
+        device_id: DEVICE_ID.load(Ordering::Acquire),
         mixer_base: MIXER_BASE.load(Ordering::Acquire),
         bus_master_base: BUS_MASTER_BASE.load(Ordering::Acquire),
     })
