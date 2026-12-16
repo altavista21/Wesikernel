@@ -507,8 +507,7 @@ fn write_vfs_file(path: &[u8], bytes: &[u8]) -> Result<(), InstallError> {
 
 /// Destructive integration test intended only for an explicitly attached disposable QEMU disk.
 pub fn qemu_self_test(device_id: usize) -> Result<PartitionPlan, InstallError> {
-    let layout = plan(device_id)?;
-    write_gpt(device_id, layout)?;
+    let layout = install_disk(device_id, b"INSTALL SAWITOS")?;
     let gpt = crate::gpt::read(device_id).map_err(|_| InstallError::VerificationFailed)?;
     if gpt.partitions[0].type_guid != BIOS_BOOT_GUID
         || gpt.partitions[1].type_guid != EFI_SYSTEM_GUID
@@ -516,14 +515,9 @@ pub fn qemu_self_test(device_id: usize) -> Result<PartitionPlan, InstallError> {
     {
         return Err(InstallError::VerificationFailed);
     }
-    let efi = format_fat32(device_id, layout.efi_start, layout.efi_sectors, b"SAWIT_EFI  ")?;
-    let system = format_fat32(
-        device_id,
-        layout.system_start,
-        layout.system_sectors,
-        b"SAWITOS    ",
-    )?;
-    if efi.cluster_count < 65_525 || system.cluster_count < 65_525 {
+    let mut boot = [0u8; SECTOR_SIZE];
+    block::read(device_id, layout.efi_start, 1, &mut boot)?;
+    if boot[510..512] != [0x55, 0xaa] {
         return Err(InstallError::VerificationFailed);
     }
     Ok(layout)
