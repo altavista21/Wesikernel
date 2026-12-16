@@ -64,6 +64,7 @@ pub struct PartitionTable {
 }
 
 pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
+    let _ = crate::serial::write_line("[GPT READ] begin");
     let info = block::info(device_id)?;
     if info.sector_size != SECTOR_SIZE as u32 {
         return Err(GptError::UnsupportedSectorSize);
@@ -74,6 +75,7 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
 
     let mut mbr = [0_u8; SECTOR_SIZE];
     block::read(device_id, 0, 1, &mut mbr)?;
+    let _ = crate::serial::write_line("[GPT READ] protective MBR read");
     if mbr[510] != 0x55
         || mbr[511] != 0xaa
         || !(0..4).any(|index| mbr[446 + index * 16 + 4] == 0xee)
@@ -83,6 +85,7 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
 
     let mut header = [0_u8; SECTOR_SIZE];
     block::read(device_id, 1, 1, &mut header)?;
+    let _ = crate::serial::write_line("[GPT READ] primary header read");
     if &header[..8] != GPT_SIGNATURE {
         return Err(GptError::InvalidHeader);
     }
@@ -134,6 +137,7 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
     let mut partitions = [Partition::EMPTY; MAX_PARTITIONS];
     let mut crc = Crc32::new();
     let mut entry_buffer = [0_u8; READ_BYTES];
+    let _ = crate::serial::write_line("[GPT READ] primary entries read begin");
     let mut index = 0usize;
     let mut sector_offset = 0usize;
     while sector_offset < sectors {
@@ -179,6 +183,7 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
         }
         sector_offset += count;
     }
+    let _ = crate::serial::write_line("[GPT READ] primary entries read complete");
     if crc.finish() != entries_crc {
         return Err(GptError::InvalidEntryCrc);
     }
@@ -192,6 +197,7 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
 
     let mut backup_header = [0_u8; SECTOR_SIZE];
     block::read(device_id, backup_lba, 1, &mut backup_header)?;
+    let _ = crate::serial::write_line("[GPT READ] backup header read");
     if &backup_header[..8] != GPT_SIGNATURE
         || le32(&backup_header, 8)? != le32(&header, 8)?
         || le32(&backup_header, 12)? != 92
@@ -215,6 +221,7 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
         return Err(GptError::InvalidHeaderCrc);
     }
 
+    let _ = crate::serial::write_line("[GPT READ] backup entries read begin");
     let mut backup_entries_crc = Crc32::new();
     let mut sector_offset = 0usize;
     while sector_offset < sectors {
@@ -230,10 +237,12 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
         backup_entries_crc.update(&entry_buffer[..valid]);
         sector_offset += count;
     }
+    let _ = crate::serial::write_line("[GPT READ] backup entries read complete");
     if backup_entries_crc.finish() != entries_crc {
         return Err(GptError::InvalidEntryCrc);
     }
 
+    let _ = crate::serial::write_line("[GPT READ] complete");
     Ok(PartitionTable {
         disk_guid,
         first_usable_lba,
