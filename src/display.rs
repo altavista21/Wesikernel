@@ -3,8 +3,9 @@
 //! The first desktop is deliberately small: a desktop surface, status bar,
 //! taskbar, application tiles, and a text console rendered into the framebuffer.
 
+use core::cell::UnsafeCell;
 use core::ptr;
-use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 const FRAMEBUFFER_REQUEST_ID: [u64; 4] = [
     0xc7b1_dd30_df4c_8b88,
@@ -101,7 +102,11 @@ static MEDIA_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static MEDIA_PATH_LEN: AtomicU64 = AtomicU64::new(0);
 static MEDIA_STATUS: AtomicU64 = AtomicU64::new(0);
 static MEDIA_INFO: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-static MEDIA_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_SELECTED_DISK: AtomicU64 = AtomicU64::new(u64::MAX);
+static MEDIA_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);
+static MEDIA_FILE_LOCK: AtomicBool = AtomicBool::new(false);
+struct MediaFileBuffer(UnsafeCell<[u8; 1_048_576]>);
+unsafe impl Sync for MediaFileBuffer {}
+static MEDIA_FILE_BUFFER: MediaFileBuffer = MediaFileBuffer(UnsafeCell::new([0; 1_048_576]));\nstatic INSTALL_SELECTED_DISK: AtomicU64 = AtomicU64::new(u64::MAX);
 static INSTALL_CONFIRM: [AtomicU8; 32] = [const { AtomicU8::new(0) }; 32];
 static INSTALL_CONFIRM_LEN: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_STATUS: AtomicU64 = AtomicU64::new(0);
 static OFFICE_DOCUMENT: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
@@ -1723,7 +1728,7 @@ fn draw_window() {
         let status = match MEDIA_STATUS.load(Ordering::Acquire) {
             1 => "AUDIO SELESAI DIPUTAR",
             2 => "FILE TIDAK DITEMUKAN / GAGAL DIBUKA",
-            3 => "FILE TERLALU BESAR (BATAS 8 KB)",
+            3 => "FILE TERLALU BESAR (BATAS 1 MB)",
             4 => "FORMAT WAV TIDAK DIDUKUNG",
             _ => "PEMERIKSA WAV, BUKAN PEMUTAR AUDIO",
         };
@@ -2314,17 +2319,24 @@ fn load_pdf_document() {
 }
 
 fn inspect_wave_file() {
+    if MEDIA_FILE_LOCK
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        MEDIA_STATUS.store(5, Ordering::Release);
+        return;
+    }
     let path_len = (MEDIA_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
     let mut path = [0u8; 256];
     for (index, byte) in path[..path_len].iter_mut().enumerate() {
         *byte = MEDIA_PATH[index].load(Ordering::Relaxed);
     }
-    let mut input = [0u8; 8192];
     let result = (|| {
         let metadata = crate::vfs::stat(&path[..path_len]).map_err(|_| 2u64)?;
-        if metadata.size > input.len() as u64 {
+        if metadata.size > 1_048_576 {
             return Err(3);
         }
+        let input = unsafe { &mut *MEDIA_FILE_BUFFER.0.get() };
         let mut file = crate::vfs::open(&path[..path_len], crate::vfs::OpenFlags::READ_ONLY)
             .map_err(|_| 2u64)?;
         let read = file.read(0, &mut input[..metadata.size as usize]).map_err(|_| 2u64)?;
@@ -2349,6 +2361,7 @@ fn inspect_wave_file() {
         Ok(())
     })();
     MEDIA_STATUS.store(match result { Ok(()) => 1, Err(code) => code }, Ordering::Release);
+    MEDIA_FILE_LOCK.store(false, Ordering::Release);
 }
 
 pub fn installer_key(byte: u8) -> bool {
