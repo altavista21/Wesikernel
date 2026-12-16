@@ -4,7 +4,7 @@ set -euo pipefail
 kernel_elf="${1:?Usage: run-qemu-smoke.sh <kernel-elf> <limine-binary-directory>}"
 limine_root="${2:?Usage: run-qemu-smoke.sh <kernel-elf> <limine-binary-directory>}"
 
-for command in qemu-system-x86_64 xorriso timeout; do
+for command in qemu-system-x86_64 xorriso timeout python3 mkfs.fat mcopy; do
     command -v "$command" >/dev/null 2>&1 || {
         printf 'ERROR: required command not found: %s\n' "$command" >&2
         exit 1
@@ -231,4 +231,52 @@ if grep -Eq '(^|[[:space:]])(ERROR:|KERNEL PANIC:)' "$serial_log"; then
 fi
 
 cat "$serial_log"
-printf '%s\n' "QEMU smoke test passed: BSP/AP boot, interrupts, scheduler, DMAR, runtime QI invalidation fences, staged per-page DMA permissions, safe unmap, and fail-closed device DMA policy verified."
+# Reboot the newly installed disk using the legacy BIOS path.
+bios_log="$work_dir/installed-bios.log"
+set +e
+timeout --signal=TERM --kill-after=5s 30s qemu-system-x86_64 -machine q35 -device intel-iommu -cpu max -smp 2 -m 512M -drive "file=$installer_disk,format=raw,if=none,id=installed-disk" -device ide-hd,drive=installed-disk,bus=ide.0,serial="WESIKERNEL-INSTALL  " -boot c -display none -serial "file:$bios_log" -monitor none -no-reboot -no-shutdown
+bios_status=$?
+set -e
+if [[ "$bios_status" -ne 124 ]]; then
+    printf 'ERROR: BIOS-installed disk boot exited with status %s\n' "$bios_status" >&2
+    [[ -f "$bios_log" ]] && cat "$bios_log" >&2
+    exit 1
+fi
+for marker in "Wesikernel: boot sequence started" "[OK] SawitOS installer disk already partitioned"; do
+    if ! grep -Fq "$marker" "$bios_log"; then
+        printf 'ERROR: BIOS boot verification missing marker: %s\n' "$marker" >&2
+        cat "$bios_log" >&2
+        exit 1
+    fi
+done
+
+# Reboot the same installed disk with OVMF to verify the removable UEFI path.
+ovmf_code="$(find /usr/share/OVMF -maxdepth 1 -type f -name 'OVMF_CODE*.fd' -print -quit)"
+ovmf_vars_template="$(find /usr/share/OVMF -maxdepth 1 -type f -name 'OVMF_VARS*.fd' -print -quit)"
+if [[ -z "$ovmf_code" || -z "$ovmf_vars_template" ]]; then
+    printf '%s\n' 'ERROR: OVMF firmware files are missing; UEFI boot cannot be validated.' >&2
+    exit 1
+fi
+ovmf_vars="$work_dir/OVMF_VARS.fd"
+cp "$ovmf_vars_template" "$ovmf_vars"
+uefi_log="$work_dir/installed-uefi.log"
+set +e
+timeout --signal=TERM --kill-after=5s 30s qemu-system-x86_64 -machine q35 -device intel-iommu -cpu max -smp 2 -m 512M -drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" -drive "if=pflash,format=raw,file=$ovmf_vars" -drive "file=$installer_disk,format=raw,if=none,id=installed-uefi-disk" -device ide-hd,drive=installed-uefi-disk,bus=ide.0,serial="WESIKERNEL-INSTALL  " -boot c -display none -serial "file:$uefi_log" -monitor none -no-reboot -no-shutdown
+uefi_status=$?
+set -e
+if [[ "$uefi_status" -ne 124 ]]; then
+    printf 'ERROR: UEFI-installed disk boot exited with status %s\n' "$uefi_status" >&2
+    [[ -f "$uefi_log" ]] && cat "$uefi_log" >&2
+    exit 1
+fi
+for marker in "Wesikernel: boot sequence started" "[OK] SawitOS installer disk already partitioned"; do
+    if ! grep -Fq "$marker" "$uefi_log"; then
+        printf 'ERROR: UEFI boot verification missing marker: %s\n' "$marker" >&2
+        cat "$uefi_log" >&2
+        exit 1
+    fi
+done
+
+printf '%s\n' "SawitOS installer verified: GPT/FAT32 written, BIOS booted, UEFI booted."
+
+printf '%s\n' "QEMU smoke test passed: kernel, installer, BIOS and UEFI disk boots verified."
