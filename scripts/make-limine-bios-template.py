@@ -66,7 +66,7 @@ def build_gpt(path):
 
 
 def main():
-    if len(sys.argv) != 5:
+    if len(sys.argv) != 6:
         raise SystemExit("usage: make-limine-bios-template.py LIMINE_TOOL LIMINE_BIOS_SYS CONFIG STAGE1_OUT STAGE2_OUT")
     tool, bios_sys, config, stage1_out, stage2_out = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix="sawitos-bios-") as directory:
