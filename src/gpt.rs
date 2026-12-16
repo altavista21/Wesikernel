@@ -129,16 +129,25 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
         return Err(GptError::OutOfRange);
     }
 
+    const SECTORS_PER_READ: usize = 8;
+    const READ_BYTES: usize = SECTORS_PER_READ * SECTOR_SIZE;
     let mut partitions = [Partition::EMPTY; MAX_PARTITIONS];
     let mut crc = Crc32::new();
-    let mut sector = [0_u8; SECTOR_SIZE];
-    let mut copied = 0usize;
+    let mut entry_buffer = [0_u8; READ_BYTES];
     let mut index = 0usize;
-    for sector_index in 0..sectors {
-        block::read(device_id, entries_lba + sector_index as u64, 1, &mut sector)?;
-        let valid = (entries_bytes - copied).min(SECTOR_SIZE);
-        crc.update(&sector[..valid]);
-        for chunk in sector[..valid].chunks_exact(ENTRY_SIZE) {
+    let mut sector_offset = 0usize;
+    while sector_offset < sectors {
+        let count = (sectors - sector_offset).min(SECTORS_PER_READ);
+        let byte_offset = sector_offset * SECTOR_SIZE;
+        let valid = (entries_bytes - byte_offset).min(count * SECTOR_SIZE);
+        block::read(
+            device_id,
+            entries_lba + sector_offset as u64,
+            count as u32,
+            &mut entry_buffer[..count * SECTOR_SIZE],
+        )?;
+        crc.update(&entry_buffer[..valid]);
+        for chunk in entry_buffer[..valid].chunks_exact(ENTRY_SIZE) {
             let mut partition = Partition::EMPTY;
             partition.type_guid.copy_from_slice(&chunk[..16]);
             if partition.type_guid != [0; 16] {
@@ -168,7 +177,7 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
             }
             index += 1;
         }
-        copied += valid;
+        sector_offset += count;
     }
     if crc.finish() != entries_crc {
         return Err(GptError::InvalidEntryCrc);
@@ -207,16 +216,19 @@ pub fn read(device_id: usize) -> Result<PartitionTable, GptError> {
     }
 
     let mut backup_entries_crc = Crc32::new();
-    for sector_index in 0..sectors {
+    let mut sector_offset = 0usize;
+    while sector_offset < sectors {
+        let count = (sectors - sector_offset).min(SECTORS_PER_READ);
+        let byte_offset = sector_offset * SECTOR_SIZE;
+        let valid = (entries_bytes - byte_offset).min(count * SECTOR_SIZE);
         block::read(
             device_id,
-            expected_backup_entries_lba + sector_index as u64,
-            1,
-            &mut sector,
+            expected_backup_entries_lba + sector_offset as u64,
+            count as u32,
+            &mut entry_buffer[..count * SECTOR_SIZE],
         )?;
-        let start = sector_index * SECTOR_SIZE;
-        let valid = (entries_bytes - start).min(SECTOR_SIZE);
-        backup_entries_crc.update(&sector[..valid]);
+        backup_entries_crc.update(&entry_buffer[..valid]);
+        sector_offset += count;
     }
     if backup_entries_crc.finish() != entries_crc {
         return Err(GptError::InvalidEntryCrc);
