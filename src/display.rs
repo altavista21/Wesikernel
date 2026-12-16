@@ -2283,6 +2283,23 @@ fn launch_app(app: u8) {
     match app {
         7 => load_document(),
         8 => load_spreadsheet(),
+        9 => {
+            let path = b"/fat32/SAWIT.PDF";
+            for (index, byte) in path.iter().copied().enumerate() {
+                PDF_PATH[index].store(byte, Ordering::Relaxed);
+            }
+            PDF_PATH_LEN.store(path.len() as u64, Ordering::Release);
+            PDF_TEXT_LEN.store(0, Ordering::Release);
+            PDF_STATUS.store(0, Ordering::Release);
+        }
+        10 => {
+            let path = b"/fat32/SAWIT.WAV";
+            for (index, byte) in path.iter().copied().enumerate() {
+                MEDIA_PATH[index].store(byte, Ordering::Relaxed);
+            }
+            MEDIA_PATH_LEN.store(path.len() as u64, Ordering::Release);
+            MEDIA_STATUS.store(0, Ordering::Release);
+        }
         _ => {}
     }
     if app == 4 {
@@ -2314,7 +2331,7 @@ fn launch_app(app: u8) {
         1 => b"surat /fat32/Surat.txt\n",
         2 => b"agenda /fat32/Notulen.txt\n",
         3 => b"csv /fat32/Data.csv\n",
-        4 | 5 | 6 | 7 | 8 => b"",
+        4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 => b"",
         _ => b"clear\n",
     };
     if !command.is_empty() {
