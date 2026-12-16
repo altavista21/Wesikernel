@@ -473,6 +473,7 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
         b"/installer-efi/boot".as_slice(),
         b"/installer-efi/EFI".as_slice(),
         b"/installer-efi/EFI/BOOT".as_slice(),
+        b"/installer-root/boot".as_slice(),
     ] {
         crate::vfs::create_dir(directory).map_err(|_| InstallError::FileSystem)?;
     }
@@ -483,7 +484,12 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
 
     let _ = crate::serial::write_line("[INSTALL DEBUG] copying kernel");
     write_vfs_file(b"/installer-efi/boot/wesikernel", kernel_bytes)?;
-    let _ = crate::serial::write_line("[INSTALL DEBUG] kernel copied");
+    write_vfs_file(b"/installer-root/boot/wesikernel", kernel_bytes)?;
+    let _ = crate::serial::write_line("[INSTALL DEBUG] kernel copied to EFI and system volumes");
+    write_vfs_file(
+        b"/installer-root/boot/limine.conf",
+        INSTALLED_LIMINE_CONFIG,
+    )?;
     write_vfs_file(b"/installer-efi/EFI/BOOT/BOOTX64.EFI", efi_bytes)?;
     let _ = crate::serial::write_line("[INSTALL DEBUG] EFI loader copied");
     write_vfs_file(
