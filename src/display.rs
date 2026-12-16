@@ -1777,12 +1777,12 @@ fn draw_window() {
         let mut row = 0usize;
         while start < text_len && row < max_rows {
             let end = (start + max_columns).min(text_len);
-            let line_end = text[start..end].iter().position(|byte| *byte == b'\\n')
+            let line_end = text[start..end].iter().position(|byte| *byte == b'\n')
                 .map(|offset| start + offset).unwrap_or(end);
             if let Ok(line) = core::str::from_utf8(&text[start..line_end]) {
                 draw_text(x + 14, y + 130 + row as u64 * 11, line, 0x001a303d);
             }
-            start = if line_end < text_len && text[line_end] == b'\\n' { line_end + 1 } else { end };
+            start = if line_end < text_len && text[line_end] == b'\n' { line_end + 1 } else { end };
             row += 1;
         }
         return;
@@ -2231,7 +2231,7 @@ pub fn media_key(byte: u8) -> bool {
     }
     if byte == 27 {
         MEDIA_INPUT_FOCUSED.store(0, Ordering::Release);
-    } else if byte == b'\\n' {
+    } else if byte == b'\n' {
         MEDIA_INPUT_FOCUSED.store(0, Ordering::Release);
         inspect_wave_file();
     } else if byte == 8 || byte == 127 {
@@ -2257,7 +2257,7 @@ pub fn pdf_key(byte: u8) -> bool {
     }
     if byte == 27 {
         PDF_INPUT_FOCUSED.store(0, Ordering::Release);
-    } else if byte == b'\\n' {
+    } else if byte == b'\n' {
         PDF_INPUT_FOCUSED.store(0, Ordering::Release);
         load_pdf_document();
     } else if byte == 8 || byte == 127 {
