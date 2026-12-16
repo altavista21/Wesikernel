@@ -98,7 +98,9 @@ static MEDIA_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static MEDIA_PATH_LEN: AtomicU64 = AtomicU64::new(0);
 static MEDIA_STATUS: AtomicU64 = AtomicU64::new(0);
 static MEDIA_INFO: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-static MEDIA_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_SELECTED_DISK: AtomicU64 = AtomicU64::new(u64::MAX);\nstatic INSTALL_CONFIRM: [AtomicU8; 32] = [const { AtomicU8::new(0) }; 32];\nstatic INSTALL_CONFIRM_LEN: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_STATUS: AtomicU64 = AtomicU64::new(0);
+static MEDIA_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_SELECTED_DISK: AtomicU64 = AtomicU64::new(u64::MAX);
+static INSTALL_CONFIRM: [AtomicU8; 32] = [const { AtomicU8::new(0) }; 32];
+static INSTALL_CONFIRM_LEN: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);\nstatic INSTALL_STATUS: AtomicU64 = AtomicU64::new(0);
 static OFFICE_DOCUMENT: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
 static OFFICE_DOCUMENT_LEN: AtomicU64 = AtomicU64::new(0);
 static OFFICE_DOCUMENT_FOCUS: AtomicU64 = AtomicU64::new(0);
@@ -1749,7 +1751,7 @@ fn draw_window() {
                 if visible_row >= 4 {
                     break;
                 }
-                let row_y = y + 75 + visible_row * 19;
+                let row_y = y + 72 + visible_row * 16;
                 fill_rect(
                     x + 12,
                     row_y,
@@ -1757,27 +1759,27 @@ fn draw_window() {
                     17,
                     if selected == device_id as u64 { 0x00d1e5e8 } else { 0x00e9edef },
                 );
-                draw_text(x + 18, row_y + 5, "DISK", 0x001a303d);
-                draw_number(x + 52, row_y + 5, device_id as u64);
+                draw_text(x + 18, row_y + 4, "DISK", 0x001a303d);
+                draw_number(x + 52, row_y + 4, device_id as u64);
                 let capacity_mb = info.sector_count
                     .saturating_mul(u64::from(info.sector_size)) / 1_000_000;
-                draw_number(x + 82, row_y + 5, capacity_mb);
-                draw_text(x + 135, row_y + 5, if info.read_only { "READ ONLY" } else { "WRITABLE" }, 0x003b6572);
+                draw_number(x + 82, row_y + 4, capacity_mb);
+                draw_text(x + 135, row_y + 4, if info.read_only { "READ ONLY" } else { "WRITABLE" }, 0x003b6572);
                 visible_row += 1;
             }
         }
-        draw_text(x + 14, y + 154, "KONFIRMASI: KETIK INSTALL SAWITOS", 0x001a303d);
-        fill_rect(x + 12, y + 166, window_width - 24, 20, 0x00dce5e8);
+        draw_text(x + 14, y + 138, "KONFIRMASI: KETIK INSTALL SAWITOS", 0x001a303d);
+        fill_rect(x + 12, y + 150, window_width - 24, 18, 0x00dce5e8);
         let confirm_len = (INSTALL_CONFIRM_LEN.load(Ordering::Acquire) as usize).min(32);
         let mut confirmation = [0u8; 32];
         for (index, byte) in confirmation[..confirm_len].iter_mut().enumerate() {
             *byte = INSTALL_CONFIRM[index].load(Ordering::Relaxed);
         }
         if let Ok(value) = core::str::from_utf8(&confirmation[..confirm_len]) {
-            draw_text(x + 18, y + 172, value, 0x001a303d);
+            draw_text(x + 18, y + 155, value, 0x001a303d);
         }
-        fill_rect(x + 12, y + 190, window_width - 24, 20, 0x003b6572);
-        draw_text(x + 20, y + 197, "PASANG SAWITOS KE DISK TERPILIH", 0x00ffffff);
+        fill_rect(x + 12, y + 172, window_width - 24, 20, 0x003b6572);
+        draw_text(x + 20, y + 179, "PASANG SAWITOS KE DISK TERPILIH", 0x00ffffff);
         let status = match INSTALL_STATUS.load(Ordering::Acquire) {
             1 => "INSTALASI BIOS/UEFI BERHASIL",
             2 => "KONFIRMASI SALAH",
@@ -1786,7 +1788,7 @@ fn draw_window() {
             5 => "GAGAL MENULIS DISK / FILE",
             _ => "PILIH DISK, KETIK KONFIRMASI, LALU PASANG",
         };
-        draw_text(x + 14, y + 216, status, if INSTALL_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
+        draw_text(x + 14, y + 196, status, if INSTALL_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
         return;
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 9 {
@@ -2128,8 +2130,8 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
             return;
         }
         if window.app == 11 {
-            if y >= wy + 72 && y < wy + 150 {
-                let row = y.saturating_sub(wy + 75) / 19;
+            if y >= wy + 70 && y < wy + 138 {
+                let row = y.saturating_sub(wy + 72) / 16;
                 let mut visible_row = 0u64;
                 for device_id in 0..crate::block::MAX_BLOCK_DEVICES {
                     if crate::block::info(device_id).is_ok() {
@@ -2143,12 +2145,12 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
                     }
                 }
             }
-            if y >= wy + 164 && y < wy + 188 {
+            if y >= wy + 148 && y < wy + 170 {
                 INSTALL_INPUT_FOCUSED.store(1, Ordering::Release);
                 draw_desktop();
                 return;
             }
-            if y >= wy + 188 && y < wy + 214 {
+            if y >= wy + 170 && y < wy + 194 {
                 let selected = INSTALL_SELECTED_DISK.load(Ordering::Acquire);
                 let length = (INSTALL_CONFIRM_LEN.load(Ordering::Acquire) as usize).min(32);
                 let mut phrase = [0u8; 32];
@@ -2329,7 +2331,7 @@ pub fn installer_key(byte: u8) -> bool {
     {
         return false;
     }
-    if byte == 27 || byte == b'\\n' {
+    if byte == 27 || byte == b'\n' {
         INSTALL_INPUT_FOCUSED.store(0, Ordering::Release);
     } else if byte == 8 || byte == 127 {
         let length = (INSTALL_CONFIRM_LEN.load(Ordering::Acquire) as usize).min(32);
