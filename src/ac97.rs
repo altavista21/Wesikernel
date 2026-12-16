@@ -23,6 +23,8 @@ const PO_CR: u16 = 0x1b;
 const PO_RUN: u8 = 1;
 const PO_BCIS: u16 = 1 << 3;
 const PO_LVBCI: u16 = 1 << 2;
+const CODEC_READY: u32 = 1 << 8;
+const CODEC_POWER_READY: u16 = 0x000f;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -165,24 +167,35 @@ fn initialize(device: &PciDevice) -> Result<(), Ac97Error> {
 
     pci::enable_bus_mastering(requester).map_err(|_| Ac97Error::Pci)?;
 
-    // Cold-reset the AC-link and wait for the primary codec-ready indication.
+    // Release AC_RESET# and allow the codec's analog references to settle.
     io_outl(bus_master_base + GLOB_CNT, 0x02);
-    let mut ready = false;
-    for _ in 0..2_000_000 {
-        if io_inl(bus_master_base + GLOB_STA) & 1 != 0 {
-            ready = true;
-            break;
-        }
-        core::hint::spin_loop();
+    for _ in 0..12 {
+        crate::pit::delay_microseconds(50_000).map_err(|_| Ac97Error::CodecNotReady)?;
     }
-    if !ready {
+    if io_inl(bus_master_base + GLOB_STA) & CODEC_READY == 0 {
         let _ = pci::disable_bus_mastering(requester);
         return Err(Ac97Error::CodecNotReady);
     }
 
-    // Unmute and set conservative full-scale output on master and PCM channels.
+    // Bring the analog codec sections up before touching mixer registers.
+    io_outw(mixer_base + 0x26, 0x0000);
+    let mut power_ready = false;
+    for _ in 0..12 {
+        crate::pit::delay_microseconds(50_000).map_err(|_| Ac97Error::CodecNotReady)?;
+        if io_inw(mixer_base + 0x26) & CODEC_POWER_READY == CODEC_POWER_READY {
+            power_ready = true;
+            break;
+        }
+    }
+    if !power_ready {
+        let _ = pci::disable_bus_mastering(requester);
+        return Err(Ac97Error::CodecNotReady);
+    }
+
+    // Reset mixer defaults, unmute master output, and leave PCM headroom.
+    io_outw(mixer_base, 0x0000);
     io_outw(mixer_base + 0x02, 0x0000);
-    io_outw(mixer_base + 0x18, 0x0000);
+    io_outw(mixer_base + 0x18, 0x0808);
     io_outw(bus_master_base + PO_SR, 0x001c);
     INITIALIZED.store(true, Ordering::Release);
     Ok(())
