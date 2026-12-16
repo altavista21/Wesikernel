@@ -1401,9 +1401,10 @@ pub extern "C" fn _start() -> ! {
                                                                     );
                                                                     match run_pdf_qemu_self_test() {
                                                                         Ok(()) => {
-                                                                            let _ = serial::write_line(
-                                                                                "[OK] PDF FlateDecode QEMU test: compressed page text extracted",
-                                                                            );
+                                                                            let _ =
+                                                                                serial::write_line(
+                                                                                    "[OK] PDF FlateDecode QEMU test: compressed page text extracted",
+                                                                                );
                                                                         }
                                                                         Err(error) => {
                                                                             let _ = writeln!(
