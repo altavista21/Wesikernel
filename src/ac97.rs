@@ -317,6 +317,19 @@ fn play_chunk(
 
     let base = BUS_MASTER_BASE.load(Ordering::Acquire);
     let descriptor_count = if output_frames > FRAMES_PER_PAGE { 2 } else { 1 };
+    io_outb(base + PO_CR, 1 << 1);
+    let mut reset = false;
+    for _ in 0..100_000 {
+        if io_inb(base + PO_CR) & (1 << 1) == 0 {
+            reset = true;
+            break;
+        }
+        core::hint::spin_loop();
+    }
+    if !reset {
+        return Err(Ac97Error::PlaybackTimeout);
+    }
+    io_outb(base + PO_CR, 0);
     io_outw(base + PO_SR, PO_BCIS | PO_LVBCI);
     io_outl(base + PO_BDBAR, BDL_PHYSICAL.load(Ordering::Acquire) as u32);
     io_outb(base + PO_LVI, (descriptor_count - 1) as u8);
