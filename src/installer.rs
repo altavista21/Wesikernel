@@ -578,13 +578,19 @@ fn write_gpt_entries(
     start_lba: u64,
     entries: &[u8; GPT_ENTRY_BYTES],
 ) -> Result<(), InstallError> {
-    for index in 0..GPT_ENTRY_SECTORS as usize {
+    // AHCI currently uses one 4 KiB DMA data page per command.
+    // Write the GPT entry array in aligned 8-sector batches to avoid
+    // issuing 32 separate commands for each 16 KiB GPT copy.
+    const GPT_WRITE_SECTORS: usize = 8;
+    for index in (0..GPT_ENTRY_SECTORS as usize).step_by(GPT_WRITE_SECTORS) {
+        let count = (GPT_ENTRY_SECTORS as usize - index).min(GPT_WRITE_SECTORS);
         let start = index * SECTOR_SIZE;
+        let end = start + count * SECTOR_SIZE;
         block::write(
             device_id,
             start_lba + index as u64,
-            1,
-            &entries[start..start + SECTOR_SIZE],
+            count as u32,
+            &entries[start..end],
         )?;
     }
     Ok(())
