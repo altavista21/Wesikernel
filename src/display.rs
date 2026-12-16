@@ -1668,6 +1668,48 @@ fn draw_window() {
         draw_text(x + 14, y + 188, "KLIK BARIS UNTUK MENGUBAH", 0x00556870);
         return;
     }
+    if ACTIVE_APP.load(Ordering::Acquire) == 9 {
+        draw_text(x + 14, y + 42, "PDF TEXT VIEWER", 0x001a303d);
+        fill_rect(x + 12, y + 58, window_width - 24, 25, 0x00dce5e8);
+        let path_len = (PDF_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
+        let mut path = [0_u8; 256];
+        for (index, byte) in path[..path_len].iter_mut().enumerate() {
+            *byte = PDF_PATH[index].load(Ordering::Relaxed);
+        }
+        if let Ok(value) = core::str::from_utf8(&path[..path_len]) {
+            draw_text(x + 18, y + 67, value, 0x001a303d);
+        }
+        draw_text(x + 14, y + 91, "KLIK LALU KETIK LOKASI, ENTER UNTUK BUKA", 0x00556870);
+        let status = match PDF_STATUS.load(Ordering::Acquire) {
+            1 => "PDF TERBACA (TEKS SAJA)",
+            2 => "UKURAN FILE DI ATAS 8 KB / BUKAN FILE",
+            3 => "FILE TIDAK DAPAT DIBUKA",
+            4 => "GAGAL MEMBACA FILE",
+            5 => "FORMAT PDF BELUM DIDUKUNG / TEKS TERKOMPRES",
+            _ => "MASUKKAN LOKASI FILE PDF",
+        };
+        draw_text(x + 14, y + 108, status, if PDF_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
+        let text_len = (PDF_TEXT_LEN.load(Ordering::Acquire) as usize).min(4096);
+        let mut text = [0_u8; 4096];
+        for (index, byte) in text[..text_len].iter_mut().enumerate() {
+            *byte = PDF_TEXT[index].load(Ordering::Relaxed);
+        }
+        let max_columns = ((window_width - 32) / 7).max(1) as usize;
+        let max_rows = ((window_height.saturating_sub(132)) / 11).min(7) as usize;
+        let mut start = 0usize;
+        let mut row = 0usize;
+        while start < text_len && row < max_rows {
+            let end = (start + max_columns).min(text_len);
+            let line_end = text[start..end].iter().position(|byte| *byte == b'\\n')
+                .map(|offset| start + offset).unwrap_or(end);
+            if let Ok(line) = core::str::from_utf8(&text[start..line_end]) {
+                draw_text(x + 14, y + 130 + row as u64 * 11, line, 0x001a303d);
+            }
+            start = if line_end < text_len && text[line_end] == b'\\n' { line_end + 1 } else { end };
+            row += 1;
+        }
+        return;
+    }
     if ACTIVE_APP.load(Ordering::Acquire) == 6 {
         draw_text(x + 14, y + 42, "KIDANG BROWSER", 0x001a303d);
         fill_rect(x + 12, y + 60, window_width - 24, 27, 0x00dce5e8);
@@ -1964,6 +2006,11 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
         if (window.app == 7 || window.app == 8) && office_click(window.app, x, y, wx, wy, ww) {
             return;
         }
+        if window.app == 9 && x >= wx + 8 && x < wx + ww - 8 && y >= wy + 54 && y < wy + 88 {
+            PDF_INPUT_FOCUSED.store(1, Ordering::Release);
+            draw_desktop();
+            return;
+        }
         if window.app == 6 && kidang_click(x, y, wx, wy, ww) {
             return;
         }
@@ -2032,6 +2079,65 @@ fn topmost_window_at(x: u64, y: u64) -> Option<crate::window_manager::Window> {
         }
     }
     selected
+}
+
+fn load_pdf_document() {
+    let path_len = (PDF_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
+    let mut path = [0_u8; 256];
+    for (index, byte) in path[..path_len].iter_mut().enumerate() {
+        *byte = PDF_PATH[index].load(Ordering::Relaxed);
+    }
+    let mut input = [0_u8; 8192];
+    let result = (|| {
+        let metadata = crate::vfs::stat(&path[..path_len]).map_err(|_| 1_u64)?;
+        if metadata.node_type != crate::vfs::NodeType::File || metadata.size > input.len() as u64 {
+            return Err(2);
+        }
+        let mut file = crate::vfs::open(&path[..path_len], crate::vfs::OpenFlags::READ_ONLY)
+            .map_err(|_| 3_u64)?;
+        let read = file.read(0, &mut input[..metadata.size as usize]).map_err(|_| 4_u64)?;
+        let _ = file.close();
+        if read != metadata.size as usize {
+            return Err(4);
+        }
+        let mut extracted = [0_u8; 4096];
+        let info = crate::pdf::inspect(&input[..read], &mut extracted).map_err(|_| 5_u64)?;
+        for (index, byte) in extracted[..info.extracted_bytes].iter().copied().enumerate() {
+            PDF_TEXT[index].store(byte, Ordering::Relaxed);
+        }
+        PDF_TEXT_LEN.store(info.extracted_bytes as u64, Ordering::Release);
+        Ok(info.page_count)
+    })();
+    PDF_STATUS.store(match result {
+        Ok(_) => 1,
+        Err(code) => code,
+    }, Ordering::Release);
+}
+
+pub fn pdf_key(byte: u8) -> bool {
+    if ACTIVE_APP.load(Ordering::Acquire) != 9 || PDF_INPUT_FOCUSED.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    if byte == 27 {
+        PDF_INPUT_FOCUSED.store(0, Ordering::Release);
+    } else if byte == b'\\n' {
+        PDF_INPUT_FOCUSED.store(0, Ordering::Release);
+        load_pdf_document();
+    } else if byte == 8 || byte == 127 {
+        let length = (PDF_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
+        if length > 0 {
+            PDF_PATH[length - 1].store(0, Ordering::Relaxed);
+            PDF_PATH_LEN.store((length - 1) as u64, Ordering::Release);
+        }
+    } else if (0x20..=0x7e).contains(&byte) {
+        let length = (PDF_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
+        if length < 256 {
+            PDF_PATH[length].store(byte, Ordering::Relaxed);
+            PDF_PATH_LEN.store((length + 1) as u64, Ordering::Release);
+        }
+    }
+    draw_desktop();
+    true
 }
 
 fn launch_app(app: u8) {
