@@ -90,11 +90,13 @@ pub fn inspect(input: &[u8], output: &mut [u8]) -> Result<PdfInfo, PdfError> {
 
         let stream_length = parse_direct_length(dictionary);
         let data_end = if let Some(length) = stream_length {
-            data_start.checked_add(length).filter(|end| *end <= input.len())
+            data_start
+                .checked_add(length)
+                .filter(|end| *end <= input.len())
                 .ok_or(PdfError::InvalidStream)?
         } else {
-            let relative_end = find_bytes(&input[data_start..], b"endstream")
-                .ok_or(PdfError::InvalidStream)?;
+            let relative_end =
+                find_bytes(&input[data_start..], b"endstream").ok_or(PdfError::InvalidStream)?;
             let mut end = data_start + relative_end;
             while end > data_start && matches!(input[end - 1], b'\r' | b'\n') {
                 end -= 1;
@@ -248,12 +250,18 @@ fn parse_direct_length(dictionary: &[u8]) -> Option<usize> {
     while dictionary.get(cursor).is_some_and(u8::is_ascii_digit) {
         cursor += 1;
     }
-    if cursor == start || dictionary.get(cursor).is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'>') {
+    if cursor == start
+        || dictionary
+            .get(cursor)
+            .is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'>')
+    {
         return None;
     }
     let mut value = 0usize;
     for byte in &dictionary[start..cursor] {
-        value = value.checked_mul(10)?.checked_add(usize::from(*byte - b'0'))?;
+        value = value
+            .checked_mul(10)?
+            .checked_add(usize::from(*byte - b'0'))?;
     }
     Some(value)
 }
@@ -284,14 +292,18 @@ fn find_bytes(input: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || needle.len() > input.len() {
         return None;
     }
-    input.windows(needle.len()).position(|window| window == needle)
+    input
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 fn find_last_bytes(input: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || needle.len() > input.len() {
         return None;
     }
-    input.windows(needle.len()).rposition(|window| window == needle)
+    input
+        .windows(needle.len())
+        .rposition(|window| window == needle)
 }
 
 fn contains_bytes(input: &[u8], needle: &[u8]) -> bool {
