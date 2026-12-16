@@ -8,7 +8,6 @@ const SECTOR_SIZE: usize = 512;
 const GPT_SIGNATURE: &[u8; 8] = b"EFI PART";
 const MAX_PARTITIONS: usize = 128;
 const ENTRY_SIZE: usize = 128;
-const ENTRIES_PER_SECTOR: usize = SECTOR_SIZE / ENTRY_SIZE;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GptError {
