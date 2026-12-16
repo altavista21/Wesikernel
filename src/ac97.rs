@@ -170,7 +170,10 @@ fn initialize(device: &PciDevice) -> Result<(), Ac97Error> {
     // Release AC_RESET# and allow the codec's analog references to settle.
     io_outl(bus_master_base + GLOB_CNT, 0x02);
     for _ in 0..12 {
-        crate::pit::delay_microseconds(50_000).map_err(|_| Ac97Error::CodecNotReady)?;
+        if crate::pit::delay_microseconds(50_000).is_err() {
+            let _ = pci::disable_bus_mastering(requester);
+            return Err(Ac97Error::CodecNotReady);
+        }
     }
     if io_inl(bus_master_base + GLOB_STA) & CODEC_READY == 0 {
         let _ = pci::disable_bus_mastering(requester);
@@ -181,7 +184,10 @@ fn initialize(device: &PciDevice) -> Result<(), Ac97Error> {
     io_outw(mixer_base + 0x26, 0x0000);
     let mut power_ready = false;
     for _ in 0..12 {
-        crate::pit::delay_microseconds(50_000).map_err(|_| Ac97Error::CodecNotReady)?;
+        if crate::pit::delay_microseconds(50_000).is_err() {
+            let _ = pci::disable_bus_mastering(requester);
+            return Err(Ac97Error::CodecNotReady);
+        }
         if io_inw(mixer_base + 0x26) & CODEC_POWER_READY == CODEC_POWER_READY {
             power_ready = true;
             break;
