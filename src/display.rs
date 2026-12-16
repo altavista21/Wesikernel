@@ -88,6 +88,14 @@ static FILE_MANAGER_EDIT_MODE: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_STATUS: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_EDIT_LEN: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_EDIT_BUFFER: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+static PDF_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+static PDF_PATH_LEN: AtomicU64 = AtomicU64::new(0);
+static PDF_TEXT: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
+static PDF_TEXT_LEN: AtomicU64 = AtomicU64::new(0);
+static PDF_STATUS: AtomicU64 = AtomicU64::new(0);
+static PDF_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);
+static PDF_DOCUMENT: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+static PDF_DOCUMENT_LEN: AtomicU64 = AtomicU64::new(0);
 static OFFICE_DOCUMENT: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
 static OFFICE_DOCUMENT_LEN: AtomicU64 = AtomicU64::new(0);
 static OFFICE_DOCUMENT_FOCUS: AtomicU64 = AtomicU64::new(0);
@@ -808,7 +816,7 @@ fn draw_application_menu() {
         36
     };
     let menu_width = width.min(224);
-    let menu_height = row_height * 9 + 42;
+    let menu_height = row_height * 10 + 42;
     let x = 8;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
     fill_rect(x + 3, y + 3, menu_width, menu_height, 0x0015232b);
@@ -1875,7 +1883,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
             MENU_OPEN.store(0, Ordering::Release);
             if y >= my + 34 {
                 let row = y.saturating_sub(my + 34) / row_height;
-                if row < 9 {
+                if row < 10 {
                     launch_app(row as u8);
                     return;
                 }
