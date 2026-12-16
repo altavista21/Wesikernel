@@ -808,7 +808,7 @@ fn menu_bounds() -> (u64, u64, u64, u64, u64) {
     let height = HEIGHT.load(Ordering::Acquire);
     let compact = height < 360;
     let row_height = if compact { 30 } else { 36 };
-    let menu_height = row_height * 6 + 42;
+    let menu_height = row_height * 7 + 42;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
     (
         8,
