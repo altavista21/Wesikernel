@@ -442,10 +442,10 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
         for (index, byte) in edit[..edit_len].iter_mut().enumerate() {
             *byte = FILE_MANAGER_EDIT_BUFFER[index].load(Ordering::Relaxed);
         }
-        fill_rect(x + 12, y + 82, window_width - 24, 24, 0x00dce5e8);
-        draw_text(x + 18, y + 91, if edit_mode == 1 { "NAMA BARU:" } else { "TUJUAN:" }, 0x001a303d);
+        fill_rect(x + 12, y + window_height - 42, window_width - 24, 24, 0x00dce5e8);
+        draw_text(x + 18, y + window_height - 33, if edit_mode == 1 { "NAMA BARU:" } else { "TUJUAN:" }, 0x001a303d);
         if let Ok(value) = core::str::from_utf8(&edit[..edit_len]) {
-            draw_text(x + 100, y + 91, value, 0x001a303d);
+            draw_text(x + 100, y + window_height - 33, value, 0x001a303d);
         }
     }
 
