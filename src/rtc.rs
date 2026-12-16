@@ -187,10 +187,10 @@ pub fn read_datetime() -> Result<RtcDateTime, RtcError> {
         }
 
         let year_value = decode_value(year, binary_mode)?;
-        let century_value = if century == 0 || century == 0xff {
-            if year_value >= 70 { 19 } else { 20 }
-        } else {
-            decode_value(century, binary_mode)?
+        let century_value = match decode_value(century, binary_mode) {
+            Ok(value) if value == 19 || value == 20 => value,
+            _ if year_value >= 70 => 19,
+            _ => 20,
         };
         let full_year = u16::from(century_value) * 100 + u16::from(year_value);
         return RtcDateTime {
