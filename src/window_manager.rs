@@ -164,6 +164,37 @@ pub fn move_to(slot: usize, x: u64, y: u64) -> bool {
     true
 }
 
+/// Cycles focus to the next visible window in z-order, wrapping at the top.
+pub fn cycle_focus() -> Option<usize> {
+    lock();
+    let current = ACTIVE.load(Ordering::Relaxed);
+    let current_z = if current < MAX_WINDOWS as u64
+        && WINDOWS[current as usize].state.load(Ordering::Relaxed) == OPEN
+    {
+        WINDOWS[current as usize].z.load(Ordering::Relaxed)
+    } else {
+        0
+    };
+
+    let next = WINDOWS
+        .iter()
+        .enumerate()
+        .filter(|(_, window)| window.state.load(Ordering::Relaxed) == OPEN)
+        .filter(|(_, window)| window.z.load(Ordering::Relaxed) > current_z)
+        .min_by_key(|(_, window)| window.z.load(Ordering::Relaxed))
+        .map(|(index, _)| index)
+        .or_else(|| highest_visible());
+
+    if let Some(slot) = next {
+        WINDOWS[slot]
+            .z
+            .store(NEXT_Z.fetch_add(1, Ordering::Relaxed), Ordering::Relaxed);
+        ACTIVE.store(slot as u64, Ordering::Release);
+    }
+    unlock();
+    next
+}
+
 /// Returns a consistent snapshot of one occupied slot.
 pub fn get(slot: usize) -> Option<Window> {
     if slot >= MAX_WINDOWS {
