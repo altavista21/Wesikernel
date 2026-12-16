@@ -484,22 +484,33 @@ pub fn install_disk(device_id: usize, confirmation: &[u8]) -> Result<PartitionPl
 
     let _ = crate::serial::write_line("[INSTALL DEBUG] copying kernel");
     write_vfs_file(b"/installer-efi/boot/wesikernel", kernel_bytes)?;
+    verify_vfs_file(b"/installer-efi/boot/wesikernel", kernel_bytes)?;
     write_vfs_file(b"/installer-root/boot/wesikernel", kernel_bytes)?;
-    let _ = crate::serial::write_line("[INSTALL DEBUG] kernel copied to EFI and system volumes");
+    verify_vfs_file(b"/installer-root/boot/wesikernel", kernel_bytes)?;
+    let _ = crate::serial::write_line("[OK] installed kernel readback verified on EFI and system FAT32 volumes");
     write_vfs_file(b"/installer-root/boot/limine.conf", INSTALLED_LIMINE_CONFIG)?;
+    verify_vfs_file(b"/installer-root/boot/limine.conf", INSTALLED_LIMINE_CONFIG)?;
     write_vfs_file(b"/installer-efi/EFI/BOOT/BOOTX64.EFI", efi_bytes)?;
-    let _ = crate::serial::write_line("[INSTALL DEBUG] EFI loader copied");
+    verify_vfs_file(b"/installer-efi/EFI/BOOT/BOOTX64.EFI", efi_bytes)?;
+    let _ = crate::serial::write_line("[OK] EFI loader readback verified");
     write_vfs_file(
         b"/installer-efi/EFI/BOOT/limine.conf",
         INSTALLED_LIMINE_CONFIG,
     )?;
+    verify_vfs_file(
+        b"/installer-efi/EFI/BOOT/limine.conf",
+        INSTALLED_LIMINE_CONFIG,
+    )?;
     write_vfs_file(b"/installer-efi/limine.conf", INSTALLED_LIMINE_CONFIG)?;
+    verify_vfs_file(b"/installer-efi/limine.conf", INSTALLED_LIMINE_CONFIG)?;
     write_vfs_file(b"/installer-efi/limine-bios.sys", bios_sys_bytes)?;
+    verify_vfs_file(b"/installer-efi/limine-bios.sys", bios_sys_bytes)?;
 
     let stage2 = unsafe { core::slice::from_raw_parts(bios_stage2.address, bios_stage2.size) };
     let _ = crate::serial::write_line("[INSTALL DEBUG] writing BIOS stage2");
     write_partition_bytes(device_id, layout.bios_start, layout.bios_sectors, stage2)?;
-    let _ = crate::serial::write_line("[INSTALL DEBUG] BIOS stage2 written");
+    verify_partition_bytes(device_id, layout.bios_start, stage2)?;
+    let _ = crate::serial::write_line("[OK] BIOS stage2 readback verified");
 
     let mut mbr = [0u8; SECTOR_SIZE];
     block::read(device_id, 0, 1, &mut mbr)?;
@@ -565,6 +576,54 @@ fn write_vfs_file(path: &[u8], bytes: &[u8]) -> Result<(), InstallError> {
         offset += written as u64;
     }
     file.close().map_err(|_| InstallError::FileCopy)
+}
+
+fn verify_vfs_file(path: &[u8], expected: &[u8]) -> Result<(), InstallError> {
+    let metadata = crate::vfs::stat(path).map_err(|_| InstallError::VerificationFailed)?;
+    if metadata.size != expected.len() as u64 {
+        return Err(InstallError::VerificationFailed);
+    }
+    let mut file = crate::vfs::open(path, crate::vfs::OpenFlags::READ_ONLY)
+        .map_err(|_| InstallError::VerificationFailed)?;
+    let mut buffer = [0u8; 2048];
+    let mut offset = 0usize;
+    while offset < expected.len() {
+        let count = file
+            .read(offset as u64, &mut buffer[..(expected.len() - offset).min(buffer.len())])
+            .map_err(|_| InstallError::VerificationFailed)?;
+        if count == 0 || buffer[..count] != expected[offset..offset + count] {
+            let _ = file.close();
+            return Err(InstallError::VerificationFailed);
+        }
+        offset += count;
+    }
+    file.close().map_err(|_| InstallError::VerificationFailed)
+}
+
+fn verify_partition_bytes(
+    device_id: usize,
+    partition_start: u64,
+    expected: &[u8],
+) -> Result<(), InstallError> {
+    let mut sector = [0u8; SECTOR_SIZE];
+    let mut offset = 0usize;
+    while offset < expected.len() {
+        block::read(
+            device_id,
+            partition_start + (offset / SECTOR_SIZE) as u64,
+            1,
+            &mut sector,
+        )?;
+        let count = (expected.len() - offset).min(SECTOR_SIZE);
+        if sector[..count] != expected[offset..offset + count] {
+            return Err(InstallError::VerificationFailed);
+        }
+        if count < SECTOR_SIZE && sector[count..].iter().any(|byte| *byte != 0) {
+            return Err(InstallError::VerificationFailed);
+        }
+        offset += count;
+    }
+    Ok(())
 }
 
 /// Destructive integration test intended only for an explicitly attached disposable QEMU disk.
