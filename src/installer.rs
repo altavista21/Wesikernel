@@ -224,7 +224,8 @@ pub fn format_fat32(
     let partition_end = partition_start
         .checked_add(partition_sectors)
         .ok_or(InstallError::Fat32Geometry)?;
-    if partition_sectors > u64::from(u32::MAX)
+    if partition_start > u64::from(u32::MAX)
+        || partition_sectors > u64::from(u32::MAX)
         || partition_end > device.sector_count
         || partition_sectors < 65_600
     {
@@ -349,6 +350,30 @@ pub fn prepare_disk(device_id: usize) -> Result<PartitionPlan, InstallError> {
         layout.system_sectors,
         b"SAWITOS    ",
     )?;
+    Ok(layout)
+}
+
+/// Destructive integration test intended only for an explicitly attached disposable QEMU disk.
+pub fn qemu_self_test(device_id: usize) -> Result<PartitionPlan, InstallError> {
+    let layout = plan(device_id)?;
+    write_gpt(device_id, layout)?;
+    let gpt = crate::gpt::read(device_id).map_err(|_| InstallError::VerificationFailed)?;
+    if gpt.partitions[0].type_guid != BIOS_BOOT_GUID
+        || gpt.partitions[1].type_guid != EFI_SYSTEM_GUID
+        || gpt.partitions[2].type_guid != BASIC_DATA_GUID
+    {
+        return Err(InstallError::VerificationFailed);
+    }
+    let efi = format_fat32(device_id, layout.efi_start, layout.efi_sectors, b"SAWIT_EFI  ")?;
+    let system = format_fat32(
+        device_id,
+        layout.system_start,
+        layout.system_sectors,
+        b"SAWITOS    ",
+    )?;
+    if efi.cluster_count < 65_525 || system.cluster_count < 65_525 {
+        return Err(InstallError::VerificationFailed);
+    }
     Ok(layout)
 }
 
