@@ -531,6 +531,7 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
         4 => ("AKSES DITOLAK", 0x00a33b35),
         5 => ("MEDIA PENYIMPANAN BERMASALAH", 0x00a33b35),
         6 => ("LOKASI BELUM TERPASANG", 0x00a33b35),
+        7 => ("KLIK DEL SEKALI LAGI UNTUK KONFIRMASI", 0x00805a20),
         _ => ("PILIH ITEM; KLIK LAGI UNTUK BUKA", 0x00556870),
     };
     draw_text(x + 12, y + window_height - 18, status.0, status.1);
@@ -652,7 +653,11 @@ fn file_manager_click(
             FILE_MANAGER_EDIT_MODE.store(4, Ordering::Release);
             draw_desktop();
         } else if pointer_x < window_x + 250 {
-            if FILE_MANAGER_DELETE_ARMED.swap(1, Ordering::AcqRel) != 0 {
+            if FILE_MANAGER_SELECTED_LEN.load(Ordering::Acquire) == 0 {
+                FILE_MANAGER_STATUS.store(3, Ordering::Release);
+            } else if FILE_MANAGER_DELETE_ARMED.swap(1, Ordering::AcqRel) == 0 {
+                FILE_MANAGER_STATUS.store(7, Ordering::Release);
+            } else {
                 let mut selected = [0_u8; 256];
                 if let Some(length) = file_manager_selected_path(&mut selected) {
                     let result = crate::vfs::remove(&selected[..length]);
