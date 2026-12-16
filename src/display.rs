@@ -811,22 +811,6 @@ fn file_manager_click(
     true
 }
 
-fn active_app_title() -> &'static str {
-    match ACTIVE_APP.load(Ordering::Acquire) {
-        1 => "SURAT",
-        2 => "NOTULEN",
-        3 => "DATA CSV",
-        4 => "PENGELOLA BERKAS",
-        5 => "PENGATURAN",
-        6 => "KIDANG BROWSER",
-        7 => "EDITOR DOKUMEN",
-        8 => "SPREADSHEET",
-        9 => "PDF READER",
-        10 => "MULTIMEDIA",
-        11 => "INSTALLER SISTEM",
-        _ => "TERMINAL",
-    }
-}
 
 fn draw_application_menu() {
     let width = WIDTH.load(Ordering::Acquire);
