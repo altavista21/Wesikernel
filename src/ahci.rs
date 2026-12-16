@@ -5,6 +5,7 @@
 //! pages are mapped into its requester domain before PCI bus mastering; if
 //! isolation cannot be established, controller bus mastering stays disabled.
 
+use core::fmt::Write;
 use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
 
