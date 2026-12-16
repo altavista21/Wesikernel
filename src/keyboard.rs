@@ -131,7 +131,7 @@ pub fn receive_byte() -> Option<u8> {
         let caps = CAPS_LOCK.load(Ordering::Acquire);
         let byte = translate(scan, shifted, caps);
         if byte != 0 {
-            if crate::display::kidang_key(byte) {
+            if crate::display::file_manager_key(byte) {\n                continue;\n            }\n            if crate::display::kidang_key(byte) {
                 if let Some(queued) = dequeue_text() {
                     return Some(queued);
                 }
