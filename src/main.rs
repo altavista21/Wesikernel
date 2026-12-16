@@ -33,6 +33,7 @@ pub mod office;
 mod pat;
 pub mod pci;
 pub mod pic;
+pub mod pdf;
 pub(crate) mod pit;
 pub mod pmm;
 pub mod rtc;
