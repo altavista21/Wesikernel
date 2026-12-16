@@ -85,6 +85,7 @@ static FILE_MANAGER_SELECTED: [AtomicU8; 255] = [const { AtomicU8::new(0) }; 255
 static FILE_MANAGER_SELECTED_LEN: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_DELETE_ARMED: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_EDIT_MODE: AtomicU64 = AtomicU64::new(0);
+static FILE_MANAGER_STATUS: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_EDIT_LEN: AtomicU64 = AtomicU64::new(0);
 static FILE_MANAGER_EDIT_BUFFER: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static KIDANG_URL: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
@@ -523,12 +524,27 @@ fn draw_file_manager(x: u64, y: u64, window_width: u64, window_height: u64) {
     if row == 0 {
         draw_text(x + 14, y + 82, "FOLDER KOSONG", 0x00556870);
     }
-    draw_text(
-        x + 12,
-        y + window_height - 18,
-        "PILIH ITEM; KLIK LAGI UNTUK BUKA",
-        0x00556870,
-    );
+    let status = match FILE_MANAGER_STATUS.load(Ordering::Acquire) {
+        1 => ("OPERASI BERHASIL", 0x003b6572),
+        2 => ("NAMA ATAU LOKASI TIDAK VALID", 0x00a33b35),
+        3 => ("BERKAS TIDAK DITEMUKAN", 0x00a33b35),
+        4 => ("AKSES DITOLAK", 0x00a33b35),
+        5 => ("MEDIA PENYIMPANAN BERMASALAH", 0x00a33b35),
+        6 => ("LOKASI BELUM TERPASANG", 0x00a33b35),
+        _ => ("PILIH ITEM; KLIK LAGI UNTUK BUKA", 0x00556870),
+    };
+    draw_text(x + 12, y + window_height - 18, status.0, status.1);
+}
+
+fn file_manager_status_code(result: Result<(), crate::vfs::VfsError>) -> u64 {
+    match result {
+        Ok(()) => 1,
+        Err(crate::vfs::VfsError::InvalidPath | crate::vfs::VfsError::PathTooLong) => 2,
+        Err(crate::vfs::VfsError::NotFound) => 3,
+        Err(crate::vfs::VfsError::PermissionDenied | crate::vfs::VfsError::InvalidFlags) => 4,
+        Err(crate::vfs::VfsError::NotMounted) => 6,
+        Err(_) => 5,
+    }
 }
 
 fn set_file_manager_selection(name: &[u8]) {
@@ -639,7 +655,10 @@ fn file_manager_click(
             if FILE_MANAGER_DELETE_ARMED.swap(1, Ordering::AcqRel) != 0 {
                 let mut selected = [0_u8; 256];
                 if let Some(length) = file_manager_selected_path(&mut selected) {
-                    let _ = crate::vfs::remove(&selected[..length]);
+                    let result = crate::vfs::remove(&selected[..length]);
+                    FILE_MANAGER_STATUS.store(file_manager_status_code(result), Ordering::Release);
+                } else {
+                    FILE_MANAGER_STATUS.store(3, Ordering::Release);
                 }
                 FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
                 FILE_MANAGER_DELETE_ARMED.store(0, Ordering::Release);
@@ -964,6 +983,7 @@ pub fn file_manager_key(byte: u8) -> bool {
             }
             _ => Err(crate::vfs::VfsError::InvalidPath),
         };
+        FILE_MANAGER_STATUS.store(file_manager_status_code(result), Ordering::Release);
         if result.is_ok() {
             FILE_MANAGER_SELECTED_LEN.store(0, Ordering::Release);
             FILE_MANAGER_PAGE_OFFSET.store(0, Ordering::Release);
