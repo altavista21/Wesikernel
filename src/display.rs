@@ -2542,7 +2542,7 @@ pub fn pdf_key(byte: u8) -> bool {
         if byte == b'j' || byte == b'J' {
             PDF_SCROLL.fetch_add(5, Ordering::AcqRel);
         } else if byte == b'k' || byte == b'K' {
-            let _ = PDF_SCROLL.fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+            let _ = PDF_SCROLL.try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
                 Some(value.saturating_sub(5))
             });
         } else {
