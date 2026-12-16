@@ -1614,31 +1614,46 @@ fn draw_window() {
     fill_rect(x + window_width - 42, y + 7, 12, 12, 0x006a8f62);
     fill_rect(x + window_width - 22, y + 7, 12, 12, 0x00c45b54);
     if ACTIVE_APP.load(Ordering::Acquire) == 5 {
-        draw_text(x + 14, y + 44, "TEMA DESKTOP", 0x001a303d);
-        let light = crate::settings::get().theme == crate::settings::Theme::Light;
-        fill_rect(
-            x + 12,
-            y + 58,
-            window_width - 24,
-            30,
-            if light { 0x00dce9e9 } else { 0x00304752 },
-        );
-        draw_text(
-            x + 22,
-            y + 69,
-            if light {
-                "MODE TERANG: AKTIF"
-            } else {
-                "MODE GELAP: AKTIF"
-            },
-            if light { 0x001a303d } else { 0x00ffffff },
-        );
-        draw_text(
-            x + 14,
-            y + 102,
-            "KLIK PANEL UNTUK MENGGANTI TEMA",
-            0x00556870,
-        );
+        let settings = crate::settings::get();
+        let light = settings.theme == crate::settings::Theme::Light;
+        let large = settings.display_scale == crate::settings::DisplayScale::Large;
+        draw_text(x + 14, y + 42, "PENGATURAN SISTEM", 0x001a303d);
+        let rows = [
+            (
+                "TEMA",
+                if light { "TERANG" } else { "GELAP" },
+                light,
+            ),
+            (
+                "SKALA TAMPILAN",
+                if large { "BESAR" } else { "NORMAL" },
+                large,
+            ),
+            (
+                "KURANGI ANIMASI",
+                if settings.reduce_motion { "AKTIF" } else { "NONAKTIF" },
+                settings.reduce_motion,
+            ),
+            (
+                "KONFIRMASI HAPUS",
+                if settings.confirm_delete { "AKTIF" } else { "NONAKTIF" },
+                settings.confirm_delete,
+            ),
+        ];
+        for (index, (label, value, enabled)) in rows.iter().enumerate() {
+            let row_y = y + 58 + index as u64 * 30;
+            fill_rect(
+                x + 12,
+                row_y,
+                window_width - 24,
+                25,
+                if *enabled { 0x00dce9e9 } else { 0x00e9edef },
+            );
+            draw_text(x + 20, row_y + 9, label, 0x001a303d);
+            let value_x = x + window_width.saturating_sub(94);
+            draw_text(value_x, row_y + 9, value, 0x003b6572);
+        }
+        draw_text(x + 14, y + 188, "KLIK BARIS UNTUK MENGUBAH", 0x00556870);
         return;
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 6 {
@@ -1896,13 +1911,37 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
             WINDOW_DRAGGING.store(1, Ordering::Release);
             return;
         }
-        if window.app == 5 && x >= wx + 8 && x < wx + ww - 8 && y >= wy + 54 && y < wy + 94 {
-            let next_theme = if crate::settings::get().theme == crate::settings::Theme::Light {
-                crate::settings::Theme::Dark
-            } else {
-                crate::settings::Theme::Light
-            };
-            crate::settings::set_theme(next_theme);
+        if window.app == 5 && x >= wx + 8 && x < wx + ww - 8 && y >= wy + 54 && y < wy + 178 {
+            let row = y.saturating_sub(wy + 58) / 30;
+            match row {
+                0 => {
+                    let next_theme = if crate::settings::get().theme == crate::settings::Theme::Light {
+                        crate::settings::Theme::Dark
+                    } else {
+                        crate::settings::Theme::Light
+                    };
+                    crate::settings::set_theme(next_theme);
+                }
+                1 => {
+                    let next_scale = if crate::settings::get().display_scale
+                        == crate::settings::DisplayScale::Large
+                    {
+                        crate::settings::DisplayScale::Normal
+                    } else {
+                        crate::settings::DisplayScale::Large
+                    };
+                    crate::settings::set_display_scale(next_scale);
+                }
+                2 => {
+                    let value = crate::settings::get().reduce_motion;
+                    crate::settings::set_reduce_motion(!value);
+                }
+                3 => {
+                    let value = crate::settings::get().confirm_delete;
+                    crate::settings::set_confirm_delete(!value);
+                }
+                _ => {}
+            }
             draw_desktop();
             return;
         }
