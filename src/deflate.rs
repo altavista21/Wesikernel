@@ -273,7 +273,8 @@ fn dynamic_trees(reader: &mut BitReader<'_>) -> Result<(Huffman, Huffman), Infla
                 if index + repeat > total {
                     return Err(InflateError::InvalidHuffmanTree);
                 }
-                lengths[index..index + repeat].fill(lengths[index - 1]);
+                let previous_length = lengths[index - 1];
+                lengths[index..index + repeat].fill(previous_length);
                 index += repeat;
             }
             17 => {
