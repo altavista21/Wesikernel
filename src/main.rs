@@ -1314,11 +1314,15 @@ pub extern "C" fn _start() -> ! {
                                                         if device_info.serial
                                                             == *b"WESIKERNEL-INSTALL  "
                                                         {
-                                                            if gpt::read(
-                                                                device_info.block_device_id,
-                                                            )
-                                                            .is_err()
-                                                            {
+                                                            let _ = serial::write_line(
+                                                                "[DEBUG] installer disk GPT probe starting",
+                                                            );
+                                                            let target_gpt =
+                                                                gpt::read(device_info.block_device_id);
+                                                            let _ = serial::write_line(
+                                                                "[DEBUG] installer disk GPT probe completed",
+                                                            );
+                                                            if target_gpt.is_err() {
                                                                 let _ = serial::write_line(
                                                                     "[INFO] SawitOS installer integration test starting on disposable QEMU disk",
                                                                 );
