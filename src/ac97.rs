@@ -180,8 +180,9 @@ fn initialize(device: &PciDevice) -> Result<(), Ac97Error> {
         return Err(Ac97Error::CodecNotReady);
     }
 
-    // Bring the analog codec sections up before touching mixer registers.
-    io_outw(mixer_base + 0x26, 0x0000);
+    // Reset mixer defaults, power the analog sections and external amplifier.
+    io_outw(mixer_base, 0x0000);
+    io_outw(mixer_base + 0x26, 0x8000);
     let mut power_ready = false;
     for _ in 0..12 {
         if crate::pit::delay_microseconds(50_000).is_err() {
@@ -198,8 +199,7 @@ fn initialize(device: &PciDevice) -> Result<(), Ac97Error> {
         return Err(Ac97Error::CodecNotReady);
     }
 
-    // Reset mixer defaults, unmute master output, and leave PCM headroom.
-    io_outw(mixer_base, 0x0000);
+    // Unmute master output and leave PCM headroom.
     io_outw(mixer_base + 0x02, 0x0000);
     io_outw(mixer_base + 0x18, 0x0808);
     io_outw(bus_master_base + PO_SR, 0x001c);
