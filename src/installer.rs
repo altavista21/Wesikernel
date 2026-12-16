@@ -122,6 +122,7 @@ pub fn plan(device_id: usize) -> Result<PartitionPlan, InstallError> {
 
 /// Writes a protective MBR and matching primary/backup GPT structures.
 pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallError> {
+    let _ = crate::serial::write_line("[GPT DEBUG] entered");
     let device = block::info(device_id)?;
     if device.read_only || device.sector_size != SECTOR_SIZE as u32 {
         return Err(InstallError::InvalidDevice);
@@ -162,6 +163,7 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
         "SAWITOS",
     );
     let entries_crc = crc32(&entries);
+    let _ = crate::serial::write_line("[GPT DEBUG] entries and CRC ready");
 
     let mut mbr = [0u8; SECTOR_SIZE];
     mbr[446] = 0;
@@ -177,11 +179,17 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
             .to_le_bytes(),
     );
     mbr[510..512].copy_from_slice(&[0x55, 0xaa]);
+    let _ = crate::serial::write_line("[GPT DEBUG] writing protective MBR");
     block::write(device_id, 0, 1, &mbr)?;
+    let _ = crate::serial::write_line("[GPT DEBUG] protective MBR written");
 
+    let _ = crate::serial::write_line("[GPT DEBUG] writing primary entries");
     write_gpt_entries(device_id, 2, &entries)?;
+    let _ = crate::serial::write_line("[GPT DEBUG] primary entries written");
     let backup_entries_lba = layout.last_lba - GPT_ENTRY_SECTORS;
+    let _ = crate::serial::write_line("[GPT DEBUG] writing backup entries");
     write_gpt_entries(device_id, backup_entries_lba, &entries)?;
+    let _ = crate::serial::write_line("[GPT DEBUG] backup entries written");
 
     let disk_guid = make_guid(device_id as u64, layout.sector_count);
     let mut primary = [0u8; SECTOR_SIZE];
@@ -194,7 +202,9 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
         entries_crc,
         layout.last_lba - GPT_ENTRY_SECTORS - 1,
     );
+    let _ = crate::serial::write_line("[GPT DEBUG] writing primary header");
     block::write(device_id, 1, 1, &primary)?;
+    let _ = crate::serial::write_line("[GPT DEBUG] primary header written");
 
     let mut backup = [0u8; SECTOR_SIZE];
     write_gpt_header(
@@ -206,7 +216,9 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
         entries_crc,
         layout.last_lba - GPT_ENTRY_SECTORS - 1,
     );
+    let _ = crate::serial::write_line("[GPT DEBUG] writing backup header");
     block::write(device_id, layout.last_lba, 1, &backup)?;
+    let _ = crate::serial::write_line("[GPT DEBUG] backup header written");
 
     let verified = crate::gpt::read(device_id).map_err(|_| InstallError::VerificationFailed)?;
     if verified.partition_count != GPT_ENTRY_COUNT
