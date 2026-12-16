@@ -96,6 +96,11 @@ static PDF_STATUS: AtomicU64 = AtomicU64::new(0);
 static PDF_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);
 static PDF_DOCUMENT: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
 static PDF_DOCUMENT_LEN: AtomicU64 = AtomicU64::new(0);
+static MEDIA_PATH: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+static MEDIA_PATH_LEN: AtomicU64 = AtomicU64::new(0);
+static MEDIA_STATUS: AtomicU64 = AtomicU64::new(0);
+static MEDIA_INFO: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static MEDIA_INPUT_FOCUSED: AtomicU64 = AtomicU64::new(0);
 static OFFICE_DOCUMENT: [AtomicU8; 4096] = [const { AtomicU8::new(0) }; 4096];
 static OFFICE_DOCUMENT_LEN: AtomicU64 = AtomicU64::new(0);
 static OFFICE_DOCUMENT_FOCUS: AtomicU64 = AtomicU64::new(0);
@@ -816,7 +821,7 @@ fn draw_application_menu() {
         36
     };
     let menu_width = width.min(224);
-    let menu_height = row_height * 10 + 42;
+    let menu_height = row_height * 12 + 42;
     let x = 8;
     let y = height.saturating_sub(TASKBAR_HEIGHT + menu_height + 5);
     fill_rect(x + 3, y + 3, menu_width, menu_height, 0x0015232b);
@@ -834,6 +839,8 @@ fn draw_application_menu() {
         "EDITOR DOKUMEN",
         "SPREADSHEET",
         "PDF READER",
+        "MULTIMEDIA",
+        "INSTALLER SISTEM",
     ];
     for (index, label) in labels.iter().enumerate() {
         let row_y = y + 34 + index as u64 * row_height;
@@ -893,6 +900,29 @@ fn tile_bounds(index: u64) -> (u64, u64, u64) {
     let column = index % 2;
     let row = index / 2;
     (start_x + column * column_gap, start_y + row * row_gap, size)
+}
+
+fn draw_number(x: u64, y: u64, value: u64) {
+    let mut digits = [0u8; 20];
+    let mut number = value;
+    let mut length = 0usize;
+    if number == 0 {
+        digits[0] = b'0';
+        length = 1;
+    } else {
+        while number != 0 && length < digits.len() {
+            digits[length] = b'0' + (number % 10) as u8;
+            number /= 10;
+            length += 1;
+        }
+    }
+    let mut text = [0u8; 20];
+    for index in 0..length {
+        text[index] = digits[length - index - 1];
+    }
+    if let Ok(value) = core::str::from_utf8(&text[..length]) {
+        draw_text(x, y, value, 0x001a303d);
+    }
 }
 
 fn draw_text(x: u64, y: u64, text: &str, color: u32) {
@@ -1618,6 +1648,8 @@ fn draw_window() {
         5 => "PENGATURAN TAMPILAN",
         6 => "KIDANG BROWSER",
         9 => "PDF READER",
+        10 => "MULTIMEDIA",
+        11 => "INSTALLER SAWITOS",
         _ => "TERMINAL",
     };
     draw_text(x + 12, y + 11, title, 0x00ffffff);
@@ -1668,6 +1700,51 @@ fn draw_window() {
             draw_text(value_x, row_y + 9, value, 0x003b6572);
         }
         draw_text(x + 14, y + 188, "KLIK BARIS UNTUK MENGUBAH", 0x00556870);
+        return;
+    }
+    if ACTIVE_APP.load(Ordering::Acquire) == 10 {
+        draw_text(x + 14, y + 42, "MULTIMEDIA WAV", 0x001a303d);
+        fill_rect(x + 12, y + 58, window_width - 24, 25, 0x00dce5e8);
+        let path_len = (MEDIA_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
+        let mut path = [0_u8; 256];
+        for (index, byte) in path[..path_len].iter_mut().enumerate() {
+            *byte = MEDIA_PATH[index].load(Ordering::Relaxed);
+        }
+        if let Ok(value) = core::str::from_utf8(&path[..path_len]) {
+            draw_text(x + 18, y + 67, value, 0x001a303d);
+        }
+        draw_text(x + 14, y + 91, "KLIK LALU KETIK LOKASI WAV, ENTER UNTUK PERIKSA", 0x00556870);
+        let status = match MEDIA_STATUS.load(Ordering::Acquire) {
+            1 => "PCM WAV VALID, OUTPUT AUDIO BELUM TERSEDIA",
+            2 => "FILE TIDAK DITEMUKAN / GAGAL DIBUKA",
+            3 => "FILE TERLALU BESAR (BATAS 8 KB)",
+            4 => "FORMAT WAV TIDAK DIDUKUNG",
+            _ => "PEMERIKSA WAV, BUKAN PEMUTAR AUDIO",
+        };
+        draw_text(x + 14, y + 112, status, if MEDIA_STATUS.load(Ordering::Acquire) == 1 { 0x003b6572 } else { 0x00805050 });
+        if MEDIA_STATUS.load(Ordering::Acquire) == 1 {
+            let channels = MEDIA_INFO[0].load(Ordering::Acquire);
+            let rate = MEDIA_INFO[1].load(Ordering::Acquire);
+            let bits = MEDIA_INFO[2].load(Ordering::Acquire);
+            let duration = MEDIA_INFO[3].load(Ordering::Acquire);
+            draw_text(x + 14, y + 134, "CHANNEL:", 0x001a303d);
+            draw_number(x + 84, y + 134, channels);
+            draw_text(x + 14, y + 150, "SAMPLE RATE:", 0x001a303d);
+            draw_number(x + 105, y + 150, rate);
+            draw_text(x + 14, y + 166, "BIT DEPTH:", 0x001a303d);
+            draw_number(x + 84, y + 166, bits);
+            draw_text(x + 14, y + 182, "DURASI MS:", 0x001a303d);
+            draw_number(x + 84, y + 182, duration);
+        }
+        return;
+    }
+    if ACTIVE_APP.load(Ordering::Acquire) == 11 {
+        draw_text(x + 14, y + 42, "INSTALLER SAWITOS", 0x001a303d);
+        draw_text(x + 14, y + 68, "PEMINDAIAN DISK GPT READ-ONLY", 0x003b6572);
+        draw_text(x + 14, y + 92, "BELUM ADA PENULISAN PARTISI", 0x00a33b35);
+        draw_text(x + 14, y + 110, "BELUM ADA FORMAT FAT32 / EFI", 0x00a33b35);
+        draw_text(x + 14, y + 128, "BELUM ADA INSTALASI BOOTLOADER", 0x00a33b35);
+        draw_text(x + 14, y + 158, "TIDAK ADA DISK YANG DIUBAH", 0x003b6572);
         return;
     }
     if ACTIVE_APP.load(Ordering::Acquire) == 9 {
@@ -1927,7 +2004,7 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
             MENU_OPEN.store(0, Ordering::Release);
             if y >= my + 34 {
                 let row = y.saturating_sub(my + 34) / row_height;
-                if row < 10 {
+                if row < 12 {
                     launch_app(row as u8);
                     return;
                 }
@@ -2006,6 +2083,11 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
             return;
         }
         if (window.app == 7 || window.app == 8) && office_click(window.app, x, y, wx, wy, ww) {
+            return;
+        }
+        if window.app == 10 && x >= wx + 8 && x < wx + ww - 8 && y >= wy + 54 && y < wy + 88 {
+            MEDIA_INPUT_FOCUSED.store(1, Ordering::Release);
+            draw_desktop();
             return;
         }
         if window.app == 9 && x >= wx + 8 && x < wx + ww - 8 && y >= wy + 54 && y < wy + 88 {
@@ -2114,6 +2196,61 @@ fn load_pdf_document() {
         Ok(_) => 1,
         Err(code) => code,
     }, Ordering::Release);
+}
+
+fn inspect_wave_file() {
+    let path_len = (MEDIA_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
+    let mut path = [0u8; 256];
+    for (index, byte) in path[..path_len].iter_mut().enumerate() {
+        *byte = MEDIA_PATH[index].load(Ordering::Relaxed);
+    }
+    let mut input = [0u8; 8192];
+    let result = (|| {
+        let metadata = crate::vfs::stat(&path[..path_len]).map_err(|_| 2u64)?;
+        if metadata.size > input.len() as u64 {
+            return Err(3);
+        }
+        let mut file = crate::vfs::open(&path[..path_len], crate::vfs::OpenFlags::READ_ONLY)
+            .map_err(|_| 2u64)?;
+        let read = file.read(0, &mut input[..metadata.size as usize]).map_err(|_| 2u64)?;
+        let _ = file.close();
+        if read != metadata.size as usize {
+            return Err(2);
+        }
+        let info = crate::media::inspect(&input[..read]).map_err(|_| 4u64)?;
+        MEDIA_INFO[0].store(u64::from(info.channels), Ordering::Release);
+        MEDIA_INFO[1].store(u64::from(info.sample_rate), Ordering::Release);
+        MEDIA_INFO[2].store(u64::from(info.bits_per_sample), Ordering::Release);
+        MEDIA_INFO[3].store(info.duration_millis, Ordering::Release);
+        Ok(())
+    })();
+    MEDIA_STATUS.store(match result { Ok(()) => 1, Err(code) => code }, Ordering::Release);
+}
+
+pub fn media_key(byte: u8) -> bool {
+    if ACTIVE_APP.load(Ordering::Acquire) != 10 || MEDIA_INPUT_FOCUSED.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    if byte == 27 {
+        MEDIA_INPUT_FOCUSED.store(0, Ordering::Release);
+    } else if byte == b'\\n' {
+        MEDIA_INPUT_FOCUSED.store(0, Ordering::Release);
+        inspect_wave_file();
+    } else if byte == 8 || byte == 127 {
+        let length = (MEDIA_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
+        if length > 0 {
+            MEDIA_PATH[length - 1].store(0, Ordering::Relaxed);
+            MEDIA_PATH_LEN.store((length - 1) as u64, Ordering::Release);
+        }
+    } else if (0x20..=0x7e).contains(&byte) {
+        let length = (MEDIA_PATH_LEN.load(Ordering::Acquire) as usize).min(256);
+        if length < 256 {
+            MEDIA_PATH[length].store(byte, Ordering::Relaxed);
+            MEDIA_PATH_LEN.store((length + 1) as u64, Ordering::Release);
+        }
+    }
+    draw_desktop();
+    true
 }
 
 pub fn pdf_key(byte: u8) -> bool {
