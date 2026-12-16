@@ -582,6 +582,12 @@ pub fn tcp_close(connection: &mut TcpConnection) -> bool {
 ///
 /// The adapter retains unread bytes from each received segment. It does not
 /// claim TCP retransmission, out-of-order reassembly, or congestion control.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TcpStreamError {
+    Timeout,
+    UnexpectedEof,
+}
+
 pub struct TcpByteStream {
     connection: TcpConnection,
     pending: [u8; 1400],
@@ -615,6 +621,31 @@ impl TcpByteStream {
             }
         }
         self.drain_pending(output)
+    }
+
+    /// Fills the entire output buffer, preserving TCP stream semantics.
+    ///
+    /// The operation fails on a bounded polling timeout or an orderly peer EOF
+    /// before all requested bytes arrive. A zero-length read succeeds.
+    pub fn read_exact(
+        &mut self,
+        output: &mut [u8],
+        poll_budget: usize,
+    ) -> Result<(), TcpStreamError> {
+        let mut offset = 0;
+        while offset < output.len() {
+            match self.read(&mut output[offset..], poll_budget) {
+                Some(0) => return Err(TcpStreamError::UnexpectedEof),
+                Some(count) => {
+                    offset = offset
+                        .checked_add(count)
+                        .filter(|next| *next <= output.len())
+                        .ok_or(TcpStreamError::UnexpectedEof)?;
+                }
+                None => return Err(TcpStreamError::Timeout),
+            }
+        }
+        Ok(())
     }
 
     fn drain_pending(&mut self, output: &mut [u8]) -> Option<usize> {
@@ -678,6 +709,32 @@ mod tcp_stream_tests {
         assert_eq!(&second, b"S!");
         assert_eq!(stream.pending_start, 0);
         assert_eq!(stream.pending_end, 0);
+    }
+
+    #[test]
+    fn read_exact_reports_eof_and_accepts_empty_output() {
+        let mut stream = TcpByteStream {
+            connection: TcpConnection {
+                local_ip: [192, 0, 2, 1],
+                remote_ip: [192, 0, 2, 2],
+                remote_mac: [2, 0, 0, 0, 0, 2],
+                control: net::TcpControlBlock::new(),
+            },
+            pending: [0; 1400],
+            pending_start: 0,
+            pending_end: 2,
+        };
+        stream.pending[..2].copy_from_slice(b"OK");
+        let mut exact = [0; 2];
+        assert_eq!(stream.read_exact(&mut exact, 1), Ok(()));
+        assert_eq!(&exact, b"OK");
+
+        let mut empty = [];
+        assert_eq!(stream.read_exact(&mut empty, 1), Ok(()));
+        assert_eq!(
+            stream.read_exact(&mut [0; 1], 1),
+            Err(TcpStreamError::Timeout)
+        );
     }
 
     #[test]
