@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+pub mod ac97;
 pub mod acpi;
 pub mod ahci;
 pub mod apic;
@@ -1015,6 +1016,24 @@ pub extern "C" fn _start() -> ! {
     let mut bus_master_enabled_count = 0_usize;
     let mut bus_master_domain_count = 0_usize;
     let pci_summary = pci::scan(|device| {
+        match ac97::probe(&device) {
+            Ok(true) => {
+                if let Some(info) = ac97::info() {
+                    let _ = writeln!(
+                        serial::SerialWriter,
+                        "[OK] AC97 audio: PCI {:04x}:{:04x}, mixer IO={:#06x}, bus-master IO={:#06x}, VT-d DMA isolated",
+                        info.vendor_id,
+                        info.device_id,
+                        info.mixer_base,
+                        info.bus_master_base
+                    );
+                }
+            }
+            Ok(false) => {}
+            Err(error) => {
+                let _ = writeln!(serial::SerialWriter, "[WARN] AC97 audio probe failed: {:?}", error);
+            }
+        }
         match ne2000::probe(&device) {
             Ok(true) => {
                 if let Some(mac) = ne2000::mac_address() {
