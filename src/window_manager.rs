@@ -183,7 +183,17 @@ pub fn cycle_focus() -> Option<usize> {
         .filter(|(_, window)| window.z.load(Ordering::Relaxed) > current_z)
         .min_by_key(|(_, window)| window.z.load(Ordering::Relaxed))
         .map(|(index, _)| index)
-        .or_else(|| highest_visible());
+        .or_else(|| {
+            WINDOWS
+                .iter()
+                .enumerate()
+                .filter(|(index, window)| {
+                    *index as u64 != current
+                        && window.state.load(Ordering::Relaxed) == OPEN
+                })
+                .min_by_key(|(_, window)| window.z.load(Ordering::Relaxed))
+                .map(|(index, _)| index)
+        });
 
     if let Some(slot) = next {
         WINDOWS[slot]
