@@ -1619,11 +1619,7 @@ fn draw_window() {
         let large = settings.display_scale == crate::settings::DisplayScale::Large;
         draw_text(x + 14, y + 42, "PENGATURAN SISTEM", 0x001a303d);
         let rows = [
-            (
-                "TEMA",
-                if light { "TERANG" } else { "GELAP" },
-                light,
-            ),
+            ("TEMA", if light { "TERANG" } else { "GELAP" }, light),
             (
                 "SKALA TAMPILAN",
                 if large { "BESAR" } else { "NORMAL" },
@@ -1631,12 +1627,20 @@ fn draw_window() {
             ),
             (
                 "KURANGI ANIMASI",
-                if settings.reduce_motion { "AKTIF" } else { "NONAKTIF" },
+                if settings.reduce_motion {
+                    "AKTIF"
+                } else {
+                    "NONAKTIF"
+                },
                 settings.reduce_motion,
             ),
             (
                 "KONFIRMASI HAPUS",
-                if settings.confirm_delete { "AKTIF" } else { "NONAKTIF" },
+                if settings.confirm_delete {
+                    "AKTIF"
+                } else {
+                    "NONAKTIF"
+                },
                 settings.confirm_delete,
             ),
         ];
@@ -1915,11 +1919,12 @@ pub fn mouse_event(dx: i8, dy: i8, buttons: u8) {
             let row = y.saturating_sub(wy + 58) / 30;
             match row {
                 0 => {
-                    let next_theme = if crate::settings::get().theme == crate::settings::Theme::Light {
-                        crate::settings::Theme::Dark
-                    } else {
-                        crate::settings::Theme::Light
-                    };
+                    let next_theme =
+                        if crate::settings::get().theme == crate::settings::Theme::Light {
+                            crate::settings::Theme::Dark
+                        } else {
+                            crate::settings::Theme::Light
+                        };
                     crate::settings::set_theme(next_theme);
                 }
                 1 => {
