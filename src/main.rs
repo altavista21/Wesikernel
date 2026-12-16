@@ -275,6 +275,30 @@ fn mount_installed_system_volume(device_id: usize) -> bool {
     .is_ok()
 }
 
+fn run_pdf_qemu_self_test() -> Result<(), &'static str> {
+    let mut file = vfs::open(b"/fat32/COMPRESS.PDF", vfs::OpenFlags::READ_ONLY)
+        .map_err(|_| "compressed PDF test fixture is missing")?;
+    let mut input = [0u8; 2048];
+    let read = file
+        .read(0, &mut input)
+        .map_err(|_| "compressed PDF test fixture read failed")?;
+    file.close()
+        .map_err(|_| "compressed PDF test fixture close failed")?;
+    let mut output = [0u8; 512];
+    let info = pdf::inspect(&input[..read], &mut output)
+        .map_err(|_| "FlateDecode parser rejected compressed PDF")?;
+    let needle = b"SawitOS compressed PDF";
+    if info.page_count != 1
+        || info.flate_streams != 1
+        || !output[..info.extracted_bytes]
+            .windows(needle.len())
+            .any(|window| window == needle)
+    {
+        return Err("compressed PDF page content mismatch");
+    }
+    Ok(())
+}
+
 fn run_ac97_qemu_self_test() -> Result<(), &'static str> {
     if ac97::info().is_none() {
         return Err("AC97 controller is not initialized");
@@ -1375,6 +1399,21 @@ pub extern "C" fn _start() -> ! {
                                                                     let _ = serial::write_line(
                                                                         "[OK] FAT32 QEMU integration: lookup, directory enumeration, nested reads, in-place writes, file create, 700-byte cluster-extending write/readback, truncate and metadata verified",
                                                                     );
+                                                                    match run_pdf_qemu_self_test() {
+                                                                        Ok(()) => {
+                                                                            let _ = serial::write_line(
+                                                                                "[OK] PDF FlateDecode QEMU test: compressed page text extracted",
+                                                                            );
+                                                                        }
+                                                                        Err(error) => {
+                                                                            let _ = writeln!(
+                                                                                serial::SerialWriter,
+                                                                                "ERROR: PDF FlateDecode QEMU test failed: {}",
+                                                                                error
+                                                                            );
+                                                                            halt_forever();
+                                                                        }
+                                                                    }
                                                                     match run_ac97_qemu_self_test()
                                                                     {
                                                                         Ok(()) => {
