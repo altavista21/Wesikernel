@@ -1,0 +1,480 @@
+//! Disk layout planning, GPT creation, and FAT32 formatting for the SawitOS installer.
+//!
+//! All writes are explicit and are never performed by the discovery path.
+//! The caller must obtain a separate destructive-install confirmation.
+use crate::block;
+
+const SECTOR_SIZE: usize = 512;
+const GPT_ENTRY_COUNT: usize = 128;
+const GPT_ENTRY_SIZE: usize = 128;
+const GPT_ENTRY_BYTES: usize = GPT_ENTRY_COUNT * GPT_ENTRY_SIZE;
+const GPT_ENTRY_SECTORS: u64 = (GPT_ENTRY_BYTES / SECTOR_SIZE) as u64;
+const MIN_DISK_SECTORS: u64 = 524_288;
+const BIOS_PARTITION_SECTORS: u64 = 2_048;
+const EFI_PARTITION_SECTORS: u64 = 262_144;
+const ALIGNMENT_SECTORS: u64 = 2_048;
+const FAT_RESERVED_SECTORS: u32 = 32;
+const FAT_COUNT: u32 = 2;
+const FAT_SECTORS_PER_WRITE: u32 = 8;
+
+const BIOS_BOOT_GUID: [u8; 16] = [
+    0x48, 0x61, 0x68, 0x21, 0x49, 0x64, 0x6f, 0x6e,
+    0x6f, 0x74, 0x74, 0x4e, 0x65, 0x65, 0x64, 0x45,
+];
+const EFI_SYSTEM_GUID: [u8; 16] = [
+    0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11,
+    0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b,
+];
+const BASIC_DATA_GUID: [u8; 16] = [
+    0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44,
+    0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7,
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InstallError {
+    Block(block::BlockError),
+    InvalidDevice,
+    DiskTooSmall,
+    UnsupportedSectorSize,
+    InvalidLayout,
+    GptWriteFailed,
+    Fat32Geometry,
+    Fat32WriteFailed,
+    VerificationFailed,
+}
+
+impl From<block::BlockError> for InstallError {
+    fn from(error: block::BlockError) -> Self {
+        Self::Block(error)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PartitionPlan {
+    pub first_lba: u64,
+    pub last_lba: u64,
+    pub sector_count: u64,
+    pub bios_start: u64,
+    pub bios_sectors: u64,
+    pub efi_start: u64,
+    pub efi_sectors: u64,
+    pub system_start: u64,
+    pub system_sectors: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Fat32Info {
+    pub total_sectors: u32,
+    pub sectors_per_cluster: u8,
+    pub fat_sectors: u32,
+    pub cluster_count: u32,
+    pub data_start_lba: u64,
+}
+
+/// Computes a GPT layout without modifying the disk.
+pub fn plan(device_id: usize) -> Result<PartitionPlan, InstallError> {
+    let device = block::info(device_id)?;
+    if device.sector_size != SECTOR_SIZE as u32 {
+        return Err(InstallError::UnsupportedSectorSize);
+    }
+    if device.read_only {
+        return Err(InstallError::Block(block::BlockError::ReadOnly));
+    }
+    if device.sector_count < MIN_DISK_SECTORS {
+        return Err(InstallError::DiskTooSmall);
+    }
+
+    let last_lba = device.sector_count - 1;
+    let last_usable = last_lba
+        .checked_sub(GPT_ENTRY_SECTORS + 1)
+        .ok_or(InstallError::InvalidLayout)?;
+    let bios_start = ALIGNMENT_SECTORS;
+    let bios_end = bios_start
+        .checked_add(BIOS_PARTITION_SECTORS)
+        .ok_or(InstallError::InvalidLayout)?;
+    let efi_start = align_up(bios_end, ALIGNMENT_SECTORS)?;
+    let efi_end = efi_start
+        .checked_add(EFI_PARTITION_SECTORS)
+        .ok_or(InstallError::InvalidLayout)?;
+    let system_start = align_up(efi_end, ALIGNMENT_SECTORS)?;
+    if system_start >= last_usable {
+        return Err(InstallError::DiskTooSmall);
+    }
+
+    Ok(PartitionPlan {
+        first_lba: 2,
+        last_lba,
+        sector_count: device.sector_count,
+        bios_start,
+        bios_sectors: BIOS_PARTITION_SECTORS,
+        efi_start,
+        efi_sectors: EFI_PARTITION_SECTORS,
+        system_start,
+        system_sectors: last_usable - system_start + 1,
+    })
+}
+
+/// Writes a protective MBR and matching primary/backup GPT structures.
+pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallError> {
+    let device = block::info(device_id)?;
+    if device.read_only || device.sector_size != SECTOR_SIZE as u32 {
+        return Err(InstallError::InvalidDevice);
+    }
+    if layout.sector_count != device.sector_count
+        || layout.last_lba != device.sector_count - 1
+        || layout.bios_start < ALIGNMENT_SECTORS
+        || layout.efi_start <= layout.bios_start
+        || layout.system_start <= layout.efi_start
+        || layout.system_start + layout.system_sectors > layout.last_lba - GPT_ENTRY_SECTORS
+    {
+        return Err(InstallError::InvalidLayout);
+    }
+
+    let mut entries = [0u8; GPT_ENTRY_BYTES];
+    write_partition_entry(
+        &mut entries[0..GPT_ENTRY_SIZE],
+        BIOS_BOOT_GUID,
+        make_guid(device_id as u64, layout.bios_start),
+        layout.bios_start,
+        layout.bios_start + layout.bios_sectors - 1,
+        "SAWIT BIOS",
+    );
+    write_partition_entry(
+        &mut entries[GPT_ENTRY_SIZE..GPT_ENTRY_SIZE * 2],
+        EFI_SYSTEM_GUID,
+        make_guid(device_id as u64, layout.efi_start),
+        layout.efi_start,
+        layout.efi_start + layout.efi_sectors - 1,
+        "SAWIT EFI",
+    );
+    write_partition_entry(
+        &mut entries[GPT_ENTRY_SIZE * 2..GPT_ENTRY_SIZE * 3],
+        BASIC_DATA_GUID,
+        make_guid(device_id as u64, layout.system_start),
+        layout.system_start,
+        layout.system_start + layout.system_sectors - 1,
+        "SAWITOS",
+    );
+    let entries_crc = crc32(&entries);
+
+    let mut mbr = [0u8; SECTOR_SIZE];
+    mbr[446] = 0;
+    mbr[447..450].copy_from_slice(&[0x00, 0x02, 0x00]);
+    mbr[450] = 0xee;
+    mbr[451..454].copy_from_slice(&[0xff, 0xff, 0xff]);
+    mbr[454..458].copy_from_slice(&1u32.to_le_bytes());
+    mbr[458..462].copy_from_slice(
+        &(layout.sector_count.saturating_sub(1).min(u64::from(u32::MAX)) as u32)
+            .to_le_bytes(),
+    );
+    mbr[510..512].copy_from_slice(&[0x55, 0xaa]);
+    block::write(device_id, 0, 1, &mbr)?;
+
+    write_gpt_entries(device_id, 2, &entries)?;
+    let backup_entries_lba = layout.last_lba - GPT_ENTRY_SECTORS;
+    write_gpt_entries(device_id, backup_entries_lba, &entries)?;
+
+    let disk_guid = make_guid(device_id as u64, layout.sector_count);
+    let mut primary = [0u8; SECTOR_SIZE];
+    write_gpt_header(
+        &mut primary,
+        disk_guid,
+        1,
+        layout.last_lba,
+        2,
+        entries_crc,
+        layout.last_lba - GPT_ENTRY_SECTORS - 1,
+    );
+    block::write(device_id, 1, 1, &primary)?;
+
+    let mut backup = [0u8; SECTOR_SIZE];
+    write_gpt_header(
+        &mut backup,
+        disk_guid,
+        layout.last_lba,
+        1,
+        backup_entries_lba,
+        entries_crc,
+        layout.last_lba - GPT_ENTRY_SECTORS - 1,
+    );
+    block::write(device_id, layout.last_lba, 1, &backup)?;
+
+    let verified = crate::gpt::read(device_id).map_err(|_| InstallError::VerificationFailed)?;
+    if verified.partition_count != GPT_ENTRY_COUNT
+        || verified.partitions[0].first_lba != layout.bios_start
+        || verified.partitions[1].first_lba != layout.efi_start
+        || verified.partitions[2].first_lba != layout.system_start
+    {
+        return Err(InstallError::VerificationFailed);
+    }
+    Ok(())
+}
+
+/// Creates a fresh FAT32 volume at the start of an existing partition.
+pub fn format_fat32(
+    device_id: usize,
+    partition_start: u64,
+    partition_sectors: u64,
+    volume_label: &[u8; 11],
+) -> Result<Fat32Info, InstallError> {
+    let device = block::info(device_id)?;
+    if device.read_only || device.sector_size != SECTOR_SIZE as u32 {
+        return Err(InstallError::InvalidDevice);
+    }
+    let partition_end = partition_start
+        .checked_add(partition_sectors)
+        .ok_or(InstallError::Fat32Geometry)?;
+    if partition_sectors > u64::from(u32::MAX)
+        || partition_end > device.sector_count
+        || partition_sectors < 65_600
+    {
+        return Err(InstallError::Fat32Geometry);
+    }
+
+    let total_sectors = partition_sectors as u32;
+    let sectors_per_cluster = 1u8;
+    let mut fat_sectors = 1u32;
+    let mut cluster_count = 0u32;
+    for _ in 0..16 {
+        let overhead = FAT_RESERVED_SECTORS
+            .checked_add(FAT_COUNT.checked_mul(fat_sectors).ok_or(InstallError::Fat32Geometry)?)
+            .ok_or(InstallError::Fat32Geometry)?;
+        if overhead >= total_sectors {
+            return Err(InstallError::Fat32Geometry);
+        }
+        cluster_count = total_sectors - overhead;
+        let needed = cluster_count
+            .checked_add(2)
+            .and_then(|clusters| clusters.checked_mul(4))
+            .ok_or(InstallError::Fat32Geometry)?
+            .div_ceil(SECTOR_SIZE as u32);
+        if needed == fat_sectors {
+            break;
+        }
+        fat_sectors = needed;
+    }
+    if cluster_count < 65_525 || cluster_count > 0x0fff_fff5 {
+        return Err(InstallError::Fat32Geometry);
+    }
+    let data_start_lba = partition_start
+        + u64::from(FAT_RESERVED_SECTORS)
+        + u64::from(FAT_COUNT) * u64::from(fat_sectors);
+
+    let mut boot = [0u8; SECTOR_SIZE];
+    boot[..3].copy_from_slice(&[0xeb, 0x58, 0x90]);
+    boot[3..11].copy_from_slice(b"SAWITOS ");
+    boot[11..13].copy_from_slice(&(SECTOR_SIZE as u16).to_le_bytes());
+    boot[13] = sectors_per_cluster;
+    boot[14..16].copy_from_slice(&(FAT_RESERVED_SECTORS as u16).to_le_bytes());
+    boot[16] = FAT_COUNT as u8;
+    boot[21] = 0xf8;
+    boot[24..26].copy_from_slice(&63u16.to_le_bytes());
+    boot[26..28].copy_from_slice(&255u16.to_le_bytes());
+    boot[28..32].copy_from_slice(&(partition_start as u32).to_le_bytes());
+    boot[32..36].copy_from_slice(&total_sectors.to_le_bytes());
+    boot[36..40].copy_from_slice(&fat_sectors.to_le_bytes());
+    boot[40..42].copy_from_slice(&0u16.to_le_bytes());
+    boot[42..44].copy_from_slice(&0u16.to_le_bytes());
+    boot[44..48].copy_from_slice(&2u32.to_le_bytes());
+    boot[48..50].copy_from_slice(&1u16.to_le_bytes());
+    boot[50..52].copy_from_slice(&6u16.to_le_bytes());
+    boot[64] = 0x80;
+    boot[66] = 0x29;
+    boot[67..71].copy_from_slice(&make_guid(device_id as u64, partition_start)[..4]);
+    boot[71..82].copy_from_slice(volume_label);
+    boot[82..90].copy_from_slice(b"FAT32   ");
+    boot[510..512].copy_from_slice(&[0x55, 0xaa]);
+    block::write(device_id, partition_start, 1, &boot)?;
+    block::write(device_id, partition_start + 6, 1, &boot)?;
+
+    let mut fsinfo = [0u8; SECTOR_SIZE];
+    fsinfo[0..4].copy_from_slice(&0x4161_5252u32.to_le_bytes());
+    fsinfo[484..488].copy_from_slice(&0x6141_7272u32.to_le_bytes());
+    fsinfo[488..492].copy_from_slice(&(cluster_count - 1).to_le_bytes());
+    fsinfo[492..496].copy_from_slice(&3u32.to_le_bytes());
+    fsinfo[508..512].copy_from_slice(&0xaa55_0000u32.to_le_bytes());
+    block::write(device_id, partition_start + 1, 1, &fsinfo)?;
+    block::write(device_id, partition_start + 7, 1, &fsinfo)?;
+
+    let zeroes = [0u8; SECTOR_SIZE * FAT_SECTORS_PER_WRITE as usize];
+    for fat_index in 0..FAT_COUNT {
+        let fat_start = partition_start
+            + u64::from(FAT_RESERVED_SECTORS)
+            + u64::from(fat_index) * u64::from(fat_sectors);
+        let mut written = 0u32;
+        while written < fat_sectors {
+            let count = (fat_sectors - written).min(FAT_SECTORS_PER_WRITE);
+            block::write(
+                device_id,
+                fat_start + u64::from(written),
+                count,
+                &zeroes[..count as usize * SECTOR_SIZE],
+            )?;
+            written += count;
+        }
+        let mut fat_header = [0u8; SECTOR_SIZE];
+        fat_header[0..4].copy_from_slice(&0x0fff_fff8u32.to_le_bytes());
+        fat_header[4..8].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+        fat_header[8..12].copy_from_slice(&0x0fff_ffffu32.to_le_bytes());
+        block::write(device_id, fat_start, 1, &fat_header)?;
+    }
+    let zero_sector = [0u8; SECTOR_SIZE];
+    block::write(device_id, data_start_lba, 1, &zero_sector)?;
+
+    let mut verify = [0u8; SECTOR_SIZE];
+    block::read(device_id, partition_start, 1, &mut verify)?;
+    if verify[510..512] != [0x55, 0xaa]
+        || u32::from_le_bytes(verify[36..40].try_into().map_err(|_| InstallError::VerificationFailed)?)
+            != fat_sectors
+    {
+        return Err(InstallError::VerificationFailed);
+    }
+    Ok(Fat32Info {
+        total_sectors,
+        sectors_per_cluster,
+        fat_sectors,
+        cluster_count,
+        data_start_lba,
+    })
+}
+
+/// Creates the GPT layout and formats the EFI and system partitions as FAT32.
+pub fn prepare_disk(device_id: usize) -> Result<PartitionPlan, InstallError> {
+    let layout = plan(device_id)?;
+    write_gpt(device_id, layout)?;
+    format_fat32(device_id, layout.efi_start, layout.efi_sectors, b"SAWIT_EFI  ")?;
+    format_fat32(
+        device_id,
+        layout.system_start,
+        layout.system_sectors,
+        b"SAWITOS    ",
+    )?;
+    Ok(layout)
+}
+
+fn write_partition_entry(
+    entry: &mut [u8],
+    type_guid: [u8; 16],
+    unique_guid: [u8; 16],
+    first_lba: u64,
+    last_lba: u64,
+    name: &str,
+) {
+    entry.fill(0);
+    entry[..16].copy_from_slice(&type_guid);
+    entry[16..32].copy_from_slice(&unique_guid);
+    entry[32..40].copy_from_slice(&first_lba.to_le_bytes());
+    entry[40..48].copy_from_slice(&last_lba.to_le_bytes());
+    for (index, unit) in name.encode_utf16().take(36).enumerate() {
+        let offset = 56 + index * 2;
+        entry[offset..offset + 2].copy_from_slice(&unit.to_le_bytes());
+    }
+}
+
+fn write_gpt_entries(
+    device_id: usize,
+    start_lba: u64,
+    entries: &[u8; GPT_ENTRY_BYTES],
+) -> Result<(), InstallError> {
+    for index in 0..GPT_ENTRY_SECTORS as usize {
+        let start = index * SECTOR_SIZE;
+        block::write(
+            device_id,
+            start_lba + index as u64,
+            1,
+            &entries[start..start + SECTOR_SIZE],
+        )?;
+    }
+    Ok(())
+}
+
+fn write_gpt_header(
+    header: &mut [u8; SECTOR_SIZE],
+    disk_guid: [u8; 16],
+    current_lba: u64,
+    backup_lba: u64,
+    entries_lba: u64,
+    entries_crc: u32,
+    last_usable_lba: u64,
+) {
+    header.fill(0);
+    header[..8].copy_from_slice(b"EFI PART");
+    header[8..12].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+    header[12..16].copy_from_slice(&92u32.to_le_bytes());
+    header[24..32].copy_from_slice(&current_lba.to_le_bytes());
+    header[32..40].copy_from_slice(&backup_lba.to_le_bytes());
+    header[40..48].copy_from_slice(&34u64.to_le_bytes());
+    header[48..56].copy_from_slice(&last_usable_lba.to_le_bytes());
+    header[56..72].copy_from_slice(&disk_guid);
+    header[72..80].copy_from_slice(&entries_lba.to_le_bytes());
+    header[80..84].copy_from_slice(&(GPT_ENTRY_COUNT as u32).to_le_bytes());
+    header[84..88].copy_from_slice(&(GPT_ENTRY_SIZE as u32).to_le_bytes());
+    header[88..92].copy_from_slice(&entries_crc.to_le_bytes());
+    let checksum = crc32(&header[..92]);
+    header[16..20].copy_from_slice(&checksum.to_le_bytes());
+}
+
+fn make_guid(seed: u64, salt: u64) -> [u8; 16] {
+    let mut state = seed
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        .wrapping_add(salt)
+        .wrapping_add(0x517c_c1b7_2722_0a95);
+    let mut output = [0u8; 16];
+    for byte in &mut output {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        *byte = state.wrapping_mul(0x2545_f491_4f6c_dd1d) as u8;
+    }
+    output[6] = (output[6] & 0x0f) | 0x40;
+    output[8] = (output[8] & 0x3f) | 0x80;
+    output
+}
+
+fn align_up(value: u64, alignment: u64) -> Result<u64, InstallError> {
+    value
+        .checked_add(alignment - 1)
+        .map(|aligned| aligned & !(alignment - 1))
+        .ok_or(InstallError::InvalidLayout)
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (0u32.wrapping_sub(crc & 1)));
+        }
+    }
+    !crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guid_crc_and_alignment_are_stable() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        assert_eq!(align_up(2049, 2048), Ok(4096));
+        assert_ne!(make_guid(1, 2), make_guid(1, 3));
+    }
+
+    #[test]
+    fn fat32_geometry_requires_a_real_fat32_volume() {
+        let mut fat_sectors = 1u32;
+        let total = 262_144u32;
+        let mut clusters = 0u32;
+        for _ in 0..16 {
+            clusters = total - FAT_RESERVED_SECTORS - FAT_COUNT * fat_sectors;
+            let needed = (clusters + 2) * 4_u32 / SECTOR_SIZE as u32
+                + u32::from((clusters + 2) * 4 % SECTOR_SIZE as u32 != 0);
+            if needed == fat_sectors {
+                break;
+            }
+            fat_sectors = needed;
+        }
+        assert!(clusters >= 65_525);
+        assert!(fat_sectors > 0);
+    }
+}
