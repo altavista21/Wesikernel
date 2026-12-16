@@ -1223,22 +1223,26 @@ pub extern "C" fn _start() -> ! {
                                                         );
                                                         initialized_sata_devices += 1;
                                                         if device_info.serial == *b"WESIKERNEL-INSTALL  " {
-                                                            match installer::qemu_self_test(device_info.block_device_id) {
-                                                                Ok(layout) => {
-                                                                    let _ = writeln!(
-                                                                        serial::SerialWriter,
-                                                                        "[OK] SawitOS installer QEMU test: GPT primary/backup, protective MBR, BIOS/EFI/system partitions, FAT32 format and readback; EFI LBA {}, system LBA {}",
-                                                                        layout.efi_start,
-                                                                        layout.system_start
-                                                                    );
+                                                            if gpt::read(device_info.block_device_id).is_err() {
+                                                                match installer::qemu_self_test(device_info.block_device_id) {
+                                                                    Ok(layout) => {
+                                                                        let _ = writeln!(
+                                                                            serial::SerialWriter,
+                                                                            "[OK] SawitOS installer QEMU test: GPT, FAT32, kernel, Limine BIOS stage1/stage2, UEFI loader; EFI LBA {}, system LBA {}",
+                                                                            layout.efi_start,
+                                                                            layout.system_start
+                                                                        );
+                                                                    }
+                                                                    Err(error) => {
+                                                                        let _ = writeln!(
+                                                                            serial::SerialWriter,
+                                                                            "ERROR: SawitOS installer QEMU test failed: {:?}",
+                                                                            error
+                                                                        );
+                                                                    }
                                                                 }
-                                                                Err(error) => {
-                                                                    let _ = writeln!(
-                                                                        serial::SerialWriter,
-                                                                        "ERROR: SawitOS installer QEMU test failed: {:?}",
-                                                                        error
-                                                                    );
-                                                                }
+                                                            } else {
+                                                                let _ = serial::write_line("[OK] SawitOS installer disk already partitioned; destructive integration test skipped");
                                                             }
                                                         }
                                                         let _ = writeln!(
