@@ -258,7 +258,7 @@ if [[ "$bios_status" -ne 124 ]]; then
     [[ -f "$bios_log" ]] && cat "$bios_log" >&2
     exit 1
 fi
-for marker in "Wesikernel: boot sequence started" "[OK] SawitOS installer disk already partitioned"; do
+for marker in "Wesikernel: boot sequence started" "[OK] SawitOS installer disk already partitioned" "[OK] SawitOS system volume mounted at /fat32"; do
     if ! grep -Fq "$marker" "$bios_log"; then
         printf 'ERROR: BIOS boot verification missing marker: %s\n' "$marker" >&2
         cat "$bios_log" >&2
