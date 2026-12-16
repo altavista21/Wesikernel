@@ -6,6 +6,7 @@ pub mod ahci;
 pub mod apic;
 pub mod block;
 pub mod capability;
+pub mod cert_store;
 pub mod device_broker;
 pub mod display;
 pub mod dma_policy;
