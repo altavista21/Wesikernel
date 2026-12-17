@@ -88,10 +88,10 @@ printf '%s\n' "Wesikernel FAT32 long-name test" > "$work_dir/long-name.txt"
 printf '%s\n' "Wesikernel FAT32 nested-directory test" > "$work_dir/inside.txt"
 dd if=/dev/zero of="$work_dir/multi-cluster.bin" bs=4096 count=4 status=none
 mcopy -i "$disk_image@@$partition_offset_bytes" "$work_dir/hello.txt" ::/HELLO.TXT
-mcopy -i "$disk_image" "$work_dir/long-name.txt" "::/Long Filename.txt"
+mcopy -i "$disk_image@@$partition_offset_bytes" "$work_dir/long-name.txt" "::/Long Filename.txt"
 mmd -i "$disk_image@@$partition_offset_bytes" ::/docs
-mcopy -i "$disk_image" "$work_dir/inside.txt" ::/docs/inside.txt
-mcopy -i "$disk_image" "$work_dir/multi-cluster.bin" ::/MULTI.BIN
+mcopy -i "$disk_image@@$partition_offset_bytes" "$work_dir/inside.txt" ::/docs/inside.txt
+mcopy -i "$disk_image@@$partition_offset_bytes" "$work_dir/multi-cluster.bin" ::/MULTI.BIN
 
 serial_log="$work_dir/serial-bios.log"
 set +e
