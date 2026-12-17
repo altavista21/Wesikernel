@@ -391,6 +391,158 @@ pub fn create_single_basic_data_partition(
     })
 }
 
+
+/// Creates a GPT layout with a FAT32 EFI System Partition and a FAT32 data partition.
+///
+/// This operation is destructive. The target must be an explicitly selected,
+/// writable 512-byte-sector disk with enough space for two FAT32 volumes.
+pub fn create_efi_system_layout(
+    device_id: usize,
+    disk_guid: [u8; 16],
+    efi_partition_guid: [u8; 16],
+    data_partition_guid: [u8; 16],
+) -> Result<[GptPartition; 2], GptError> {
+    let info = block::info(device_id)?;
+    if info.read_only {
+        return Err(GptError::Block(BlockError::ReadOnly));
+    }
+    if info.sector_size != 512 || info.sector_count < 150_000 {
+        return Err(GptError::UnsupportedSectorSize);
+    }
+    if disk_guid == [0; 16]
+        || efi_partition_guid == [0; 16]
+        || data_partition_guid == [0; 16]
+        || disk_guid == efi_partition_guid
+        || disk_guid == data_partition_guid
+        || efi_partition_guid == data_partition_guid
+    {
+        return Err(GptError::InvalidEntryGeometry);
+    }
+
+    const ENTRY_COUNT: u32 = 128;
+    const ENTRY_SIZE: usize = 128;
+    const ENTRY_SECTORS: u64 = 32;
+    const EFI_FIRST_LBA: u64 = 2048;
+    const EFI_SECTORS: u64 = 70_000;
+    const DATA_FIRST_LBA: u64 = 73_728;
+    const EFI_SYSTEM_GUID: [u8; 16] = [
+        0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e,
+        0xc9, 0x3b,
+    ];
+    const BASIC_DATA_GUID: [u8; 16] = [
+        0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26,
+        0x99, 0xc7,
+    ];
+
+    let last_usable_lba = info
+        .sector_count
+        .checked_sub(ENTRY_SECTORS + 2)
+        .ok_or(GptError::AddressOverflow)?;
+    let efi_last_lba = EFI_FIRST_LBA
+        .checked_add(EFI_SECTORS - 1)
+        .ok_or(GptError::AddressOverflow)?;
+    if efi_last_lba >= DATA_FIRST_LBA || DATA_FIRST_LBA > last_usable_lba {
+        return Err(GptError::InvalidUsableRange);
+    }
+
+    let mut entries = [0_u8; 512];
+    entries[..16].copy_from_slice(&EFI_SYSTEM_GUID);
+    entries[16..32].copy_from_slice(&efi_partition_guid);
+    entries[32..40].copy_from_slice(&EFI_FIRST_LBA.to_le_bytes());
+    entries[40..48].copy_from_slice(&efi_last_lba.to_le_bytes());
+    for (index, character) in "WESI-EFI".encode_utf16().enumerate() {
+        let offset = 56 + index * 2;
+        entries[offset..offset + 2].copy_from_slice(&character.to_le_bytes());
+    }
+
+    let data_entry = &mut entries[ENTRY_SIZE..ENTRY_SIZE * 2];
+    data_entry[..16].copy_from_slice(&BASIC_DATA_GUID);
+    data_entry[16..32].copy_from_slice(&data_partition_guid);
+    data_entry[32..40].copy_from_slice(&DATA_FIRST_LBA.to_le_bytes());
+    data_entry[40..48].copy_from_slice(&last_usable_lba.to_le_bytes());
+    for (index, character) in "WESIKERNEL".encode_utf16().enumerate() {
+        let offset = 56 + index * 2;
+        data_entry[offset..offset + 2].copy_from_slice(&character.to_le_bytes());
+    }
+
+    let zero_sector = [0_u8; 512];
+    let mut entries_crc = crc32_update(!0_u32, &entries);
+    for _ in 1..ENTRY_SECTORS {
+        entries_crc = crc32_update(entries_crc, &zero_sector);
+    }
+    entries_crc = !entries_crc;
+    let backup_entries_lba = info
+        .sector_count
+        .checked_sub(ENTRY_SECTORS + 1)
+        .ok_or(GptError::AddressOverflow)?;
+
+    let mut mbr = [0_u8; 512];
+    let protective = &mut mbr[446..462];
+    protective[1..4].copy_from_slice(&[0x00, 0x02, 0x00]);
+    protective[4] = 0xee;
+    protective[5..8].copy_from_slice(&[0xff, 0xff, 0xff]);
+    protective[8..12].copy_from_slice(&1_u32.to_le_bytes());
+    protective[12..16].copy_from_slice(
+        &core::cmp::min(info.sector_count - 1, u64::from(u32::MAX)).to_le_bytes()[..4],
+    );
+    mbr[510..512].copy_from_slice(&[0x55, 0xaa]);
+    block::write(device_id, 0, 1, &mbr)?;
+
+    for base_lba in [backup_entries_lba, 2] {
+        for index in 0..ENTRY_SECTORS {
+            let lba = base_lba.checked_add(index).ok_or(GptError::AddressOverflow)?;
+            let sector = if index == 0 { &entries } else { &zero_sector };
+            block::write(device_id, lba, 1, sector)?;
+        }
+    }
+
+    write_gpt_header(
+        device_id,
+        info.sector_count - 1,
+        info.sector_count - 1,
+        1,
+        backup_entries_lba,
+        disk_guid,
+        entries_crc,
+    )?;
+    write_gpt_header(
+        device_id,
+        1,
+        1,
+        info.sector_count - 1,
+        2,
+        disk_guid,
+        entries_crc,
+    )?;
+
+    let verified = validate(device_id)?;
+    if verified.disk_guid != disk_guid
+        || verified.first_usable_lba != 34
+        || verified.last_usable_lba != last_usable_lba
+        || verified.entry_count != ENTRY_COUNT
+        || verified.entry_size as usize != ENTRY_SIZE
+    {
+        return Err(GptError::PrimaryBackupMismatch);
+    }
+
+    Ok([
+        GptPartition {
+            type_guid: EFI_SYSTEM_GUID,
+            unique_guid: efi_partition_guid,
+            first_lba: EFI_FIRST_LBA,
+            last_lba: efi_last_lba,
+            attributes: 0,
+        },
+        GptPartition {
+            type_guid: BASIC_DATA_GUID,
+            unique_guid: data_partition_guid,
+            first_lba: DATA_FIRST_LBA,
+            last_lba: last_usable_lba,
+            attributes: 0,
+        },
+    ])
+}
+
 fn write_gpt_header(
     device_id: usize,
     lba: u64,
