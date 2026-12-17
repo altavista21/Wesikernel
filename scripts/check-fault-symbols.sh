@@ -35,7 +35,7 @@ if [[ "$symbol" == "??" || "$source_location" == "??:0" || "$source_location" ==
     exit 1
 fi
 
-if [[ -z "$2" && "$symbol" != "wesikernel_exception_handler" ]]; then
+if [[ -z "${2:-}" && "$symbol" != "wesikernel_exception_handler" ]]; then
     printf 'ERROR: exception handler address resolved to unexpected symbol: %s\n' "$symbol" >&2
     exit 1
 fi
