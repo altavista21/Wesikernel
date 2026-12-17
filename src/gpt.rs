@@ -391,7 +391,6 @@ pub fn create_single_basic_data_partition(
     })
 }
 
-
 /// Creates a GPT layout with a FAT32 EFI System Partition and a FAT32 data partition.
 ///
 /// This operation is destructive. The target must be an explicitly selected,
@@ -426,12 +425,12 @@ pub fn create_efi_system_layout(
     const EFI_SECTORS: u64 = 70_000;
     const DATA_FIRST_LBA: u64 = 73_728;
     const EFI_SYSTEM_GUID: [u8; 16] = [
-        0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e,
-        0xc9, 0x3b,
+        0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9,
+        0x3b,
     ];
     const BASIC_DATA_GUID: [u8; 16] = [
-        0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26,
-        0x99, 0xc7,
+        0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99,
+        0xc7,
     ];
 
     let last_usable_lba = info
@@ -490,7 +489,9 @@ pub fn create_efi_system_layout(
 
     for base_lba in [backup_entries_lba, 2] {
         for index in 0..ENTRY_SECTORS {
-            let lba = base_lba.checked_add(index).ok_or(GptError::AddressOverflow)?;
+            let lba = base_lba
+                .checked_add(index)
+                .ok_or(GptError::AddressOverflow)?;
             let sector = if index == 0 { &entries } else { &zero_sector };
             block::write(device_id, lba, 1, sector)?;
         }
