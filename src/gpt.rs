@@ -232,6 +232,70 @@ pub fn first_basic_data_partition(device_id: usize) -> Result<Option<GptPartitio
     Ok(None)
 }
 
+
+/// Finds the first EFI System partition after validating both GPT copies.
+pub fn first_efi_system_partition(device_id: usize) -> Result<Option<GptPartition>, GptError> {
+    let validated = validate(device_id)?;
+    let info = block::info(device_id)?;
+    let sector_size = info.sector_size as usize;
+    let entry_size = validated.entry_size as usize;
+    if entry_size < 128 || entry_size > sector_size || sector_size % entry_size != 0 {
+        return Err(GptError::InvalidEntryGeometry);
+    }
+
+    const EFI_SYSTEM_GUID: [u8; 16] = [
+        0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9,
+        0x3b,
+    ];
+
+    let entries_per_sector = sector_size / entry_size;
+    let mut sector = [0_u8; 4096];
+    let mut entry_index = 0_u32;
+    let mut sector_lba = validated.entries_lba;
+
+    while entry_index < validated.entry_count {
+        block::read(device_id, sector_lba, 1, &mut sector[..sector_size])?;
+        let entries_this_sector = core::cmp::min(
+            entries_per_sector,
+            (validated.entry_count - entry_index) as usize,
+        );
+        for slot in 0..entries_this_sector {
+            let offset = slot * entry_size;
+            let entry = &sector[offset..offset + entry_size];
+            let mut type_guid = [0_u8; 16];
+            type_guid.copy_from_slice(&entry[..16]);
+            if type_guid == [0; 16] {
+                entry_index += 1;
+                continue;
+            }
+            let mut unique_guid = [0_u8; 16];
+            unique_guid.copy_from_slice(&entry[16..32]);
+            let first_lba = read_u64(entry, 32)?;
+            let last_lba = read_u64(entry, 40)?;
+            let attributes = read_u64(entry, 48)?;
+            if first_lba > last_lba
+                || first_lba < validated.first_usable_lba
+                || last_lba > validated.last_usable_lba
+            {
+                return Err(GptError::InvalidUsableRange);
+            }
+            if type_guid == EFI_SYSTEM_GUID {
+                return Ok(Some(GptPartition {
+                    type_guid,
+                    unique_guid,
+                    first_lba,
+                    last_lba,
+                    attributes,
+                }));
+            }
+            entry_index += 1;
+        }
+        sector_lba = sector_lba.checked_add(1).ok_or(GptError::AddressOverflow)?;
+    }
+
+    Ok(None)
+}
+
 /// Validates both GPT headers and both partition-entry arrays without allocating.
 pub fn validate(device_id: usize) -> Result<GptInfo, GptError> {
     let info = block::info(device_id)?;
