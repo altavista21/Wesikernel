@@ -1,0 +1,169 @@
+use crate::block::{self, BlockError, BlockDeviceInfo};
+
+const GPT_SIGNATURE: &[u8; 8] = b"EFI PART";
+const MAX_GPT_ENTRIES: u32 = 16_384;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GptError {
+    Block(BlockError),
+    UnsupportedSectorSize,
+    InvalidSignature,
+    InvalidHeaderSize,
+    HeaderCrcMismatch,
+    InvalidHeaderLocation,
+    InvalidUsableRange,
+    InvalidEntryGeometry,
+    EntryArrayOutOfRange,
+    EntryArrayCrcMismatch,
+    PrimaryBackupMismatch,
+    AddressOverflow,
+}
+
+impl From<BlockError> for GptError {
+    fn from(error: BlockError) -> Self { Self::Block(error) }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GptInfo {
+    pub disk_guid: [u8; 16],
+    pub first_usable_lba: u64,
+    pub last_usable_lba: u64,
+    pub entry_count: u32,
+    pub entry_size: u32,
+    pub entries_lba: u64,
+    pub backup_entries_lba: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Header {
+    current_lba: u64,
+    backup_lba: u64,
+    first_usable: u64,
+    last_usable: u64,
+    disk_guid: [u8; 16],
+    entries_lba: u64,
+    entry_count: u32,
+    entry_size: u32,
+    entries_crc: u32,
+    header_size: usize,
+}
+
+fn read_header(device_id: usize, info: BlockDeviceInfo, lba: u64, expected_current: u64)
+    -> Result<Header, GptError>
+{
+    let sector_size = info.sector_size as usize;
+    if !(512..=4096).contains(&sector_size) || !sector_size.is_power_of_two() {
+        return Err(GptError::UnsupportedSectorSize);
+    }
+    let mut sector = [0_u8; 4096];
+    block::read(device_id, lba, 1, &mut sector[..sector_size])?;
+    if &sector[..8] != GPT_SIGNATURE { return Err(GptError::InvalidSignature); }
+
+    let header_size = read_u32(&sector, 12)? as usize;
+    if !(92..=sector_size).contains(&header_size) { return Err(GptError::InvalidHeaderSize); }
+    let stored_crc = read_u32(&sector, 16)?;
+    sector[16..20].fill(0);
+    if crc32(&sector[..header_size]) != stored_crc { return Err(GptError::HeaderCrcMismatch); }
+    sector[16..20].copy_from_slice(&stored_crc.to_le_bytes());
+
+    let current_lba = read_u64(&sector, 24)?;
+    let backup_lba = read_u64(&sector, 32)?;
+    let first_usable = read_u64(&sector, 40)?;
+    let last_usable = read_u64(&sector, 48)?;
+    let mut disk_guid = [0_u8; 16];
+    disk_guid.copy_from_slice(&sector[56..72]);
+    let entries_lba = read_u64(&sector, 72)?;
+    let entry_count = read_u32(&sector, 80)?;
+    let entry_size = read_u32(&sector, 84)?;
+    let entries_crc = read_u32(&sector, 88)?;
+
+    if current_lba != expected_current || current_lba >= info.sector_count
+        || backup_lba >= info.sector_count || current_lba == backup_lba {
+        return Err(GptError::InvalidHeaderLocation);
+    }
+    if first_usable > last_usable || last_usable >= info.sector_count
+        || first_usable <= 1 || first_usable >= current_lba && current_lba == 1 {
+        return Err(GptError::InvalidUsableRange);
+    }
+    if entry_count == 0 || entry_count > MAX_GPT_ENTRIES || entry_size < 128
+        || entry_size % 8 != 0 {
+        return Err(GptError::InvalidEntryGeometry);
+    }
+    let bytes = u64::from(entry_count).checked_mul(u64::from(entry_size))
+        .ok_or(GptError::AddressOverflow)?;
+    let sectors = bytes.checked_add(u64::from(info.sector_size) - 1)
+        .ok_or(GptError::AddressOverflow)? / u64::from(info.sector_size);
+    let end = entries_lba.checked_add(sectors).ok_or(GptError::AddressOverflow)?;
+    if entries_lba == 0 || end > info.sector_count || (entries_lba <= current_lba && current_lba < end)
+        || (entries_lba <= backup_lba && backup_lba < end) {
+        return Err(GptError::EntryArrayOutOfRange);
+    }
+
+    Ok(Header { current_lba, backup_lba, first_usable, last_usable, disk_guid,
+        entries_lba, entry_count, entry_size, entries_crc, header_size })
+}
+
+fn validate_entry_array(device_id: usize, info: BlockDeviceInfo, header: Header) -> Result<(), GptError> {
+    let total_bytes = u64::from(header.entry_count) * u64::from(header.entry_size);
+    let sector_size = info.sector_size as usize;
+    let mut sector = [0_u8; 4096];
+    let mut remaining = total_bytes;
+    let mut lba = header.entries_lba;
+    let mut crc = !0_u32;
+    while remaining != 0 {
+        block::read(device_id, lba, 1, &mut sector[..sector_size])?;
+        let count = core::cmp::min(remaining, sector_size as u64) as usize;
+        crc = crc32_update(crc, &sector[..count]);
+        remaining -= count as u64;
+        lba = lba.checked_add(1).ok_or(GptError::AddressOverflow)?;
+    }
+    if !(!crc != header.entries_crc) { return Err(GptError::EntryArrayCrcMismatch); }
+    Ok(())
+}
+
+/// Validates both GPT headers and both partition-entry arrays without allocating.
+pub fn validate(device_id: usize) -> Result<GptInfo, GptError> {
+    let info = block::info(device_id)?;
+    if info.sector_count < 3 || !(512..=4096).contains(&(info.sector_size as usize)) {
+        return Err(GptError::UnsupportedSectorSize);
+    }
+    let primary = read_header(device_id, info, 1, 1)?;
+    let backup = read_header(device_id, info, info.sector_count - 1, info.sector_count - 1)?;
+    if primary.backup_lba != backup.current_lba || backup.backup_lba != primary.current_lba
+        || primary.first_usable != backup.first_usable || primary.last_usable != backup.last_usable
+        || primary.disk_guid != backup.disk_guid || primary.entry_count != backup.entry_count
+        || primary.entry_size != backup.entry_size || primary.entries_crc != backup.entries_crc
+        || primary.entries_lba == backup.entries_lba {
+        return Err(GptError::PrimaryBackupMismatch);
+    }
+    validate_entry_array(device_id, info, primary)?;
+    validate_entry_array(device_id, info, backup)?;
+    Ok(GptInfo { disk_guid: primary.disk_guid, first_usable_lba: primary.first_usable,
+        last_usable_lba: primary.last_usable, entry_count: primary.entry_count,
+        entry_size: primary.entry_size, entries_lba: primary.entries_lba,
+        backup_entries_lba: backup.entries_lba })
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, GptError> {
+    let end = offset.checked_add(4).ok_or(GptError::AddressOverflow)?;
+    let slice = bytes.get(offset..end).ok_or(GptError::InvalidHeaderSize)?;
+    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn read_u64(bytes: &[u8], offset: usize) -> Result<u64, GptError> {
+    let end = offset.checked_add(8).ok_or(GptError::AddressOverflow)?;
+    let slice = bytes.get(offset..end).ok_or(GptError::InvalidHeaderSize)?;
+    Ok(u64::from_le_bytes([slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7]]))
+}
+
+fn crc32(bytes: &[u8]) -> u32 { !crc32_update(!0_u32, bytes) }
+
+fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
+    for byte in bytes {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (0_u32.wrapping_sub(crc & 1)));
+        }
+    }
+    crc
+}
