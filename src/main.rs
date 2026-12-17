@@ -595,12 +595,7 @@ struct LimineModuleResponse {
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-static mut LIMINE_MODULE_REQUEST: [u64; 4] = [
-    0x3e7e_2797_02be_32af,
-    0xca1c_4f3b_d128_0cee,
-    0,
-    0,
-];
+static mut LIMINE_MODULE_REQUEST: [u64; 4] = [0x3e7e_2797_02be_32af, 0xca1c_4f3b_d128_0cee, 0, 0];
 
 fn verify_installer_kernel_payload() -> Result<u64, &'static str> {
     // SAFETY: Limine owns and initializes the response slot before _start.
@@ -627,7 +622,9 @@ fn verify_installer_kernel_payload() -> Result<u64, &'static str> {
         return Err("Limine installer kernel module has an invalid address or size");
     }
     let image = unsafe { core::slice::from_raw_parts(file.address.cast_const(), size) };
-    if &image[..4] != b"\x7fELF" || image[4] != 2 || image[5] != 1
+    if &image[..4] != b"\x7fELF"
+        || image[4] != 2
+        || image[5] != 1
         || u16::from_le_bytes([image[18], image[19]]) != 62
     {
         return Err("Limine installer module is not a little-endian x86_64 ELF64 image");
@@ -663,7 +660,11 @@ pub extern "C" fn _start() -> ! {
             );
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: installer kernel payload: {}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: installer kernel payload: {}",
+                error
+            );
             halt_forever();
         }
     }
