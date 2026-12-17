@@ -1320,7 +1320,7 @@ pub extern "C" fn _start() -> ! {
                                                             match run_gpt_fat32_format_qemu_self_test(&device_info) {
                                                                 Ok(()) => {
                                                                     let _ = serial::write_line(
-                                                                        "[OK] GPT/FAT32 format QEMU integration: GPT write/validate, FAT32 format, BPB backups, FSInfo backups, FAT copies, and GPT-aware auto-mount verified",
+                                                                        "[OK] GPT EFI/data QEMU integration: two partition types and GUIDs discovered, both FAT32 volumes formatted, EFI BPB backups verified",
                                                                     );
                                                                 }
                                                                 Err(error) => {
