@@ -270,6 +270,158 @@ pub fn validate(device_id: usize) -> Result<GptInfo, GptError> {
     })
 }
 
+
+/// Creates a fresh GPT containing one aligned Microsoft Basic Data partition.
+///
+/// This is destructive: callers must select the target block device explicitly
+/// and supply unique, non-zero disk and partition GUIDs. The disk must be at
+/// least 70,000 512-byte sectors so the resulting partition can hold FAT32.
+pub fn create_single_basic_data_partition(
+    device_id: usize,
+    disk_guid: [u8; 16],
+    partition_guid: [u8; 16],
+) -> Result<GptPartition, GptError> {
+    let info = block::info(device_id)?;
+    if info.read_only {
+        return Err(GptError::Block(BlockError::ReadOnly));
+    }
+    if info.sector_size != 512 || info.sector_count < 70_000 {
+        return Err(GptError::UnsupportedSectorSize);
+    }
+    if disk_guid == [0; 16] || partition_guid == [0; 16] || disk_guid == partition_guid {
+        return Err(GptError::InvalidEntryGeometry);
+    }
+
+    const ENTRY_COUNT: u32 = 128;
+    const ENTRY_SIZE: usize = 128;
+    const ENTRY_SECTORS: u64 = 32;
+    const FIRST_PARTITION_LBA: u64 = 2048;
+    const BASIC_DATA_GUID: [u8; 16] = [
+        0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26,
+        0x99, 0xc7,
+    ];
+
+    let last_usable_lba = info
+        .sector_count
+        .checked_sub(ENTRY_SECTORS + 2)
+        .ok_or(GptError::AddressOverflow)?;
+    if FIRST_PARTITION_LBA > last_usable_lba {
+        return Err(GptError::InvalidUsableRange);
+    }
+    let backup_entries_lba = info
+        .sector_count
+        .checked_sub(ENTRY_SECTORS + 1)
+        .ok_or(GptError::AddressOverflow)?;
+
+    let mut entry = [0_u8; ENTRY_SIZE];
+    entry[..16].copy_from_slice(&BASIC_DATA_GUID);
+    entry[16..32].copy_from_slice(&partition_guid);
+    entry[32..40].copy_from_slice(&FIRST_PARTITION_LBA.to_le_bytes());
+    entry[40..48].copy_from_slice(&last_usable_lba.to_le_bytes());
+    for (index, character) in "WESIKERNEL".encode_utf16().enumerate() {
+        let offset = 56 + index * 2;
+        entry[offset..offset + 2].copy_from_slice(&character.to_le_bytes());
+    }
+
+    let mut first_entry_sector = [0_u8; 512];
+    first_entry_sector[..ENTRY_SIZE].copy_from_slice(&entry);
+    let zero_sector = [0_u8; 512];
+    let mut entries_crc = crc32_update(!0_u32, &first_entry_sector);
+    for _ in 1..ENTRY_SECTORS {
+        entries_crc = crc32_update(entries_crc, &zero_sector);
+    }
+    entries_crc = !entries_crc;
+
+    let mut mbr = [0_u8; 512];
+    let partition = &mut mbr[446..462];
+    partition[1..4].copy_from_slice(&[0x00, 0x02, 0x00]);
+    partition[4] = 0xee;
+    partition[5..8].copy_from_slice(&[0xff, 0xff, 0xff]);
+    partition[8..12].copy_from_slice(&1_u32.to_le_bytes());
+    let protective_size = core::cmp::min(info.sector_count - 1, u64::from(u32::MAX)) as u32;
+    partition[12..16].copy_from_slice(&protective_size.to_le_bytes());
+    mbr[510..512].copy_from_slice(&[0x55, 0xaa]);
+    block::write(device_id, 0, 1, &mbr)?;
+
+    for (base_lba, reverse) in [(backup_entries_lba, true), (2, false)] {
+        for index in 0..ENTRY_SECTORS {
+            let lba = base_lba
+                .checked_add(index)
+                .ok_or(GptError::AddressOverflow)?;
+            let sector = if index == 0 {
+                &first_entry_sector
+            } else {
+                &zero_sector
+            };
+            let _ = reverse;
+            block::write(device_id, lba, 1, sector)?;
+        }
+    }
+
+    write_gpt_header(
+        device_id,
+        info.sector_count - 1,
+        info.sector_count - 1,
+        1,
+        backup_entries_lba,
+        disk_guid,
+        entries_crc,
+    )?;
+    write_gpt_header(
+        device_id,
+        1,
+        1,
+        info.sector_count - 1,
+        2,
+        disk_guid,
+        entries_crc,
+    )?;
+
+    let verified = validate(device_id)?;
+    if verified.disk_guid != disk_guid
+        || verified.first_usable_lba != 34
+        || verified.last_usable_lba != last_usable_lba
+    {
+        return Err(GptError::PrimaryBackupMismatch);
+    }
+    Ok(GptPartition {
+        type_guid: BASIC_DATA_GUID,
+        unique_guid: partition_guid,
+        first_lba: FIRST_PARTITION_LBA,
+        last_lba: last_usable_lba,
+        attributes: 0,
+    })
+}
+
+fn write_gpt_header(
+    device_id: usize,
+    lba: u64,
+    current_lba: u64,
+    backup_lba: u64,
+    entries_lba: u64,
+    disk_guid: [u8; 16],
+    entries_crc: u32,
+) -> Result<(), GptError> {
+    let info = block::info(device_id)?;
+    let mut sector = [0_u8; 512];
+    sector[..8].copy_from_slice(GPT_SIGNATURE);
+    sector[8..12].copy_from_slice(&0x0001_0000_u32.to_le_bytes());
+    sector[12..16].copy_from_slice(&92_u32.to_le_bytes());
+    sector[24..32].copy_from_slice(&current_lba.to_le_bytes());
+    sector[32..40].copy_from_slice(&backup_lba.to_le_bytes());
+    sector[40..48].copy_from_slice(&34_u64.to_le_bytes());
+    sector[48..56].copy_from_slice(&(info.sector_count - 34).to_le_bytes());
+    sector[56..72].copy_from_slice(&disk_guid);
+    sector[72..80].copy_from_slice(&entries_lba.to_le_bytes());
+    sector[80..84].copy_from_slice(&128_u32.to_le_bytes());
+    sector[84..88].copy_from_slice(&128_u32.to_le_bytes());
+    sector[88..92].copy_from_slice(&entries_crc.to_le_bytes());
+    let header_crc = crc32(&sector[..92]);
+    sector[16..20].copy_from_slice(&header_crc.to_le_bytes());
+    block::write(device_id, lba, 1, &sector)?;
+    Ok(())
+}
+
 fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, GptError> {
     let end = offset.checked_add(4).ok_or(GptError::AddressOverflow)?;
     let slice = bytes.get(offset..end).ok_or(GptError::InvalidHeaderSize)?;
