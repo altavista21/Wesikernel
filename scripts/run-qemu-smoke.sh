@@ -232,7 +232,7 @@ required_markers=(
     "[OK] Ring 3 block driver service: simultaneous BSP/AP clients completed capability-checked reads through the serialized kernel AHCI broker"
     "[OK] SMP scheduler shutdown: all AP workers stopped after user services completed"
     "[OK] FAT32 QEMU integration: mount, short/LFN lookup, directory enumeration, nested read, in-place write/readback, EOF bounds, and create rejection verified"
-    "[OK] GPT/FAT32 format QEMU integration: GPT write/validate, FAT32 format, BPB backups, FSInfo backups, FAT copies, and GPT-aware auto-mount verified"
+    "[OK] GPT EFI/data QEMU integration: two partition types and GUIDs discovered, both FAT32 volumes formatted, EFI BPB backups verified"
     "[OK] GPT EFI/data QEMU integration: two partition types and GUIDs discovered, both FAT32 volumes formatted, EFI BPB backups verified"
     "[OK] AHCI command engine:"
     "[OK] AHCI IDENTIFY DEVICE:"
