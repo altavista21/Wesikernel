@@ -264,8 +264,16 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
         || verified.last_usable_lba != layout.last_lba - GPT_ENTRY_SECTORS - 1
         || verified.partition_count != GPT_ENTRY_COUNT
     {
-        let _ =
-            crate::serial::write_line("[GPT ERROR] GPT readback geometry or disk GUID mismatch");
+        let _ = crate::serial::write_line("[GPT ERROR] readback geometry/GUID mismatch");
+        let _ = crate::serial::write_line(if verified.disk_guid != expected_disk_guid {
+            "[GPT ERROR] disk GUID differs"
+        } else if verified.first_usable_lba != 34 {
+            "[GPT ERROR] first usable LBA differs"
+        } else if verified.last_usable_lba != layout.last_lba - GPT_ENTRY_SECTORS - 1 {
+            "[GPT ERROR] last usable LBA differs"
+        } else {
+            "[GPT ERROR] partition entry count differs"
+        });
         return Err(InstallError::VerificationFailed);
     }
 
@@ -279,7 +287,11 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
             || actual.last_lba != *last_lba
             || actual.attributes != 0
         {
-            let _ = crate::serial::write_line("[GPT ERROR] partition entry readback mismatch");
+            let _ = crate::serial::write_line(match index {
+                0 => "[GPT ERROR] BIOS partition entry mismatch",
+                1 => "[GPT ERROR] EFI partition entry mismatch",
+                _ => "[GPT ERROR] system partition entry mismatch",
+            });
             return Err(InstallError::VerificationFailed);
         }
     }
@@ -308,6 +320,7 @@ pub fn write_gpt(device_id: usize, layout: PartitionPlan) -> Result<(), InstallE
         ]) != expected_mbr_sectors
         || verified_mbr[462..510].iter().any(|byte| *byte != 0)
     {
+        let _ = crate::serial::write_line("[GPT ERROR] protective MBR field mismatch");
         return Err(InstallError::VerificationFailed);
     }
 
