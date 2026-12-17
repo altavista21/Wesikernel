@@ -118,7 +118,7 @@ if [[ "$qemu_status" -ne 124 ]]; then
     exit 1
 fi
 
-ovmf_code="$(find /usr/share/OVMF -maxdepth 1 -type f \\( -name 'OVMF_CODE.fd' -o -name 'OVMF_CODE_4M.fd' \\) -print -quit)"
+ovmf_code="$(find /usr/share/OVMF -maxdepth 1 -type f \( -name 'OVMF_CODE.fd' -o -name 'OVMF_CODE_4M.fd' \) -print -quit)"
 if [[ -z "$ovmf_code" ]]; then
     printf '%s\n' "ERROR: OVMF UEFI firmware not found under /usr/share/OVMF." >&2
     exit 1
@@ -126,23 +126,23 @@ fi
 
 uefi_serial_log="$work_dir/serial-uefi.log"
 set +e
-timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \\
-    -machine q35 \\
-    -device intel-iommu \\
-    -cpu max \\
-    -smp 4 \\
-    -m 512M \\
-    -bios "$ovmf_code" \\
-    -cdrom "$iso" \\
-    -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \\
-    -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \\
-    -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \\
-    -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \\
-    -boot d \\
-    -display none \\
-    -serial "file:$uefi_serial_log" \\
-    -monitor none \\
-    -no-reboot \\
+timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
+    -machine q35 \
+    -device intel-iommu \
+    -cpu max \
+    -smp 4 \
+    -m 512M \
+    -bios "$ovmf_code" \
+    -cdrom "$iso" \
+    -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \
+    -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
+    -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
+    -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \
+    -boot d \
+    -display none \
+    -serial "file:$uefi_serial_log" \
+    -monitor none \
+    -no-reboot \
     -no-shutdown
 uefi_status=$?
 set -e
@@ -154,7 +154,11 @@ if [[ "$uefi_status" -ne 124 ]]; then
 fi
 
 if [[ ! -s "$serial_log" ]]; then
-    printf '%s\n' "ERROR: QEMU produced no serial output." >&2
+    printf '%s\n' "ERROR: QEMU BIOS produced no serial output." >&2
+    exit 1
+fi
+if [[ ! -s "$uefi_serial_log" ]]; then
+    printf '%s\n' "ERROR: QEMU UEFI produced no serial output." >&2
     exit 1
 fi
 
