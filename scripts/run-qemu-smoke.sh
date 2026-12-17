@@ -90,7 +90,7 @@ mmd -i "$disk_image" ::/docs
 mcopy -i "$disk_image" "$work_dir/inside.txt" ::/docs/inside.txt
 mcopy -i "$disk_image" "$work_dir/multi-cluster.bin" ::/MULTI.BIN
 
-serial_log="$work_dir/serial.log"
+serial_log="$work_dir/serial-bios.log"
 set +e
 timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
     -machine q35 \
@@ -113,8 +113,43 @@ qemu_status=$?
 set -e
 
 if [[ "$qemu_status" -ne 124 ]]; then
-    printf 'ERROR: QEMU exited unexpectedly with status %s\n' "$qemu_status" >&2
+    printf 'ERROR: QEMU BIOS exited unexpectedly with status %s\n' "$qemu_status" >&2
     [[ -f "$serial_log" ]] && cat "$serial_log" >&2
+    exit 1
+fi
+
+ovmf_code="$(find /usr/share/OVMF -maxdepth 1 -type f \\( -name 'OVMF_CODE.fd' -o -name 'OVMF_CODE_4M.fd' \\) -print -quit)"
+if [[ -z "$ovmf_code" ]]; then
+    printf '%s\n' "ERROR: OVMF UEFI firmware not found under /usr/share/OVMF." >&2
+    exit 1
+fi
+
+uefi_serial_log="$work_dir/serial-uefi.log"
+set +e
+timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \\
+    -machine q35 \\
+    -device intel-iommu \\
+    -cpu max \\
+    -smp 4 \\
+    -m 512M \\
+    -bios "$ovmf_code" \\
+    -cdrom "$iso" \\
+    -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \\
+    -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \\
+    -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \\
+    -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \\
+    -boot d \\
+    -display none \\
+    -serial "file:$uefi_serial_log" \\
+    -monitor none \\
+    -no-reboot \\
+    -no-shutdown
+uefi_status=$?
+set -e
+
+if [[ "$uefi_status" -ne 124 ]]; then
+    printf 'ERROR: QEMU UEFI exited unexpectedly with status %s\n' "$uefi_status" >&2
+    [[ -f "$uefi_serial_log" ]] && cat "$uefi_serial_log" >&2
     exit 1
 fi
 
@@ -192,6 +227,7 @@ required_markers=(
     "[OK] AHCI quiescence token verified; requester DMA mappings fenced and 8 pinned pages retired"
 )
 
+for serial_log in "$work_dir/serial-bios.log" "$uefi_serial_log"; do
 for marker in "${required_markers[@]}"; do
     if ! grep -Fq "$marker" "$serial_log"; then
         printf 'ERROR: missing QEMU boot marker: %s\n' "$marker" >&2
@@ -214,4 +250,5 @@ if grep -Eq '(^|[[:space:]])(ERROR:|KERNEL PANIC:)' "$serial_log"; then
 fi
 
 cat "$serial_log"
-printf '%s\n' "QEMU smoke test passed: BSP/AP boot, interrupts, scheduler, DMAR, runtime QI invalidation fences, staged per-page DMA permissions, safe unmap, and fail-closed device DMA policy verified."
+done
+printf '%s\n' "QEMU BIOS and UEFI smoke tests passed: BSP/AP boot, interrupts, scheduler, DMAR, runtime QI invalidation fences, staged per-page DMA permissions, safe unmap, and fail-closed device DMA policy verified."
