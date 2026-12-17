@@ -226,8 +226,8 @@ pub fn mount_auto(
             return Ok(u64::from(start));
         }
         if partition_type == 0xee {
-            let partition = crate::gpt::first_basic_data_partition(device_id)?
-                .ok_or(Fat32Error::NotFat32)?;
+            let partition =
+                crate::gpt::first_basic_data_partition(device_id)?.ok_or(Fat32Error::NotFat32)?;
             mount(device_id, partition.first_lba, mount_path, volume)?;
             return Ok(partition.first_lba);
         }
