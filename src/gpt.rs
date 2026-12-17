@@ -45,7 +45,6 @@ struct Header {
     entry_count: u32,
     entry_size: u32,
     entries_crc: u32,
-    header_size: usize,
 }
 
 fn read_header(device_id: usize, info: BlockDeviceInfo, lba: u64, expected_current: u64)
@@ -81,8 +80,10 @@ fn read_header(device_id: usize, info: BlockDeviceInfo, lba: u64, expected_curre
         || backup_lba >= info.sector_count || current_lba == backup_lba {
         return Err(GptError::InvalidHeaderLocation);
     }
-    if first_usable > last_usable || last_usable >= info.sector_count
-        || first_usable <= 1 || first_usable >= current_lba && current_lba == 1 {
+    let first_header = core::cmp::min(current_lba, backup_lba);
+    let last_header = core::cmp::max(current_lba, backup_lba);
+    if first_usable > last_usable || first_usable <= first_header
+        || last_usable >= last_header {
         return Err(GptError::InvalidUsableRange);
     }
     if entry_count == 0 || entry_count > MAX_GPT_ENTRIES || entry_size < 128
@@ -94,13 +95,15 @@ fn read_header(device_id: usize, info: BlockDeviceInfo, lba: u64, expected_curre
     let sectors = bytes.checked_add(u64::from(info.sector_size) - 1)
         .ok_or(GptError::AddressOverflow)? / u64::from(info.sector_size);
     let end = entries_lba.checked_add(sectors).ok_or(GptError::AddressOverflow)?;
-    if entries_lba == 0 || end > info.sector_count || (entries_lba <= current_lba && current_lba < end)
-        || (entries_lba <= backup_lba && backup_lba < end) {
+    if entries_lba == 0 || end > info.sector_count
+        || (entries_lba <= current_lba && current_lba < end)
+        || (entries_lba <= backup_lba && backup_lba < end)
+        || !(end <= first_usable || entries_lba > last_usable) {
         return Err(GptError::EntryArrayOutOfRange);
     }
 
     Ok(Header { current_lba, backup_lba, first_usable, last_usable, disk_guid,
-        entries_lba, entry_count, entry_size, entries_crc, header_size })
+        entries_lba, entry_count, entry_size, entries_crc })
 }
 
 fn validate_entry_array(device_id: usize, info: BlockDeviceInfo, header: Header) -> Result<(), GptError> {
@@ -117,7 +120,7 @@ fn validate_entry_array(device_id: usize, info: BlockDeviceInfo, header: Header)
         remaining -= count as u64;
         lba = lba.checked_add(1).ok_or(GptError::AddressOverflow)?;
     }
-    if !(!crc != header.entries_crc) { return Err(GptError::EntryArrayCrcMismatch); }
+    if !crc != header.entries_crc { return Err(GptError::EntryArrayCrcMismatch); }
     Ok(())
 }
 
