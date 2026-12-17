@@ -343,7 +343,7 @@ pub fn create_single_basic_data_partition(
     mbr[510..512].copy_from_slice(&[0x55, 0xaa]);
     block::write(device_id, 0, 1, &mbr)?;
 
-    for (base_lba, reverse) in [(backup_entries_lba, true), (2, false)] {
+    for base_lba in [backup_entries_lba, 2] {
         for index in 0..ENTRY_SECTORS {
             let lba = base_lba
                 .checked_add(index)
@@ -353,7 +353,6 @@ pub fn create_single_basic_data_partition(
             } else {
                 &zero_sector
             };
-            let _ = reverse;
             block::write(device_id, lba, 1, sector)?;
         }
     }
