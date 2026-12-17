@@ -276,8 +276,14 @@ fn run_gpt_fat32_format_qemu_self_test(
 
     let partition = gpt::create_single_basic_data_partition(
         device.block_device_id as usize,
-        [0x31, 0x72, 0x19, 0xa4, 0x55, 0x83, 0x4e, 0x20, 0x91, 0x62, 0x37, 0x08, 0x44, 0xb1, 0x6d, 0x2f],
-        [0x82, 0x16, 0x53, 0xc9, 0x70, 0x2a, 0x4d, 0x11, 0xa5, 0x38, 0x6f, 0x90, 0x23, 0xd4, 0x7b, 0x01],
+        [
+            0x31, 0x72, 0x19, 0xa4, 0x55, 0x83, 0x4e, 0x20, 0x91, 0x62, 0x37, 0x08, 0x44, 0xb1,
+            0x6d, 0x2f,
+        ],
+        [
+            0x82, 0x16, 0x53, 0xc9, 0x70, 0x2a, 0x4d, 0x11, 0xa5, 0x38, 0x6f, 0x90, 0x23, 0xd4,
+            0x7b, 0x01,
+        ],
     )
     .map_err(|_| "GPT partition creation failed")?;
     let discovered = gpt::first_basic_data_partition(device.block_device_id as usize)
@@ -312,12 +318,27 @@ fn run_gpt_fat32_format_qemu_self_test(
     let mut fat_secondary = [0_u8; 512];
     block::read(device.block_device_id, partition.first_lba, 1, &mut boot)
         .map_err(|_| "FAT32 boot-sector read failed")?;
-    block::read(device.block_device_id, partition.first_lba + 6, 1, &mut backup_boot)
-        .map_err(|_| "FAT32 backup boot-sector read failed")?;
-    block::read(device.block_device_id, partition.first_lba + 1, 1, &mut fs_info)
-        .map_err(|_| "FAT32 FSInfo read failed")?;
-    block::read(device.block_device_id, partition.first_lba + 7, 1, &mut backup_fs_info)
-        .map_err(|_| "FAT32 backup FSInfo read failed")?;
+    block::read(
+        device.block_device_id,
+        partition.first_lba + 6,
+        1,
+        &mut backup_boot,
+    )
+    .map_err(|_| "FAT32 backup boot-sector read failed")?;
+    block::read(
+        device.block_device_id,
+        partition.first_lba + 1,
+        1,
+        &mut fs_info,
+    )
+    .map_err(|_| "FAT32 FSInfo read failed")?;
+    block::read(
+        device.block_device_id,
+        partition.first_lba + 7,
+        1,
+        &mut backup_fs_info,
+    )
+    .map_err(|_| "FAT32 backup FSInfo read failed")?;
     let fat_start = partition.first_lba + u64::from(u16::from_le_bytes([boot[14], boot[15]]));
     let fat_sectors = u32::from_le_bytes([boot[36], boot[37], boot[38], boot[39]]);
     block::read(device.block_device_id, fat_start, 1, &mut fat_primary)
@@ -339,8 +360,7 @@ fn run_gpt_fat32_format_qemu_self_test(
     {
         return Err("FAT32 primary/backup BPB validation failed");
     }
-    if u32::from_le_bytes([fs_info[0], fs_info[1], fs_info[2], fs_info[3]])
-        != 0x4161_5252
+    if u32::from_le_bytes([fs_info[0], fs_info[1], fs_info[2], fs_info[3]]) != 0x4161_5252
         || u32::from_le_bytes([fs_info[484], fs_info[485], fs_info[486], fs_info[487]])
             != 0x6141_7272
         || u32::from_le_bytes([fs_info[508], fs_info[509], fs_info[510], fs_info[511]])
@@ -350,12 +370,24 @@ fn run_gpt_fat32_format_qemu_self_test(
         return Err("FAT32 primary/backup FSInfo validation failed");
     }
     if fat_primary[..12] != fat_secondary[..12]
-        || u32::from_le_bytes([fat_primary[0], fat_primary[1], fat_primary[2], fat_primary[3]])
-            != 0x0fff_fff8
-        || u32::from_le_bytes([fat_primary[4], fat_primary[5], fat_primary[6], fat_primary[7]])
-            != 0xffff_ffff
-        || u32::from_le_bytes([fat_primary[8], fat_primary[9], fat_primary[10], fat_primary[11]])
-            != 0x0fff_ffff
+        || u32::from_le_bytes([
+            fat_primary[0],
+            fat_primary[1],
+            fat_primary[2],
+            fat_primary[3],
+        ]) != 0x0fff_fff8
+        || u32::from_le_bytes([
+            fat_primary[4],
+            fat_primary[5],
+            fat_primary[6],
+            fat_primary[7],
+        ]) != 0xffff_ffff
+        || u32::from_le_bytes([
+            fat_primary[8],
+            fat_primary[9],
+            fat_primary[10],
+            fat_primary[11],
+        ]) != 0x0fff_ffff
     {
         return Err("FAT32 FAT copies or reserved entries are invalid");
     }
