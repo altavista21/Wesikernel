@@ -270,7 +270,6 @@ pub fn validate(device_id: usize) -> Result<GptInfo, GptError> {
     })
 }
 
-
 /// Creates a fresh GPT containing one aligned Microsoft Basic Data partition.
 ///
 /// This is destructive: callers must select the target block device explicitly
@@ -297,8 +296,8 @@ pub fn create_single_basic_data_partition(
     const ENTRY_SECTORS: u64 = 32;
     const FIRST_PARTITION_LBA: u64 = 2048;
     const BASIC_DATA_GUID: [u8; 16] = [
-        0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26,
-        0x99, 0xc7,
+        0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99,
+        0xc7,
     ];
 
     let last_usable_lba = info
