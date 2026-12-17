@@ -118,12 +118,22 @@ if [[ "$qemu_status" -ne 124 ]]; then
     exit 1
 fi
 
-ovmf_code="$(find /usr/share/OVMF -maxdepth 1 -type f \( -name 'OVMF_CODE.fd' -o -name 'OVMF_CODE_4M.fd' \) -print -quit)"
-if [[ -z "$ovmf_code" ]]; then
-    printf '%s\n' "ERROR: OVMF UEFI firmware not found under /usr/share/OVMF." >&2
+ovmf_code=""
+ovmf_vars=""
+for firmware_suffix in 4M ""; do
+    if [[ -z "$ovmf_code" && -f "/usr/share/OVMF/OVMF_CODE\${firmware_suffix}.fd" && -f "/usr/share/OVMF/OVMF_VARS\${firmware_suffix}.fd" ]]; then
+        ovmf_code="/usr/share/OVMF/OVMF_CODE\${firmware_suffix}.fd"
+        ovmf_vars="/usr/share/OVMF/OVMF_VARS\${firmware_suffix}.fd"
+    fi
+done
+if [[ -z "$ovmf_code" || -z "$ovmf_vars" ]]; then
+    printf '%s\n' "ERROR: matching OVMF_CODE and OVMF_VARS firmware pair not found." >&2
+    find /usr/share -maxdepth 3 -iname '*ovmf*' -print >&2
     exit 1
 fi
 
+uefi_vars="$work_dir/OVMF_VARS.fd"
+cp "$ovmf_vars" "$uefi_vars"
 uefi_serial_log="$work_dir/serial-uefi.log"
 set +e
 timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
@@ -132,7 +142,8 @@ timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
     -cpu max \
     -smp 4 \
     -m 512M \
-    -bios "$ovmf_code" \
+    -drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_code" \
+    -drive "if=pflash,format=raw,unit=1,file=$uefi_vars" \
     -cdrom "$iso" \
     -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \
     -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
