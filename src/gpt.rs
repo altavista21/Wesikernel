@@ -1,4 +1,4 @@
-use crate::block::{self, BlockError, BlockDeviceInfo};
+use crate::block::{self, BlockDeviceInfo, BlockError};
 
 const GPT_SIGNATURE: &[u8; 8] = b"EFI PART";
 const MAX_GPT_ENTRIES: u32 = 16_384;
@@ -20,7 +20,9 @@ pub enum GptError {
 }
 
 impl From<BlockError> for GptError {
-    fn from(error: BlockError) -> Self { Self::Block(error) }
+    fn from(error: BlockError) -> Self {
+        Self::Block(error)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,22 +49,31 @@ struct Header {
     entries_crc: u32,
 }
 
-fn read_header(device_id: usize, info: BlockDeviceInfo, lba: u64, expected_current: u64)
-    -> Result<Header, GptError>
-{
+fn read_header(
+    device_id: usize,
+    info: BlockDeviceInfo,
+    lba: u64,
+    expected_current: u64,
+) -> Result<Header, GptError> {
     let sector_size = info.sector_size as usize;
     if !(512..=4096).contains(&sector_size) || !sector_size.is_power_of_two() {
         return Err(GptError::UnsupportedSectorSize);
     }
     let mut sector = [0_u8; 4096];
     block::read(device_id, lba, 1, &mut sector[..sector_size])?;
-    if &sector[..8] != GPT_SIGNATURE { return Err(GptError::InvalidSignature); }
+    if &sector[..8] != GPT_SIGNATURE {
+        return Err(GptError::InvalidSignature);
+    }
 
     let header_size = read_u32(&sector, 12)? as usize;
-    if !(92..=sector_size).contains(&header_size) { return Err(GptError::InvalidHeaderSize); }
+    if !(92..=sector_size).contains(&header_size) {
+        return Err(GptError::InvalidHeaderSize);
+    }
     let stored_crc = read_u32(&sector, 16)?;
     sector[16..20].fill(0);
-    if crc32(&sector[..header_size]) != stored_crc { return Err(GptError::HeaderCrcMismatch); }
+    if crc32(&sector[..header_size]) != stored_crc {
+        return Err(GptError::HeaderCrcMismatch);
+    }
     sector[16..20].copy_from_slice(&stored_crc.to_le_bytes());
 
     let current_lba = read_u64(&sector, 24)?;
@@ -76,37 +87,59 @@ fn read_header(device_id: usize, info: BlockDeviceInfo, lba: u64, expected_curre
     let entry_size = read_u32(&sector, 84)?;
     let entries_crc = read_u32(&sector, 88)?;
 
-    if current_lba != expected_current || current_lba >= info.sector_count
-        || backup_lba >= info.sector_count || current_lba == backup_lba {
+    if current_lba != expected_current
+        || current_lba >= info.sector_count
+        || backup_lba >= info.sector_count
+        || current_lba == backup_lba
+    {
         return Err(GptError::InvalidHeaderLocation);
     }
     let first_header = core::cmp::min(current_lba, backup_lba);
     let last_header = core::cmp::max(current_lba, backup_lba);
-    if first_usable > last_usable || first_usable <= first_header
-        || last_usable >= last_header {
+    if first_usable > last_usable || first_usable <= first_header || last_usable >= last_header {
         return Err(GptError::InvalidUsableRange);
     }
-    if entry_count == 0 || entry_count > MAX_GPT_ENTRIES || entry_size < 128
-        || entry_size % 8 != 0 {
+    if entry_count == 0 || entry_count > MAX_GPT_ENTRIES || entry_size < 128 || entry_size % 8 != 0
+    {
         return Err(GptError::InvalidEntryGeometry);
     }
-    let bytes = u64::from(entry_count).checked_mul(u64::from(entry_size))
+    let bytes = u64::from(entry_count)
+        .checked_mul(u64::from(entry_size))
         .ok_or(GptError::AddressOverflow)?;
-    let sectors = bytes.checked_add(u64::from(info.sector_size) - 1)
-        .ok_or(GptError::AddressOverflow)? / u64::from(info.sector_size);
-    let end = entries_lba.checked_add(sectors).ok_or(GptError::AddressOverflow)?;
-    if entries_lba == 0 || end > info.sector_count
+    let sectors = bytes
+        .checked_add(u64::from(info.sector_size) - 1)
+        .ok_or(GptError::AddressOverflow)?
+        / u64::from(info.sector_size);
+    let end = entries_lba
+        .checked_add(sectors)
+        .ok_or(GptError::AddressOverflow)?;
+    if entries_lba == 0
+        || end > info.sector_count
         || (entries_lba <= current_lba && current_lba < end)
         || (entries_lba <= backup_lba && backup_lba < end)
-        || !(end <= first_usable || entries_lba > last_usable) {
+        || !(end <= first_usable || entries_lba > last_usable)
+    {
         return Err(GptError::EntryArrayOutOfRange);
     }
 
-    Ok(Header { current_lba, backup_lba, first_usable, last_usable, disk_guid,
-        entries_lba, entry_count, entry_size, entries_crc })
+    Ok(Header {
+        current_lba,
+        backup_lba,
+        first_usable,
+        last_usable,
+        disk_guid,
+        entries_lba,
+        entry_count,
+        entry_size,
+        entries_crc,
+    })
 }
 
-fn validate_entry_array(device_id: usize, info: BlockDeviceInfo, header: Header) -> Result<(), GptError> {
+fn validate_entry_array(
+    device_id: usize,
+    info: BlockDeviceInfo,
+    header: Header,
+) -> Result<(), GptError> {
     let total_bytes = u64::from(header.entry_count) * u64::from(header.entry_size);
     let sector_size = info.sector_size as usize;
     let mut sector = [0_u8; 4096];
@@ -120,7 +153,9 @@ fn validate_entry_array(device_id: usize, info: BlockDeviceInfo, header: Header)
         remaining -= count as u64;
         lba = lba.checked_add(1).ok_or(GptError::AddressOverflow)?;
     }
-    if !crc != header.entries_crc { return Err(GptError::EntryArrayCrcMismatch); }
+    if !crc != header.entries_crc {
+        return Err(GptError::EntryArrayCrcMismatch);
+    }
     Ok(())
 }
 
@@ -131,20 +166,35 @@ pub fn validate(device_id: usize) -> Result<GptInfo, GptError> {
         return Err(GptError::UnsupportedSectorSize);
     }
     let primary = read_header(device_id, info, 1, 1)?;
-    let backup = read_header(device_id, info, info.sector_count - 1, info.sector_count - 1)?;
-    if primary.backup_lba != backup.current_lba || backup.backup_lba != primary.current_lba
-        || primary.first_usable != backup.first_usable || primary.last_usable != backup.last_usable
-        || primary.disk_guid != backup.disk_guid || primary.entry_count != backup.entry_count
-        || primary.entry_size != backup.entry_size || primary.entries_crc != backup.entries_crc
-        || primary.entries_lba == backup.entries_lba {
+    let backup = read_header(
+        device_id,
+        info,
+        info.sector_count - 1,
+        info.sector_count - 1,
+    )?;
+    if primary.backup_lba != backup.current_lba
+        || backup.backup_lba != primary.current_lba
+        || primary.first_usable != backup.first_usable
+        || primary.last_usable != backup.last_usable
+        || primary.disk_guid != backup.disk_guid
+        || primary.entry_count != backup.entry_count
+        || primary.entry_size != backup.entry_size
+        || primary.entries_crc != backup.entries_crc
+        || primary.entries_lba == backup.entries_lba
+    {
         return Err(GptError::PrimaryBackupMismatch);
     }
     validate_entry_array(device_id, info, primary)?;
     validate_entry_array(device_id, info, backup)?;
-    Ok(GptInfo { disk_guid: primary.disk_guid, first_usable_lba: primary.first_usable,
-        last_usable_lba: primary.last_usable, entry_count: primary.entry_count,
-        entry_size: primary.entry_size, entries_lba: primary.entries_lba,
-        backup_entries_lba: backup.entries_lba })
+    Ok(GptInfo {
+        disk_guid: primary.disk_guid,
+        first_usable_lba: primary.first_usable,
+        last_usable_lba: primary.last_usable,
+        entry_count: primary.entry_count,
+        entry_size: primary.entry_size,
+        entries_lba: primary.entries_lba,
+        backup_entries_lba: backup.entries_lba,
+    })
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, GptError> {
@@ -156,10 +206,14 @@ fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, GptError> {
 fn read_u64(bytes: &[u8], offset: usize) -> Result<u64, GptError> {
     let end = offset.checked_add(8).ok_or(GptError::AddressOverflow)?;
     let slice = bytes.get(offset..end).ok_or(GptError::InvalidHeaderSize)?;
-    Ok(u64::from_le_bytes([slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7]]))
+    Ok(u64::from_le_bytes([
+        slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
+    ]))
 }
 
-fn crc32(bytes: &[u8]) -> u32 { !crc32_update(!0_u32, bytes) }
+fn crc32(bytes: &[u8]) -> u32 {
+    !crc32_update(!0_u32, bytes)
+}
 
 fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
     for byte in bytes {
