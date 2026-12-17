@@ -274,7 +274,7 @@ fn run_gpt_fat32_format_qemu_self_test(
         return Err("GPT/FAT32 formatter test selected an unexpected disk");
     }
 
-    let partition = gpt::create_single_basic_data_partition(
+    let partitions = gpt::create_efi_system_layout(
         device.block_device_id as usize,
         [
             0x31, 0x72, 0x19, 0xa4, 0x55, 0x83, 0x4e, 0x20, 0x91, 0x62, 0x37, 0x08, 0x44, 0xb1,
@@ -284,13 +284,56 @@ fn run_gpt_fat32_format_qemu_self_test(
             0x82, 0x16, 0x53, 0xc9, 0x70, 0x2a, 0x4d, 0x11, 0xa5, 0x38, 0x6f, 0x90, 0x23, 0xd4,
             0x7b, 0x01,
         ],
+        [
+            0x93, 0x27, 0x64, 0xda, 0x81, 0x3b, 0x5e, 0x22, 0xb6, 0x49, 0x70, 0xa1, 0x34, 0xe5,
+            0x8c, 0x12,
+        ],
     )
-    .map_err(|_| "GPT partition creation failed")?;
-    let discovered = gpt::first_basic_data_partition(device.block_device_id as usize)
-        .map_err(|_| "GPT partition discovery failed")?
+    .map_err(|_| "GPT EFI/data layout creation failed")?;
+    let efi_partition = gpt::first_efi_system_partition(device.block_device_id as usize)
+        .map_err(|_| "GPT EFI partition discovery failed")?
+        .ok_or("GPT EFI System partition was not discovered")?;
+    let partition = gpt::first_basic_data_partition(device.block_device_id as usize)
+        .map_err(|_| "GPT data partition discovery failed")?
         .ok_or("GPT Basic Data partition was not discovered")?;
-    if discovered != partition {
-        return Err("GPT discovered partition differs from the written partition");
+    if efi_partition != partitions[0] || partition != partitions[1] {
+        return Err("GPT discovered EFI/data partitions differ from the written layout");
+    }
+    let efi_sectors = efi_partition
+        .last_lba
+        .checked_sub(efi_partition.first_lba)
+        .and_then(|sectors| sectors.checked_add(1))
+        .and_then(|sectors| u32::try_from(sectors).ok())
+        .ok_or("GPT EFI partition size is invalid")?;
+    let efi_clusters = fat32::format(
+        device.block_device_id as usize,
+        efi_partition.first_lba,
+        efi_sectors,
+        0x4546_4957,
+    )
+    .map_err(|_| "EFI FAT32 format failed")?;
+    if efi_clusters < 65_525 {
+        return Err("EFI FAT32 formatter produced too few clusters");
+    }
+    let mut efi_boot = [0_u8; 512];
+    let mut efi_backup_boot = [0_u8; 512];
+    block::read(device.block_device_id, efi_partition.first_lba, 1, &mut efi_boot)
+        .map_err(|_| "EFI FAT32 boot-sector read failed")?;
+    block::read(
+        device.block_device_id,
+        efi_partition.first_lba + 6,
+        1,
+        &mut efi_backup_boot,
+    )
+    .map_err(|_| "EFI FAT32 backup boot-sector read failed")?;
+    if efi_boot[510..512] != [0x55, 0xaa]
+        || efi_boot[11..13] != 512_u16.to_le_bytes()
+        || efi_boot[13] != 1
+        || u32::from_le_bytes([efi_boot[28], efi_boot[29], efi_boot[30], efi_boot[31]])
+            != efi_partition.first_lba as u32
+        || efi_backup_boot != efi_boot
+    {
+        return Err("EFI FAT32 primary/backup BPB validation failed");
     }
 
     let partition_sectors = partition
