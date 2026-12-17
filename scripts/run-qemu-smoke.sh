@@ -120,7 +120,7 @@ fi
 
 ovmf_code=""
 ovmf_vars=""
-for firmware_suffix in 4M ""; do
+for firmware_suffix in _4M ""; do
     if [[ -z "$ovmf_code" && -f "/usr/share/OVMF/OVMF_CODE${firmware_suffix}.fd" && -f "/usr/share/OVMF/OVMF_VARS${firmware_suffix}.fd" ]]; then
         ovmf_code="/usr/share/OVMF/OVMF_CODE${firmware_suffix}.fd"
         ovmf_vars="/usr/share/OVMF/OVMF_VARS${firmware_suffix}.fd"
