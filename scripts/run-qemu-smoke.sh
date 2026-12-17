@@ -77,7 +77,7 @@ xorriso -as mkisofs \
 disk_image="$work_dir/wesikernel-sata-1.raw"
 disk_image_2="$work_dir/wesikernel-sata-2.raw"
 truncate -s 128M "$disk_image"
-truncate -s 16M "$disk_image_2"
+truncate -s 128M "$disk_image_2"
 
 sgdisk --clear --new=1:2048:0 --typecode=1:0700 --change-name=1:WESIKERNEL "$disk_image"
 sgdisk --verify "$disk_image"
@@ -232,6 +232,7 @@ required_markers=(
     "[OK] Ring 3 block driver service: simultaneous BSP/AP clients completed capability-checked reads through the serialized kernel AHCI broker"
     "[OK] SMP scheduler shutdown: all AP workers stopped after user services completed"
     "[OK] FAT32 QEMU integration: mount, short/LFN lookup, directory enumeration, nested read, in-place write/readback, EOF bounds, and create rejection verified"
+    "[OK] GPT/FAT32 format QEMU integration: GPT write/validate, FAT32 format, BPB backups, FSInfo backups, FAT copies, and GPT-aware auto-mount verified"
     "[OK] AHCI command engine:"
     "[OK] AHCI IDENTIFY DEVICE:"
     "[OK] AHCI block device registered:"
