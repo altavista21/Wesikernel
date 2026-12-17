@@ -317,8 +317,13 @@ fn run_gpt_fat32_format_qemu_self_test(
     }
     let mut efi_boot = [0_u8; 512];
     let mut efi_backup_boot = [0_u8; 512];
-    block::read(device.block_device_id, efi_partition.first_lba, 1, &mut efi_boot)
-        .map_err(|_| "EFI FAT32 boot-sector read failed")?;
+    block::read(
+        device.block_device_id,
+        efi_partition.first_lba,
+        1,
+        &mut efi_boot,
+    )
+    .map_err(|_| "EFI FAT32 boot-sector read failed")?;
     block::read(
         device.block_device_id,
         efi_partition.first_lba + 6,

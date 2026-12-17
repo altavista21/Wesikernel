@@ -232,7 +232,6 @@ pub fn first_basic_data_partition(device_id: usize) -> Result<Option<GptPartitio
     Ok(None)
 }
 
-
 /// Finds the first EFI System partition after validating both GPT copies.
 pub fn first_efi_system_partition(device_id: usize) -> Result<Option<GptPartition>, GptError> {
     let validated = validate(device_id)?;
