@@ -64,6 +64,9 @@ jobs:
       - name: Check kernel ELF security properties
         run: bash scripts/check-kernel-elf.sh target/x86_64-unknown-none/release/wesikernel
 
+      - name: Verify fault RIP symbol and source resolution
+        run: bash scripts/check-fault-symbols.sh target/x86_64-unknown-none/release/wesikernel
+
       - name: Inspect kernel ELF
         run: |
           readelf -h target/x86_64-unknown-none/release/wesikernel
