@@ -86,7 +86,10 @@ jobs:
       - name: Build bootable BIOS and UEFI ISO
         run: bash scripts/build-iso.sh target/x86_64-unknown-none/release/wesikernel "$RUNNER_TEMP/limine-binary" dist/wesikernel.iso
 
-      - name: Boot and integration-test SawitOS in QEMU (BIOS and UEFI)
+      - name: Verify initial QEMU ISO boot in BIOS and UEFI
+        run: bash scripts/run-qemu-boot-smoke.sh dist/wesikernel.iso
+
+      - name: Run full QEMU and installer integration tests
         run: bash scripts/run-qemu-smoke.sh target/x86_64-unknown-none/release/wesikernel "$RUNNER_TEMP/limine-binary"
 
       - name: Upload standalone AHCI Ring 3 driver ELF
