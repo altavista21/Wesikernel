@@ -589,9 +589,8 @@ pub extern "C" fn _start() -> ! {
     // Limine's default 64 KiB stack is too small for the kernel's bounded
     // GPT metadata and integration-test call frames. Request 256 KiB for BSP
     // and protocol-managed AP stacks before entering the kernel workload.
-    let stack_response = unsafe {
-        core::ptr::addr_of!(STACK_SIZE_REQUEST.response).read_volatile()
-    };
+    let stack_response =
+        unsafe { core::ptr::addr_of!(STACK_SIZE_REQUEST.response).read_volatile() };
     if stack_response.is_null() {
         let _ = serial::write_line("[WARN] Limine stack-size request was not acknowledged");
     } else {
