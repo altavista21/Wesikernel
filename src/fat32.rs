@@ -21,6 +21,7 @@ const MAX_FAT32_CLUSTERS: u32 = 0x0fff_fff5;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Fat32Error {
     Block(BlockError),
+    Gpt(crate::gpt::GptError),
     InvalidDevice,
     InvalidBootSector,
     UnsupportedGeometry,
@@ -35,6 +36,12 @@ pub enum Fat32Error {
     NotDirectory,
     ReadOnly,
     Vfs(VfsError),
+}
+
+impl From<crate::gpt::GptError> for Fat32Error {
+    fn from(error: crate::gpt::GptError) -> Self {
+        Self::Gpt(error)
+    }
 }
 
 impl From<BlockError> for Fat32Error {
@@ -217,6 +224,12 @@ pub fn mount_auto(
             }
             mount(device_id, u64::from(start), mount_path, volume)?;
             return Ok(u64::from(start));
+        }
+        if partition_type == 0xee {
+            let partition = crate::gpt::first_basic_data_partition(device_id)?
+                .ok_or(Fat32Error::NotFat32)?;
+            mount(device_id, partition.first_lba, mount_path, volume)?;
+            return Ok(partition.first_lba);
         }
     }
     Err(Fat32Error::NotFat32)
