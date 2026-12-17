@@ -13,6 +13,7 @@ pub mod driver_protocol;
 pub mod driver_response;
 mod exception;
 pub mod fat32;
+pub mod gpt;
 pub mod gdt;
 mod hhdm;
 pub mod idt;
@@ -53,6 +54,12 @@ static SCHEDULER_WAKER_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
 static mut SCHEDULER_BLOCKED_TASK_ID: Option<scheduler::TaskId> = None;
 static SCHEDULER_AP_STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static QEMU_FAT32_VOLUME: fat32::Fat32Volume = fat32::Fat32Volume::new();
+
+// The AHCI multi-sector self-test runs once during single-core boot, before
+// scheduler startup. Keep its 13.5 KiB test workspace out of the boot stack.
+static mut AHCI_MULTISECTOR_ORIGINAL: [u8; 4608] = [0; 4608];
+static mut AHCI_MULTISECTOR_PATTERN: [u8; 4608] = [0; 4608];
+static mut AHCI_MULTISECTOR_READBACK: [u8; 4608] = [0; 4608];
 
 fn run_ahci_block_rw_self_test(
     device: &ahci::AhciSataDeviceInfo,
@@ -102,38 +109,40 @@ fn run_ahci_multisector_self_test(
     }
 
     let start_lba = device.sector_count - u64::from(TEST_SECTORS);
-    let mut original = [0_u8; TEST_BYTES];
-    let mut pattern = [0_u8; TEST_BYTES];
-    let mut readback = [0_u8; TEST_BYTES];
+    // SAFETY: This self-test is invoked once during BSP boot before scheduler
+    // startup. These dedicated static buffers are not shared with other code.
+    let original = unsafe {
+        core::slice::from_raw_parts_mut(
+            core::ptr::addr_of_mut!(AHCI_MULTISECTOR_ORIGINAL).cast::<u8>(),
+            TEST_BYTES,
+        )
+    };
+    let pattern = unsafe {
+        core::slice::from_raw_parts_mut(
+            core::ptr::addr_of_mut!(AHCI_MULTISECTOR_PATTERN).cast::<u8>(),
+            TEST_BYTES,
+        )
+    };
+    let readback = unsafe {
+        core::slice::from_raw_parts_mut(
+            core::ptr::addr_of_mut!(AHCI_MULTISECTOR_READBACK).cast::<u8>(),
+            TEST_BYTES,
+        )
+    };
 
-    block::read(
-        device.block_device_id,
-        start_lba,
-        TEST_SECTORS,
-        &mut original,
-    )?;
+    block::read(device.block_device_id, start_lba, TEST_SECTORS, original)?;
     for (index, byte) in pattern.iter_mut().enumerate() {
         *byte = (index as u8).wrapping_mul(29).wrapping_add(0xc3);
     }
 
-    let write_result = block::write(device.block_device_id, start_lba, TEST_SECTORS, &pattern);
-    let read_result = block::read(
-        device.block_device_id,
-        start_lba,
-        TEST_SECTORS,
-        &mut readback,
-    );
+    let write_result = block::write(device.block_device_id, start_lba, TEST_SECTORS, pattern);
+    let read_result = block::read(device.block_device_id, start_lba, TEST_SECTORS, readback);
     let data_matches = write_result.is_ok() && read_result.is_ok() && readback == pattern;
 
     // Restore the original sectors even when the write/readback check fails.
-    block::write(device.block_device_id, start_lba, TEST_SECTORS, &original)?;
+    block::write(device.block_device_id, start_lba, TEST_SECTORS, original)?;
     readback.fill(0);
-    block::read(
-        device.block_device_id,
-        start_lba,
-        TEST_SECTORS,
-        &mut readback,
-    )?;
+    block::read(device.block_device_id, start_lba, TEST_SECTORS, readback)?;
     if !data_matches || readback != original {
         return Err(block::BlockError::IoFailure);
     }
