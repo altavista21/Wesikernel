@@ -126,6 +126,155 @@ static FAT32_VFS_OPS: FilesystemOps = FilesystemOps {
     readdir: vfs_readdir,
 };
 
+/// Destructively formats an explicitly selected partition as FAT32.
+///
+/// Uses 512-byte sectors, one sector per cluster, two FAT copies, and a
+/// 32-sector reserved area. The partition must be large enough to meet the
+/// FAT32 minimum cluster count. No partition table is modified by this call.
+pub fn format(
+    device_id: usize,
+    partition_lba: u64,
+    total_sectors: u32,
+    volume_id: u32,
+) -> Result<u32, Fat32Error> {
+    let info = block::info(device_id)?;
+    if info.read_only {
+        return Err(Fat32Error::ReadOnly);
+    }
+    if info.sector_size != SECTOR_SIZE as u32
+        || partition_lba > u64::from(u32::MAX)
+        || total_sectors == 0
+    {
+        return Err(Fat32Error::UnsupportedGeometry);
+    }
+    let end_lba = partition_lba
+        .checked_add(u64::from(total_sectors))
+        .ok_or(Fat32Error::OutOfRange)?;
+    if end_lba > info.sector_count {
+        return Err(Fat32Error::OutOfRange);
+    }
+
+    const RESERVED_SECTORS: u32 = 32;
+    const FAT_COUNT: u32 = 2;
+    const SECTORS_PER_CLUSTER: u32 = 1;
+    const FAT_ENTRIES_PER_SECTOR: u32 = (SECTOR_SIZE / 4) as u32;
+    if total_sectors <= RESERVED_SECTORS {
+        return Err(Fat32Error::NotFat32);
+    }
+
+    let mut fat_sectors = 1_u32;
+    let cluster_count = loop {
+        let fat_area = fat_sectors
+            .checked_mul(FAT_COUNT)
+            .ok_or(Fat32Error::OutOfRange)?;
+        let data_sectors = total_sectors
+            .checked_sub(RESERVED_SECTORS)
+            .and_then(|value| value.checked_sub(fat_area))
+            .ok_or(Fat32Error::NotFat32)?;
+        let clusters = data_sectors / SECTORS_PER_CLUSTER;
+        let required_fat_sectors = clusters
+            .checked_add(2)
+            .and_then(|value| value.checked_add(FAT_ENTRIES_PER_SECTOR - 1))
+            .ok_or(Fat32Error::OutOfRange)?
+            / FAT_ENTRIES_PER_SECTOR;
+        if required_fat_sectors == fat_sectors {
+            break clusters;
+        }
+        fat_sectors = required_fat_sectors;
+    };
+    if !(65_525..=MAX_FAT32_CLUSTERS).contains(&cluster_count) {
+        return Err(Fat32Error::NotFat32);
+    }
+
+    let fat_start = partition_lba
+        .checked_add(u64::from(RESERVED_SECTORS))
+        .ok_or(Fat32Error::OutOfRange)?;
+    let fat_area = fat_sectors
+        .checked_mul(FAT_COUNT)
+        .ok_or(Fat32Error::OutOfRange)?;
+    let data_start = fat_start
+        .checked_add(u64::from(fat_area))
+        .ok_or(Fat32Error::OutOfRange)?;
+
+    let mut zeroes = [0_u8; SECTOR_SIZE * 8];
+    let mut zero_lba = partition_lba;
+    let mut zero_remaining = RESERVED_SECTORS;
+    while zero_remaining != 0 {
+        let count = core::cmp::min(zero_remaining, 8);
+        let bytes = count as usize * SECTOR_SIZE;
+        block::write(device_id, zero_lba, count, &zeroes[..bytes])?;
+        zero_lba += u64::from(count);
+        zero_remaining -= count;
+    }
+
+    for copy in 0..FAT_COUNT {
+        let copy_start = fat_start
+            .checked_add(u64::from(copy * fat_sectors))
+            .ok_or(Fat32Error::OutOfRange)?;
+        let mut written = 0_u32;
+        while written < fat_sectors {
+            let count = core::cmp::min(fat_sectors - written, 8);
+            let bytes = count as usize * SECTOR_SIZE;
+            block::write(
+                device_id,
+                copy_start + u64::from(written),
+                count,
+                &zeroes[..bytes],
+            )?;
+            written += count;
+        }
+        let mut first_fat_sector = [0_u8; SECTOR_SIZE];
+        first_fat_sector[0..4].copy_from_slice(&0x0fff_fff8_u32.to_le_bytes());
+        first_fat_sector[4..8].copy_from_slice(&0xffff_ffff_u32.to_le_bytes());
+        first_fat_sector[8..12].copy_from_slice(&0x0fff_ffff_u32.to_le_bytes());
+        block::write(device_id, copy_start, 1, &first_fat_sector)?;
+    }
+
+    let mut boot = [0_u8; SECTOR_SIZE];
+    boot[0..3].copy_from_slice(&[0xeb, 0x58, 0x90]);
+    boot[3..11].copy_from_slice(b"WESIKERN");
+    boot[11..13].copy_from_slice(&(SECTOR_SIZE as u16).to_le_bytes());
+    boot[13] = SECTORS_PER_CLUSTER as u8;
+    boot[14..16].copy_from_slice(&(RESERVED_SECTORS as u16).to_le_bytes());
+    boot[16] = FAT_COUNT as u8;
+    boot[21] = 0xf8;
+    boot[24..26].copy_from_slice(&63_u16.to_le_bytes());
+    boot[26..28].copy_from_slice(&255_u16.to_le_bytes());
+    boot[28..32].copy_from_slice(&(partition_lba as u32).to_le_bytes());
+    boot[32..36].copy_from_slice(&total_sectors.to_le_bytes());
+    boot[36..40].copy_from_slice(&fat_sectors.to_le_bytes());
+    boot[44..48].copy_from_slice(&2_u32.to_le_bytes());
+    boot[48..50].copy_from_slice(&1_u16.to_le_bytes());
+    boot[50..52].copy_from_slice(&6_u16.to_le_bytes());
+    boot[64] = 0x80;
+    boot[66] = 0x29;
+    boot[67..71].copy_from_slice(&volume_id.to_le_bytes());
+    boot[71..82].copy_from_slice(b"WESIKERNEL ");
+    boot[82..90].copy_from_slice(b"FAT32   ");
+    boot[510..512].copy_from_slice(&[0x55, 0xaa]);
+
+    let mut fs_info = [0_u8; SECTOR_SIZE];
+    fs_info[0..4].copy_from_slice(&0x4161_5252_u32.to_le_bytes());
+    fs_info[484..488].copy_from_slice(&0x6141_7272_u32.to_le_bytes());
+    fs_info[488..492].copy_from_slice(&(cluster_count - 1).to_le_bytes());
+    fs_info[492..496].copy_from_slice(&3_u32.to_le_bytes());
+    fs_info[508..512].copy_from_slice(&0xaa55_0000_u32.to_le_bytes());
+
+    block::write(device_id, partition_lba, 1, &boot)?;
+    block::write(device_id, partition_lba + 1, 1, &fs_info)?;
+    block::write(device_id, partition_lba + 6, 1, &boot)?;
+    block::write(device_id, partition_lba + 7, 1, &fs_info)?;
+
+    let mut root_directory = [0_u8; SECTOR_SIZE];
+    block::write(device_id, data_start, 1, &root_directory)?;
+
+    let geometry = initialize_geometry(device_id, partition_lba)?;
+    if geometry.1.cluster_count != cluster_count || geometry.1.fat_sectors != fat_sectors {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    Ok(cluster_count)
+}
+
 /// Initializes a volume from a FAT32 boot sector at partition_lba.
 /// The volume must have static storage and may only be initialized once.
 /// Writes currently overwrite bytes inside existing files without changing file size.
