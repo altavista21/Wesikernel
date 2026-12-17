@@ -54,6 +54,7 @@ static SCHEDULER_WAKER_TASK_STEPS: AtomicU64 = AtomicU64::new(0);
 static mut SCHEDULER_BLOCKED_TASK_ID: Option<scheduler::TaskId> = None;
 static SCHEDULER_AP_STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static QEMU_FAT32_VOLUME: fat32::Fat32Volume = fat32::Fat32Volume::new();
+static QEMU_FORMAT_FAT32_VOLUME: fat32::Fat32Volume = fat32::Fat32Volume::new();
 
 // The AHCI multi-sector self-test runs once during single-core boot, before
 // scheduler startup. Keep its 13.5 KiB test workspace out of the boot stack.
@@ -260,6 +261,115 @@ fn run_fat32_qemu_self_test(device: &ahci::AhciSataDeviceInfo) -> Result<(), &'s
         return Err("FAT32 unsupported create flag was accepted");
     }
 
+    Ok(())
+}
+
+fn run_gpt_fat32_format_qemu_self_test(
+    device: &ahci::AhciSataDeviceInfo,
+) -> Result<(), &'static str> {
+    if !device.is_qemu_test_disk
+        || device.serial != *b"WESIKERNEL-TEST-DK02"
+        || device.sector_size != 512
+    {
+        return Err("GPT/FAT32 formatter test selected an unexpected disk");
+    }
+
+    let partition = gpt::create_single_basic_data_partition(
+        device.block_device_id as usize,
+        [0x31, 0x72, 0x19, 0xa4, 0x55, 0x83, 0x4e, 0x20, 0x91, 0x62, 0x37, 0x08, 0x44, 0xb1, 0x6d, 0x2f],
+        [0x82, 0x16, 0x53, 0xc9, 0x70, 0x2a, 0x4d, 0x11, 0xa5, 0x38, 0x6f, 0x90, 0x23, 0xd4, 0x7b, 0x01],
+    )
+    .map_err(|_| "GPT partition creation failed")?;
+    let discovered = gpt::first_basic_data_partition(device.block_device_id as usize)
+        .map_err(|_| "GPT partition discovery failed")?
+        .ok_or("GPT Basic Data partition was not discovered")?;
+    if discovered != partition {
+        return Err("GPT discovered partition differs from the written partition");
+    }
+
+    let partition_sectors = partition
+        .last_lba
+        .checked_sub(partition.first_lba)
+        .and_then(|sectors| sectors.checked_add(1))
+        .and_then(|sectors| u32::try_from(sectors).ok())
+        .ok_or("GPT partition size is invalid")?;
+    let cluster_count = fat32::format(
+        device.block_device_id as usize,
+        partition.first_lba,
+        partition_sectors,
+        0x5745_5349,
+    )
+    .map_err(|_| "FAT32 format failed")?;
+    if cluster_count < 65_525 {
+        return Err("FAT32 formatter produced too few clusters");
+    }
+
+    let mut boot = [0_u8; 512];
+    let mut backup_boot = [0_u8; 512];
+    let mut fs_info = [0_u8; 512];
+    let mut backup_fs_info = [0_u8; 512];
+    let mut fat_primary = [0_u8; 512];
+    let mut fat_secondary = [0_u8; 512];
+    block::read(device.block_device_id, partition.first_lba, 1, &mut boot)
+        .map_err(|_| "FAT32 boot-sector read failed")?;
+    block::read(device.block_device_id, partition.first_lba + 6, 1, &mut backup_boot)
+        .map_err(|_| "FAT32 backup boot-sector read failed")?;
+    block::read(device.block_device_id, partition.first_lba + 1, 1, &mut fs_info)
+        .map_err(|_| "FAT32 FSInfo read failed")?;
+    block::read(device.block_device_id, partition.first_lba + 7, 1, &mut backup_fs_info)
+        .map_err(|_| "FAT32 backup FSInfo read failed")?;
+    let fat_start = partition.first_lba + u64::from(u16::from_le_bytes([boot[14], boot[15]]));
+    let fat_sectors = u32::from_le_bytes([boot[36], boot[37], boot[38], boot[39]]);
+    block::read(device.block_device_id, fat_start, 1, &mut fat_primary)
+        .map_err(|_| "FAT32 primary FAT read failed")?;
+    block::read(
+        device.block_device_id,
+        fat_start + u64::from(fat_sectors),
+        1,
+        &mut fat_secondary,
+    )
+    .map_err(|_| "FAT32 secondary FAT read failed")?;
+
+    if boot[510..512] != [0x55, 0xaa]
+        || boot[11..13] != 512_u16.to_le_bytes()
+        || boot[13] != 1
+        || u32::from_le_bytes([boot[28], boot[29], boot[30], boot[31]])
+            != partition.first_lba as u32
+        || backup_boot != boot
+    {
+        return Err("FAT32 primary/backup BPB validation failed");
+    }
+    if u32::from_le_bytes([fs_info[0], fs_info[1], fs_info[2], fs_info[3]])
+        != 0x4161_5252
+        || u32::from_le_bytes([fs_info[484], fs_info[485], fs_info[486], fs_info[487]])
+            != 0x6141_7272
+        || u32::from_le_bytes([fs_info[508], fs_info[509], fs_info[510], fs_info[511]])
+            != 0xaa55_0000
+        || backup_fs_info != fs_info
+    {
+        return Err("FAT32 primary/backup FSInfo validation failed");
+    }
+    if fat_primary[..12] != fat_secondary[..12]
+        || u32::from_le_bytes([fat_primary[0], fat_primary[1], fat_primary[2], fat_primary[3]])
+            != 0x0fff_fff8
+        || u32::from_le_bytes([fat_primary[4], fat_primary[5], fat_primary[6], fat_primary[7]])
+            != 0xffff_ffff
+        || u32::from_le_bytes([fat_primary[8], fat_primary[9], fat_primary[10], fat_primary[11]])
+            != 0x0fff_ffff
+    {
+        return Err("FAT32 FAT copies or reserved entries are invalid");
+    }
+
+    fat32::mount_auto(
+        device.block_device_id as usize,
+        b"/formatted",
+        &QEMU_FORMAT_FAT32_VOLUME,
+    )
+    .map_err(|_| "GPT-aware FAT32 auto-mount failed")?;
+    let root = vfs::stat(b"/formatted").map_err(|_| "formatted FAT32 root stat failed")?;
+    if root.node_type != vfs::NodeType::Directory {
+        return Err("formatted FAT32 root is not a directory");
+    }
     Ok(())
 }
 
@@ -1120,6 +1230,27 @@ pub extern "C" fn _start() -> ! {
                                                                     "[WARN] AHCI block read self-check failed: {:?}",
                                                                     error
                                                                 );
+                                                            }
+                                                        }
+
+                                                        if device_info.is_qemu_test_disk
+                                                            && device_info.serial
+                                                                == *b"WESIKERNEL-TEST-DK02"
+                                                        {
+                                                            match run_gpt_fat32_format_qemu_self_test(&device_info) {
+                                                                Ok(()) => {
+                                                                    let _ = serial::write_line(
+                                                                        "[OK] GPT/FAT32 format QEMU integration: GPT write/validate, FAT32 format, BPB backups, FSInfo backups, FAT copies, and GPT-aware auto-mount verified",
+                                                                    );
+                                                                }
+                                                                Err(error) => {
+                                                                    let _ = writeln!(
+                                                                        serial::SerialWriter,
+                                                                        "ERROR: GPT/FAT32 format QEMU integration failed: {}",
+                                                                        error
+                                                                    );
+                                                                    halt_forever();
+                                                                }
                                                             }
                                                         }
 
