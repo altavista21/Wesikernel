@@ -577,6 +577,64 @@ static mut BASE_REVISION: [u64; 3] = [0xf956_2b2d_5c95_a6c8, 0x6a7b_3849_4453_6b
 #[unsafe(link_section = ".limine_requests_end")]
 static REQUESTS_END_MARKER: [u64; 2] = LIMINE_REQUESTS_END;
 
+#[repr(C)]
+struct LimineFile {
+    revision: u64,
+    address: *mut u8,
+    size: u64,
+    path: *const u8,
+    cmdline: *const u8,
+}
+
+#[repr(C)]
+struct LimineModuleResponse {
+    revision: u64,
+    module_count: u64,
+    modules: *mut *mut LimineFile,
+}
+
+#[used]
+#[unsafe(link_section = ".limine_requests")]
+static mut LIMINE_MODULE_REQUEST: [u64; 4] = [
+    0x3e7e_2797_02be_32af,
+    0xca1c_4f3b_d128_0cee,
+    0,
+    0,
+];
+
+fn verify_installer_kernel_payload() -> Result<u64, &'static str> {
+    // SAFETY: Limine owns and initializes the response slot before _start.
+    let response_address = unsafe {
+        core::ptr::addr_of!(LIMINE_MODULE_REQUEST)
+            .cast::<u64>()
+            .add(3)
+            .read_volatile()
+    };
+    if response_address == 0 {
+        return Err("Limine module response is missing");
+    }
+    let response = unsafe { &*(response_address as *const LimineModuleResponse) };
+    if response.module_count == 0 || response.module_count > 64 || response.modules.is_null() {
+        return Err("Limine installer module list is invalid");
+    }
+    let file_pointer = unsafe { response.modules.read_volatile() };
+    if file_pointer.is_null() {
+        return Err("Limine installer kernel module is null");
+    }
+    let file = unsafe { &*file_pointer };
+    let size = usize::try_from(file.size).map_err(|_| "Limine installer module is too large")?;
+    if file.address.is_null() || size < 64 {
+        return Err("Limine installer kernel module has an invalid address or size");
+    }
+    let image = unsafe { core::slice::from_raw_parts(file.address.cast_const(), size) };
+    if &image[..4] != b"\x7fELF" || image[4] != 2 || image[5] != 1
+        || u16::from_le_bytes([image[18], image[19]]) != 62
+    {
+        return Err("Limine installer module is not a little-endian x86_64 ELF64 image");
+    }
+    Ok(file.size)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     disable_interrupts();
@@ -594,6 +652,20 @@ pub extern "C" fn _start() -> ! {
     if loaded_revision != 0 {
         let _ = serial::write_line("ERROR: unsupported Limine base revision");
         halt_forever();
+    }
+
+    match verify_installer_kernel_payload() {
+        Ok(size) => {
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[OK] Limine installer payload: kernel ELF module loaded, {} bytes",
+                size
+            );
+        }
+        Err(error) => {
+            let _ = writeln!(serial::SerialWriter, "ERROR: installer kernel payload: {}", error);
+            halt_forever();
+        }
     }
 
     if let Err(error) = gdt::initialize() {

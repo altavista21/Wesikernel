@@ -178,6 +178,7 @@ fi
 
 required_markers=(
     "Wesikernel: boot sequence started"
+    "[OK] Limine installer payload: kernel ELF module loaded"
     "[OK] BSP GDT and TSS"
     "[OK] HHDM"
     "[OK] ACPI DMAR parser: DRHD, RMRR, bounded PCI scope paths, and malformed input verified"
