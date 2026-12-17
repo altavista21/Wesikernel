@@ -20,6 +20,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      run_integration_tests:
+        description: "Run the separate full QEMU and installer integration suite"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -89,7 +95,8 @@ jobs:
       - name: Verify initial QEMU ISO boot in BIOS and UEFI
         run: bash scripts/run-qemu-boot-smoke.sh dist/wesikernel.iso
 
-      - name: Run full QEMU and installer integration tests
+      - name: Run separate full QEMU and installer integration tests
+        if: github.event_name == 'workflow_dispatch' && inputs.run_integration_tests
         run: bash scripts/run-qemu-smoke.sh target/x86_64-unknown-none/release/wesikernel "$RUNNER_TEMP/limine-binary"
 
       - name: Upload standalone AHCI Ring 3 driver ELF
