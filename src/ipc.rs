@@ -611,7 +611,6 @@ pub fn receive_with(
     channel.receive_with(maximum_length, deliver)
 }
 
-
 /// Verifies queue capacity, FIFO order, wraparound, and failed-delivery retention.
 pub fn queue_boundary_self_check() -> Result<(), IpcError> {
     let channel = Channel::new();
@@ -642,8 +641,7 @@ pub fn queue_boundary_self_check() -> Result<(), IpcError> {
     for expected in 0..(QUEUE_CAPACITY / 2) {
         match channel.receive() {
             Some(message)
-                if message.sender == expected as u64
-                    && message.as_bytes() == [expected as u8] => {}
+                if message.sender == expected as u64 && message.as_bytes() == [expected as u8] => {}
             _ => return Err(IpcError::SelfCheckQueueInvariant),
         }
     }
