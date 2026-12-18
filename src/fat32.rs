@@ -310,12 +310,20 @@ pub fn create_root_file(
         Err(error) => return Err(error),
     }
 
-    let _ = crate::serial::write_emergency("[FAT32 CREATE] geometry and existing-entry checks passed\n");
+    let _ = crate::serial::write_emergency(
+        "[FAT32 CREATE] geometry and existing-entry checks passed\n",
+    );
     let (directory_lba, directory_offset) = find_free_root_slot(device, &geometry)?;
     let _ = crate::serial::write_emergency("[FAT32 CREATE] free root directory slot found\n");
     let cluster_bytes = usize::from(geometry.sectors_per_cluster) * SECTOR_SIZE;
     let needed_clusters = contents.len().div_ceil(cluster_bytes);
-    let _ = writeln!(crate::serial::SerialWriter, "[FAT32 CREATE] payload bytes={} cluster_bytes={} needed_clusters={}", contents.len(), cluster_bytes, needed_clusters);
+    let _ = writeln!(
+        crate::serial::SerialWriter,
+        "[FAT32 CREATE] payload bytes={} cluster_bytes={} needed_clusters={}",
+        contents.len(),
+        cluster_bytes,
+        needed_clusters
+    );
     if needed_clusters > geometry.cluster_count as usize {
         return Err(Fat32Error::NoSpace);
     }
@@ -332,9 +340,16 @@ pub fn create_root_file(
     let mut allocated_clusters = 0_usize;
     while allocated_clusters < needed_clusters {
         let batch_count = (needed_clusters - allocated_clusters).min(8);
-        let report_progress = allocated_clusters < 32 || allocated_clusters % 128 == 0 || allocated_clusters + batch_count == needed_clusters;
+        let report_progress = allocated_clusters < 32
+            || allocated_clusters % 128 == 0
+            || allocated_clusters + batch_count == needed_clusters;
         if report_progress {
-            let _ = writeln!(crate::serial::SerialWriter, "[FAT32 CREATE] allocation batch starts at {}/{} clusters", allocated_clusters, needed_clusters);
+            let _ = writeln!(
+                crate::serial::SerialWriter,
+                "[FAT32 CREATE] allocation batch starts at {}/{} clusters",
+                allocated_clusters,
+                needed_clusters
+            );
         }
         let mut batch = [0_u32; 8];
         for slot in batch.iter_mut().take(batch_count) {
@@ -390,7 +405,11 @@ pub fn create_root_file(
         }
 
         if report_progress {
-            let _ = writeln!(crate::serial::SerialWriter, "[FAT32 CREATE] FAT entries prepared through {} clusters", allocated_clusters + batch_count);
+            let _ = writeln!(
+                crate::serial::SerialWriter,
+                "[FAT32 CREATE] FAT entries prepared through {} clusters",
+                allocated_clusters + batch_count
+            );
         }
         let contiguous = geometry.sectors_per_cluster == 1
             && batch[..batch_count]
@@ -415,7 +434,12 @@ pub fn create_root_file(
         }
         allocated_clusters += batch_count;
         if report_progress {
-            let _ = writeln!(crate::serial::SerialWriter, "[FAT32 CREATE] data writes completed through {}/{} clusters", allocated_clusters, needed_clusters);
+            let _ = writeln!(
+                crate::serial::SerialWriter,
+                "[FAT32 CREATE] data writes completed through {}/{} clusters",
+                allocated_clusters,
+                needed_clusters
+            );
         }
     }
     let _ = crate::serial::write_emergency("[FAT32 CREATE] flushing final FAT cache\n");
@@ -427,7 +451,9 @@ pub fn create_root_file(
         &write_fat_secondary,
     )?;
 
-    let _ = crate::serial::write_emergency("[FAT32 CREATE] FAT cache flush completed; publishing directory entry\n");
+    let _ = crate::serial::write_emergency(
+        "[FAT32 CREATE] FAT cache flush completed; publishing directory entry\n",
+    );
     let mut directory_sector = [0_u8; SECTOR_SIZE];
     read_sector(device, directory_lba, &mut directory_sector)?;
     let entry = &mut directory_sector[directory_offset..directory_offset + 32];
@@ -442,7 +468,9 @@ pub fn create_root_file(
     entry[28..32].copy_from_slice(&(contents.len() as u32).to_le_bytes());
     block::write(device as usize, directory_lba, 1, &directory_sector)?;
 
-    let _ = crate::serial::write_emergency("[FAT32 CREATE] directory entry published; updating FSInfo\n");
+    let _ = crate::serial::write_emergency(
+        "[FAT32 CREATE] directory entry published; updating FSInfo\n",
+    );
     update_fsinfo_after_allocation(device, &geometry, needed_clusters as u32, previous_cluster)?;
     let _ = crate::serial::write_emergency("[FAT32 CREATE] completed successfully\n");
     Ok(())
