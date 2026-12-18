@@ -55,6 +55,7 @@ static mut SCHEDULER_BLOCKED_TASK_ID: Option<scheduler::TaskId> = None;
 static SCHEDULER_AP_STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static QEMU_FAT32_VOLUME: fat32::Fat32Volume = fat32::Fat32Volume::new();
 static QEMU_FORMAT_FAT32_VOLUME: fat32::Fat32Volume = fat32::Fat32Volume::new();
+static QEMU_INSTALLER_VOLUME: fat32::Fat32Volume = fat32::Fat32Volume::new();
 
 // The AHCI multi-sector self-test runs once during single-core boot, before
 // scheduler startup. Keep its 13.5 KiB test workspace out of the boot stack.
@@ -440,6 +441,24 @@ fn run_gpt_fat32_format_qemu_self_test(
         return Err("FAT32 FAT copies or reserved entries are invalid");
     }
 
+
+    let payload = installer_kernel_payload().map_err(|_| "installer kernel payload unavailable")?;
+    fat32::create_root_file(
+        device.block_device_id as usize,
+        partition.first_lba,
+        b"KERNEL.ELF",
+        payload,
+    )
+    .map_err(|_| "writing kernel payload to FAT32 data partition failed")?;
+    fat32::mount(
+        device.block_device_id as usize,
+        partition.first_lba,
+        b"/installer",
+        &QEMU_INSTALLER_VOLUME,
+    )
+    .map_err(|_| "mounting installer target FAT32 partition failed")?;
+    verify_installed_kernel_payload(payload)?;
+
     fat32::mount_auto(
         device.block_device_id as usize,
         b"/formatted",
@@ -450,6 +469,32 @@ fn run_gpt_fat32_format_qemu_self_test(
     if root.node_type != vfs::NodeType::Directory {
         return Err("formatted FAT32 root is not a directory");
     }
+    Ok(())
+}
+
+
+fn verify_installed_kernel_payload(expected: &[u8]) -> Result<(), &'static str> {
+    let metadata = vfs::stat(b"/installer/KERNEL.ELF")
+        .map_err(|_| "installed kernel file stat failed")?;
+    if metadata.node_type != vfs::NodeType::File || metadata.size != expected.len() as u64 {
+        return Err("installed kernel file metadata mismatch");
+    }
+    let mut file = vfs::open(b"/installer/KERNEL.ELF", vfs::OpenFlags::READ_ONLY)
+        .map_err(|_| "installed kernel file open failed")?;
+    let mut buffer = [0_u8; 4096];
+    let mut offset = 0_usize;
+    while offset < expected.len() {
+        let count = file
+            .read(offset as u64, &mut buffer)
+            .map_err(|_| "installed kernel file read failed")?;
+        if count == 0 || buffer[..count] != expected[offset..offset + count] {
+            let _ = file.close();
+            return Err("installed kernel payload readback mismatch");
+        }
+        offset += count;
+    }
+    file.close()
+        .map_err(|_| "installed kernel file close failed")?;
     Ok(())
 }
 
@@ -604,7 +649,7 @@ static mut LIMINE_MODULE_REQUEST: [u64; 6] = [
     0,
 ];
 
-fn verify_installer_kernel_payload() -> Result<u64, &'static str> {
+fn installer_kernel_payload() -> Result<&'static [u8], &'static str> {
     // SAFETY: Limine owns and initializes the response slot before _start.
     let response_address = unsafe {
         core::ptr::addr_of!(LIMINE_MODULE_REQUEST)
@@ -636,7 +681,11 @@ fn verify_installer_kernel_payload() -> Result<u64, &'static str> {
     {
         return Err("Limine installer module is not a little-endian x86_64 ELF64 image");
     }
-    Ok(file.size)
+    Ok(image)
+}
+
+fn verify_installer_kernel_payload() -> Result<u64, &'static str> {
+    installer_kernel_payload().map(|payload| payload.len() as u64)
 }
 
 #[unsafe(no_mangle)]

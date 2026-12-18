@@ -29,6 +29,8 @@ pub enum Fat32Error {
     OutOfRange,
     CorruptFilesystem,
     AlreadyInitialized,
+    AlreadyExists,
+    NoSpace,
     NotInitialized,
     InvalidName,
     NotFound,
@@ -273,6 +275,227 @@ pub fn format(
         return Err(Fat32Error::CorruptFilesystem);
     }
     Ok(cluster_count)
+}
+
+
+/// Creates a new short-name file in the root directory of a freshly formatted
+/// two-FAT volume. The directory entry is published only after its data chain
+/// has been written successfully.
+pub fn create_root_file(
+    device_id: usize,
+    partition_lba: u64,
+    name: &[u8],
+    contents: &[u8],
+) -> Result<(), Fat32Error> {
+    static INSTALL_LOCK: AtomicBool = AtomicBool::new(false);
+    let _guard = WriteGuard::acquire(&INSTALL_LOCK);
+    let info = block::info(device_id)?;
+    if info.read_only {
+        return Err(Fat32Error::ReadOnly);
+    }
+    if contents.is_empty() || contents.len() > u32::MAX as usize {
+        return Err(Fat32Error::OutOfRange);
+    }
+    let name = short_name(name)?;
+    let (device, geometry) = initialize_geometry(device_id, partition_lba)?;
+    let mut boot = [0_u8; SECTOR_SIZE];
+    read_sector(device, partition_lba, &mut boot)?;
+    if boot[16] != 2 {
+        return Err(Fat32Error::UnsupportedGeometry);
+    }
+    match find_entry(device, &geometry, geometry.root_cluster, name_bytes(&name)) {
+        Ok(_) => return Err(Fat32Error::AlreadyExists),
+        Err(Fat32Error::NotFound) => {}
+        Err(error) => return Err(error),
+    }
+
+    let (directory_lba, directory_offset) =
+        find_free_root_slot(device, &geometry)?;
+    let cluster_bytes = usize::from(geometry.sectors_per_cluster) * SECTOR_SIZE;
+    let needed_clusters = contents.len().div_ceil(cluster_bytes);
+    if needed_clusters > geometry.cluster_count as usize {
+        return Err(Fat32Error::NoSpace);
+    }
+
+    let mut first_cluster = 0_u32;
+    let mut previous_cluster = 0_u32;
+    let mut data_offset = 0_usize;
+    for _ in 0..needed_clusters {
+        let cluster = find_free_cluster(device, &geometry)?;
+        write_fat_entry(device, &geometry, cluster, 0x0fff_ffff)?;
+        if previous_cluster != 0 {
+            write_fat_entry(device, &geometry, previous_cluster, cluster)?;
+        }
+        write_cluster_contents(
+            device,
+            &geometry,
+            cluster,
+            contents,
+            &mut data_offset,
+        )?;
+        if first_cluster == 0 {
+            first_cluster = cluster;
+        }
+        previous_cluster = cluster;
+    }
+
+    let mut directory_sector = [0_u8; SECTOR_SIZE];
+    read_sector(device, directory_lba, &mut directory_sector)?;
+    let entry = &mut directory_sector[directory_offset..directory_offset + 32];
+    if entry[0] != 0 && entry[0] != 0xe5 {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    entry.fill(0);
+    entry[..11].copy_from_slice(&name);
+    entry[11] = 0x20;
+    entry[20..22].copy_from_slice(&((first_cluster >> 16) as u16).to_le_bytes());
+    entry[26..28].copy_from_slice(&(first_cluster as u16).to_le_bytes());
+    entry[28..32].copy_from_slice(&(contents.len() as u32).to_le_bytes());
+    block::write(device as usize, directory_lba, 1, &directory_sector)?;
+
+    update_fsinfo_after_allocation(device, &geometry, needed_clusters as u32, previous_cluster)?;
+    Ok(())
+}
+
+fn name_bytes(name: &[u8; 11]) -> &[u8] {
+    name
+}
+
+fn find_free_root_slot(
+    device: u32,
+    geometry: &Geometry,
+) -> Result<(u64, usize), Fat32Error> {
+    let mut cluster = geometry.root_cluster;
+    let mut traversed = 0_u32;
+    loop {
+        let first_lba = cluster_lba(geometry, cluster)?;
+        for sector_index in 0..u64::from(geometry.sectors_per_cluster) {
+            let lba = first_lba
+                .checked_add(sector_index)
+                .ok_or(Fat32Error::OutOfRange)?;
+            let mut sector = [0_u8; SECTOR_SIZE];
+            read_sector(device, lba, &mut sector)?;
+            for offset in (0..SECTOR_SIZE).step_by(32) {
+                if sector[offset] == 0 || sector[offset] == 0xe5 {
+                    return Ok((lba, offset));
+                }
+            }
+        }
+        traversed += 1;
+        if traversed > geometry.cluster_count {
+            return Err(Fat32Error::CorruptFilesystem);
+        }
+        cluster = next_cluster(device, geometry, cluster)?.ok_or(Fat32Error::NoSpace)?;
+    }
+}
+
+fn find_free_cluster(device: u32, geometry: &Geometry) -> Result<u32, Fat32Error> {
+    let entries_per_sector = (SECTOR_SIZE / 4) as u32;
+    let mut cached_index = u32::MAX;
+    let mut sector = [0_u8; SECTOR_SIZE];
+    for cluster in 2..geometry.cluster_count + 2 {
+        let sector_index = cluster / entries_per_sector;
+        if sector_index >= geometry.fat_sectors {
+            return Err(Fat32Error::CorruptFilesystem);
+        }
+        if sector_index != cached_index {
+            let lba = geometry
+                .fat_start
+                .checked_add(u64::from(sector_index))
+                .ok_or(Fat32Error::OutOfRange)?;
+            read_sector(device, lba, &mut sector)?;
+            cached_index = sector_index;
+        }
+        let offset = (cluster % entries_per_sector) as usize * 4;
+        let value = le32(&sector, offset)? & 0x0fff_ffff;
+        if value == 0 {
+            return Ok(cluster);
+        }
+    }
+    Err(Fat32Error::NoSpace)
+}
+
+fn write_fat_entry(
+    device: u32,
+    geometry: &Geometry,
+    cluster: u32,
+    value: u32,
+) -> Result<(), Fat32Error> {
+    if cluster < 2 || cluster >= geometry.cluster_count + 2 || value > 0x0fff_ffff {
+        return Err(Fat32Error::OutOfRange);
+    }
+    let offset_bytes = u64::from(cluster) * 4;
+    let sector_index = offset_bytes / SECTOR_SIZE as u64;
+    if sector_index >= u64::from(geometry.fat_sectors) {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    let offset = (offset_bytes % SECTOR_SIZE as u64) as usize;
+    for copy in 0..2_u64 {
+        let lba = geometry
+            .fat_start
+            .checked_add(copy * u64::from(geometry.fat_sectors))
+            .and_then(|base| base.checked_add(sector_index))
+            .ok_or(Fat32Error::OutOfRange)?;
+        let mut sector = [0_u8; SECTOR_SIZE];
+        read_sector(device, lba, &mut sector)?;
+        let old = le32(&sector, offset)?;
+        let updated = (old & 0xf000_0000) | value;
+        sector[offset..offset + 4].copy_from_slice(&updated.to_le_bytes());
+        block::write(device as usize, lba, 1, &sector)?;
+    }
+    Ok(())
+}
+
+fn write_cluster_contents(
+    device: u32,
+    geometry: &Geometry,
+    cluster: u32,
+    contents: &[u8],
+    data_offset: &mut usize,
+) -> Result<(), Fat32Error> {
+    let first_lba = cluster_lba(geometry, cluster)?;
+    for sector_index in 0..u64::from(geometry.sectors_per_cluster) {
+        let mut sector = [0_u8; SECTOR_SIZE];
+        let remaining = contents.len().saturating_sub(*data_offset);
+        let count = remaining.min(SECTOR_SIZE);
+        if count != 0 {
+            sector[..count].copy_from_slice(&contents[*data_offset..*data_offset + count]);
+            *data_offset += count;
+        }
+        let lba = first_lba
+            .checked_add(sector_index)
+            .ok_or(Fat32Error::OutOfRange)?;
+        block::write(device as usize, lba, 1, &sector)?;
+    }
+    Ok(())
+}
+
+fn update_fsinfo_after_allocation(
+    device: u32,
+    geometry: &Geometry,
+    allocated: u32,
+    last_cluster: u32,
+) -> Result<(), Fat32Error> {
+    for relative_lba in [1_u64, 7_u64] {
+        let lba = geometry
+            .partition_lba
+            .checked_add(relative_lba)
+            .ok_or(Fat32Error::OutOfRange)?;
+        let mut sector = [0_u8; SECTOR_SIZE];
+        read_sector(device, lba, &mut sector)?;
+        let free = le32(&sector, 488)?;
+        if free != u32::MAX {
+            sector[488..492].copy_from_slice(&free.saturating_sub(allocated).to_le_bytes());
+        }
+        let next = if last_cluster + 1 < geometry.cluster_count + 2 {
+            last_cluster + 1
+        } else {
+            0xffff_ffff
+        };
+        sector[492..496].copy_from_slice(&next.to_le_bytes());
+        block::write(device as usize, lba, 1, &sector)?;
+    }
+    Ok(())
 }
 
 /// Initializes a volume from a FAT32 boot sector at partition_lba.
