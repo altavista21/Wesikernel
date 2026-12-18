@@ -1531,7 +1531,7 @@ pub extern "C" fn _start() -> ! {
                                                             let _ = serial::write_line(
                                                                 "[OK] AHCI DMA failure containment: READY/PREPARING slots quarantined and EMPTY slots preserved",
                                                             );
-                                                            match ahci::run_qemu_link_reset_self_test(
+                                                            match ahci::run_qemu_comreset_self_test(
                                                                 &device_info,
                                                             ) {
                                                                 Ok(()) => {
@@ -1544,7 +1544,7 @@ pub extern "C" fn _start() -> ! {
                                                                     ) {
                                                                         Ok(()) => {
                                                                             let _ = serial::write_line(
-                                                                                "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified",
+                                                                                "[OK] AHCI COMRESET integration: COMRESET, link re-detection, engine restart, and post-reset block read verified",
                                                                             );
                                                                         }
                                                                         Err(error) => {
@@ -1559,7 +1559,7 @@ pub extern "C" fn _start() -> ! {
                                                                 Err(error) => {
                                                                     let _ = writeln!(
                                                                         serial::SerialWriter,
-                                                                        "[WARN] AHCI SATA link-reset self-check failed: {:?}",
+                                                                        "[WARN] AHCI COMRESET integration self-check failed: {:?}",
                                                                         error
                                                                     );
                                                                 }
