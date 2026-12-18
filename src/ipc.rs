@@ -96,6 +96,7 @@ pub enum IpcError {
     EndpointGenerationExhausted,
     SelfCheckStaleEndpoint,
     SelfCheckEndpointGeneration,
+    SelfCheckQueueInvariant,
 }
 
 struct Queue {
@@ -608,6 +609,59 @@ pub fn receive_with(
     }
     let channel = CHANNELS.get(channel_id.0).ok_or(IpcError::InvalidChannel)?;
     channel.receive_with(maximum_length, deliver)
+}
+
+
+/// Verifies queue capacity, FIFO order, wraparound, and failed-delivery retention.
+pub fn queue_boundary_self_check() -> Result<(), IpcError> {
+    let channel = Channel::new();
+    let maximum = [0xA5_u8; MAX_MESSAGE_SIZE];
+    channel.send(Message::from_bytes(1, &maximum)?)?;
+    if Message::from_bytes(2, &[0x5A; MAX_MESSAGE_SIZE + 1]).is_ok() {
+        return Err(IpcError::SelfCheckQueueInvariant);
+    }
+    match channel.receive_limited(MAX_MESSAGE_SIZE - 1) {
+        Err(IpcError::BufferTooSmall) => {}
+        _ => return Err(IpcError::SelfCheckQueueInvariant),
+    }
+    match channel.receive_with(MAX_MESSAGE_SIZE, |_| false) {
+        Err(IpcError::DeliveryFailed) => {}
+        _ => return Err(IpcError::SelfCheckQueueInvariant),
+    }
+    match channel.receive() {
+        Some(message) if message.sender == 1 && message.as_bytes() == maximum => {}
+        _ => return Err(IpcError::SelfCheckQueueInvariant),
+    }
+
+    for value in 0..QUEUE_CAPACITY {
+        channel.send(Message::from_bytes(value as u64, &[value as u8])?)?;
+    }
+    if channel.send(Message::from_bytes(99, b"overflow")?) != Err(IpcError::QueueFull) {
+        return Err(IpcError::SelfCheckQueueInvariant);
+    }
+    for expected in 0..(QUEUE_CAPACITY / 2) {
+        match channel.receive() {
+            Some(message)
+                if message.sender == expected as u64
+                    && message.as_bytes() == [expected as u8] => {}
+            _ => return Err(IpcError::SelfCheckQueueInvariant),
+        }
+    }
+    for value in QUEUE_CAPACITY..(QUEUE_CAPACITY + QUEUE_CAPACITY / 2) {
+        channel.send(Message::from_bytes(value as u64, &[value as u8])?)?;
+    }
+    for expected in (QUEUE_CAPACITY / 2)..(QUEUE_CAPACITY + QUEUE_CAPACITY / 2) {
+        match channel.receive() {
+            Some(message)
+                if message.sender == expected as u64
+                    && message.as_bytes() == [expected as u8] => {}
+            _ => return Err(IpcError::SelfCheckQueueInvariant),
+        }
+    }
+    if channel.receive().is_some() {
+        return Err(IpcError::SelfCheckQueueInvariant);
+    }
+    Ok(())
 }
 
 /// Stress-tests endpoint generation reuse, stale IDs, ownership, and close behavior.
