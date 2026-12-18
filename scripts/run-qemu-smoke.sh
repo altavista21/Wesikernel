@@ -245,7 +245,7 @@ required_markers=(
     "[OK] AHCI recovery fault injection: all 14 recovery boundaries fail closed and stop subsequent stages"
     "[OK] AHCI DMA retirement gate: all 15 unsafe fence combinations reject frame release"
     "[OK] AHCI DMA failure containment: READY/PREPARING slots quarantined and EMPTY slots preserved"
-    "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified"
+    "[OK] AHCI COMRESET integration: COMRESET, link re-detection, engine restart, and post-reset block read verified"
     "[OK] AHCI quiescence token verified; requester DMA mappings fenced and 8 pinned pages retired"
 )
 
