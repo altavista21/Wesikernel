@@ -542,36 +542,6 @@ fn flush_fat_write_cache(
     Ok(())
 }
 
-fn write_fat_entry(
-    device: u32,
-    geometry: &Geometry,
-    cluster: u32,
-    value: u32,
-) -> Result<(), Fat32Error> {
-    if cluster < 2 || cluster >= geometry.cluster_count + 2 || value > 0x0fff_ffff {
-        return Err(Fat32Error::OutOfRange);
-    }
-    let offset_bytes = u64::from(cluster) * 4;
-    let sector_index = offset_bytes / SECTOR_SIZE as u64;
-    if sector_index >= u64::from(geometry.fat_sectors) {
-        return Err(Fat32Error::CorruptFilesystem);
-    }
-    let offset = (offset_bytes % SECTOR_SIZE as u64) as usize;
-    for copy in 0..2_u64 {
-        let lba = geometry
-            .fat_start
-            .checked_add(copy * u64::from(geometry.fat_sectors))
-            .and_then(|base| base.checked_add(sector_index))
-            .ok_or(Fat32Error::OutOfRange)?;
-        let mut sector = [0_u8; SECTOR_SIZE];
-        read_sector(device, lba, &mut sector)?;
-        let old = le32(&sector, offset)?;
-        let updated = (old & 0xf000_0000) | value;
-        sector[offset..offset + 4].copy_from_slice(&updated.to_le_bytes());
-        block::write(device as usize, lba, 1, &sector)?;
-    }
-    Ok(())
-}
 
 fn write_cluster_contents(
     device: u32,
