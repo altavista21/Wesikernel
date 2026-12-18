@@ -442,7 +442,8 @@ fn run_gpt_fat32_format_qemu_self_test(
     }
 
 
-    let payload = installer_kernel_payload().map_err(|_| "installer kernel payload unavailable")?;
+    let payload =
+        installer_kernel_payload().map_err(|_| "installer kernel payload unavailable")?;
     fat32::create_root_file(
         device.block_device_id as usize,
         partition.first_lba,
@@ -472,10 +473,9 @@ fn run_gpt_fat32_format_qemu_self_test(
     Ok(())
 }
 
-
 fn verify_installed_kernel_payload(expected: &[u8]) -> Result<(), &'static str> {
-    let metadata = vfs::stat(b"/installer/KERNEL.ELF")
-        .map_err(|_| "installed kernel file stat failed")?;
+    let metadata =
+        vfs::stat(b"/installer/KERNEL.ELF").map_err(|_| "installed kernel file stat failed")?;
     if metadata.node_type != vfs::NodeType::File || metadata.size != expected.len() as u64 {
         return Err("installed kernel file metadata mismatch");
     }
