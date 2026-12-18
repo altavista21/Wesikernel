@@ -317,18 +317,46 @@ pub fn create_root_file(
 
     let mut first_cluster = 0_u32;
     let mut previous_cluster = 0_u32;
+    let mut next_free_cluster = 2_u32;
+    let mut cached_fat_sector_index = u32::MAX;
+    let mut cached_fat_sector = [0_u8; SECTOR_SIZE];
     let mut data_offset = 0_usize;
     for _ in 0..needed_clusters {
-        let cluster = find_free_cluster(device, &geometry)?;
+        let cluster = find_free_cluster_from(
+            device,
+            &geometry,
+            next_free_cluster,
+            &mut cached_fat_sector_index,
+            &mut cached_fat_sector,
+        )?;
         write_fat_entry(device, &geometry, cluster, 0x0fff_ffff)?;
+        update_cached_fat_entry(
+            &geometry,
+            cluster,
+            0x0fff_ffff,
+            cached_fat_sector_index,
+            &mut cached_fat_sector,
+        );
         if previous_cluster != 0 {
             write_fat_entry(device, &geometry, previous_cluster, cluster)?;
+            update_cached_fat_entry(
+                &geometry,
+                previous_cluster,
+                cluster,
+                cached_fat_sector_index,
+                &mut cached_fat_sector,
+            );
         }
         write_cluster_contents(device, &geometry, cluster, contents, &mut data_offset)?;
         if first_cluster == 0 {
             first_cluster = cluster;
         }
         previous_cluster = cluster;
+        next_free_cluster = if cluster + 1 < geometry.cluster_count + 2 {
+            cluster + 1
+        } else {
+            2
+        };
     }
 
     let mut directory_sector = [0_u8; SECTOR_SIZE];
@@ -374,30 +402,58 @@ fn find_free_root_slot(device: u32, geometry: &Geometry) -> Result<(u64, usize),
     }
 }
 
-fn find_free_cluster(device: u32, geometry: &Geometry) -> Result<u32, Fat32Error> {
+fn find_free_cluster_from(
+    device: u32,
+    geometry: &Geometry,
+    start_cluster: u32,
+    cached_index: &mut u32,
+    sector: &mut [u8; SECTOR_SIZE],
+) -> Result<u32, Fat32Error> {
     let entries_per_sector = (SECTOR_SIZE / 4) as u32;
-    let mut cached_index = u32::MAX;
-    let mut sector = [0_u8; SECTOR_SIZE];
-    for cluster in 2..geometry.cluster_count + 2 {
-        let sector_index = cluster / entries_per_sector;
-        if sector_index >= geometry.fat_sectors {
-            return Err(Fat32Error::CorruptFilesystem);
-        }
-        if sector_index != cached_index {
-            let lba = geometry
-                .fat_start
-                .checked_add(u64::from(sector_index))
-                .ok_or(Fat32Error::OutOfRange)?;
-            read_sector(device, lba, &mut sector)?;
-            cached_index = sector_index;
-        }
-        let offset = (cluster % entries_per_sector) as usize * 4;
-        let value = le32(&sector, offset)? & 0x0fff_ffff;
-        if value == 0 {
-            return Ok(cluster);
+    let first_cluster = start_cluster.clamp(2, geometry.cluster_count + 1);
+    for range in [first_cluster..geometry.cluster_count + 2, 2..first_cluster] {
+        for cluster in range {
+            let sector_index = cluster / entries_per_sector;
+            if sector_index >= geometry.fat_sectors {
+                return Err(Fat32Error::CorruptFilesystem);
+            }
+            if sector_index != *cached_index {
+                let lba = geometry
+                    .fat_start
+                    .checked_add(u64::from(sector_index))
+                    .ok_or(Fat32Error::OutOfRange)?;
+                read_sector(device, lba, sector)?;
+                *cached_index = sector_index;
+            }
+            let offset = (cluster % entries_per_sector) as usize * 4;
+            if le32(sector, offset)? & 0x0fff_ffff == 0 {
+                return Ok(cluster);
+            }
         }
     }
     Err(Fat32Error::NoSpace)
+}
+
+fn update_cached_fat_entry(
+    geometry: &Geometry,
+    cluster: u32,
+    value: u32,
+    cached_index: u32,
+    sector: &mut [u8; SECTOR_SIZE],
+) {
+    let entries_per_sector = (SECTOR_SIZE / 4) as u32;
+    if cluster / entries_per_sector != cached_index {
+        return;
+    }
+    let offset = (cluster % entries_per_sector) as usize * 4;
+    let old = u32::from_le_bytes([
+        sector[offset],
+        sector[offset + 1],
+        sector[offset + 2],
+        sector[offset + 3],
+    ]);
+    sector[offset..offset + 4]
+        .copy_from_slice(&((old & 0xf000_0000) | value).to_le_bytes());
 }
 
 fn write_fat_entry(
