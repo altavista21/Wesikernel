@@ -331,7 +331,6 @@ pub fn create_root_file(
         )?;
         write_fat_entry(device, &geometry, cluster, 0x0fff_ffff)?;
         update_cached_fat_entry(
-            &geometry,
             cluster,
             0x0fff_ffff,
             cached_fat_sector_index,
@@ -340,7 +339,6 @@ pub fn create_root_file(
         if previous_cluster != 0 {
             write_fat_entry(device, &geometry, previous_cluster, cluster)?;
             update_cached_fat_entry(
-                &geometry,
                 previous_cluster,
                 cluster,
                 cached_fat_sector_index,
@@ -435,7 +433,6 @@ fn find_free_cluster_from(
 }
 
 fn update_cached_fat_entry(
-    geometry: &Geometry,
     cluster: u32,
     value: u32,
     cached_index: u32,
