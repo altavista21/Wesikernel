@@ -388,8 +388,7 @@ pub fn create_root_file(
             let mut sectors = [0_u8; SECTOR_SIZE * 8];
             let remaining = contents.len().saturating_sub(data_offset);
             let byte_count = remaining.min(batch_count * SECTOR_SIZE);
-            sectors[..byte_count]
-                .copy_from_slice(&contents[data_offset..data_offset + byte_count]);
+            sectors[..byte_count].copy_from_slice(&contents[data_offset..data_offset + byte_count]);
             block::write(
                 device as usize,
                 cluster_lba(&geometry, batch[0])?,
