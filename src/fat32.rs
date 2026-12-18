@@ -324,56 +324,85 @@ pub fn create_root_file(
     let mut write_fat_primary = [0_u8; SECTOR_SIZE];
     let mut write_fat_secondary = [0_u8; SECTOR_SIZE];
     let mut data_offset = 0_usize;
-    for _ in 0..needed_clusters {
-        let cluster = find_free_cluster_from(
-            device,
-            &geometry,
-            next_free_cluster,
-            &mut cached_fat_sector_index,
-            &mut cached_fat_sector,
-        )?;
-        update_fat_write_cache(
-            device,
-            &geometry,
-            cluster,
-            0x0fff_ffff,
-            &mut write_fat_sector_index,
-            &mut write_fat_primary,
-            &mut write_fat_secondary,
-        )?;
-        update_cached_fat_entry(
-            cluster,
-            0x0fff_ffff,
-            cached_fat_sector_index,
-            &mut cached_fat_sector,
-        );
-        if previous_cluster != 0 {
+    let mut allocated_clusters = 0_usize;
+    while allocated_clusters < needed_clusters {
+        let batch_count = (needed_clusters - allocated_clusters).min(8);
+        let mut batch = [0_u32; 8];
+        for slot in batch.iter_mut().take(batch_count) {
+            let cluster = find_free_cluster_from(
+                device,
+                &geometry,
+                next_free_cluster,
+                &mut cached_fat_sector_index,
+                &mut cached_fat_sector,
+            )?;
             update_fat_write_cache(
                 device,
                 &geometry,
-                previous_cluster,
                 cluster,
+                0x0fff_ffff,
                 &mut write_fat_sector_index,
                 &mut write_fat_primary,
                 &mut write_fat_secondary,
             )?;
             update_cached_fat_entry(
-                previous_cluster,
                 cluster,
+                0x0fff_ffff,
                 cached_fat_sector_index,
                 &mut cached_fat_sector,
             );
+            if previous_cluster != 0 {
+                update_fat_write_cache(
+                    device,
+                    &geometry,
+                    previous_cluster,
+                    cluster,
+                    &mut write_fat_sector_index,
+                    &mut write_fat_primary,
+                    &mut write_fat_secondary,
+                )?;
+                update_cached_fat_entry(
+                    previous_cluster,
+                    cluster,
+                    cached_fat_sector_index,
+                    &mut cached_fat_sector,
+                );
+            }
+            if first_cluster == 0 {
+                first_cluster = cluster;
+            }
+            previous_cluster = cluster;
+            next_free_cluster = if cluster + 1 < geometry.cluster_count + 2 {
+                cluster + 1
+            } else {
+                2
+            };
+            *slot = cluster;
         }
-        write_cluster_contents(device, &geometry, cluster, contents, &mut data_offset)?;
-        if first_cluster == 0 {
-            first_cluster = cluster;
-        }
-        previous_cluster = cluster;
-        next_free_cluster = if cluster + 1 < geometry.cluster_count + 2 {
-            cluster + 1
+
+        let contiguous = geometry.sectors_per_cluster == 1
+            && batch[..batch_count]
+                .windows(2)
+                .all(|pair| pair[1] == pair[0] + 1);
+        if contiguous {
+            let mut sectors = [0_u8; SECTOR_SIZE * 8];
+            let remaining = contents.len().saturating_sub(data_offset);
+            let byte_count = remaining.min(batch_count * SECTOR_SIZE);
+            sectors[..byte_count]
+                .copy_from_slice(&contents[data_offset..data_offset + byte_count]);
+            block::write(
+                device as usize,
+                cluster_lba(&geometry, batch[0])?,
+                batch_count as u32,
+                &sectors[..batch_count * SECTOR_SIZE],
+            )?;
+            data_offset += byte_count;
         } else {
-            2
-        };
+            for cluster in batch.iter().take(batch_count) {
+                write_cluster_contents(device, &geometry, *cluster, contents, &mut data_offset)?;
+            }
+        }
+        allocated_clusters += batch_count;
     }
     flush_fat_write_cache(
         device,
