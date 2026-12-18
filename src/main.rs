@@ -373,8 +373,11 @@ fn run_gpt_fat32_format_qemu_self_test(
     let mut backup_fs_info = [0_u8; 512];
     let mut fat_primary = [0_u8; 512];
     let mut fat_secondary = [0_u8; 512];
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: begin data boot-sector read\n");
     block::read(device.block_device_id, partition.first_lba, 1, &mut boot)
         .map_err(|_| "FAT32 boot-sector read failed")?;
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: data boot-sector read completed\n");
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: begin data backup boot-sector read\n");
     block::read(
         device.block_device_id,
         partition.first_lba + 6,
@@ -382,6 +385,8 @@ fn run_gpt_fat32_format_qemu_self_test(
         &mut backup_boot,
     )
     .map_err(|_| "FAT32 backup boot-sector read failed")?;
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: data backup boot-sector read completed\n");
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: begin data FSInfo read\n");
     block::read(
         device.block_device_id,
         partition.first_lba + 1,
@@ -389,6 +394,8 @@ fn run_gpt_fat32_format_qemu_self_test(
         &mut fs_info,
     )
     .map_err(|_| "FAT32 FSInfo read failed")?;
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: data FSInfo read completed\n");
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: begin data backup FSInfo read\n");
     block::read(
         device.block_device_id,
         partition.first_lba + 7,
@@ -396,10 +403,14 @@ fn run_gpt_fat32_format_qemu_self_test(
         &mut backup_fs_info,
     )
     .map_err(|_| "FAT32 backup FSInfo read failed")?;
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: data backup FSInfo read completed\n");
     let fat_start = partition.first_lba + u64::from(u16::from_le_bytes([boot[14], boot[15]]));
     let fat_sectors = u32::from_le_bytes([boot[36], boot[37], boot[38], boot[39]]);
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: begin primary FAT read\n");
     block::read(device.block_device_id, fat_start, 1, &mut fat_primary)
         .map_err(|_| "FAT32 primary FAT read failed")?;
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: primary FAT read completed\n");
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: begin secondary FAT read\n");
     block::read(
         device.block_device_id,
         fat_start + u64::from(fat_sectors),
@@ -407,6 +418,7 @@ fn run_gpt_fat32_format_qemu_self_test(
         &mut fat_secondary,
     )
     .map_err(|_| "FAT32 secondary FAT read failed")?;
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: secondary FAT read completed\n");
 
     if boot[510..512] != [0x55, 0xaa]
         || boot[11..13] != 512_u16.to_le_bytes()
