@@ -542,7 +542,6 @@ fn flush_fat_write_cache(
     Ok(())
 }
 
-
 fn write_cluster_contents(
     device: u32,
     geometry: &Geometry,
