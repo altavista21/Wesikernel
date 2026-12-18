@@ -2504,11 +2504,7 @@ fn run_ring3_invalid_syscall_frame_test() {
                 address_space.map_page(USER_STATUS, status_frame, vmm::PageFlags::USER_DATA)
             })
             .and_then(|()| {
-                address_space.map_page(
-                    USER_STACK_PAGE,
-                    stack_frame,
-                    vmm::PageFlags::USER_DATA,
-                )
+                address_space.map_page(USER_STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA)
             })
     };
     if let Err(error) = mapped {
@@ -2520,16 +2516,17 @@ fn run_ring3_invalid_syscall_frame_test() {
         halt_forever();
     }
 
-    let task_id =
-        unsafe { scheduler::spawn_user_in_address_space(USER_CODE, USER_STACK_TOP, &address_space) }
-            .unwrap_or_else(|error| {
-                let _ = writeln!(
-                    serial::SerialWriter,
-                    "ERROR: invalid-syscall task: {:?}",
-                    error
-                );
-                halt_forever();
-            });
+    let task_id = unsafe {
+        scheduler::spawn_user_in_address_space(USER_CODE, USER_STACK_TOP, &address_space)
+    }
+    .unwrap_or_else(|error| {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: invalid-syscall task: {:?}",
+            error
+        );
+        halt_forever();
+    });
 
     match scheduler::run() {
         Ok(1) => {}
@@ -2561,8 +2558,7 @@ fn run_ring3_invalid_syscall_frame_test() {
     }) as *const u32;
     // SAFETY: The task has exited and the scheduler has returned to the kernel address space.
     let status = unsafe { core::ptr::read_volatile(status) };
-    if status != 1
-        || !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed)
+    if status != 1 || !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed)
     {
         let _ = writeln!(
             serial::SerialWriter,
