@@ -277,7 +277,6 @@ pub fn format(
     Ok(cluster_count)
 }
 
-
 /// Creates a new short-name file in the root directory of a freshly formatted
 /// two-FAT volume. The directory entry is published only after its data chain
 /// has been written successfully.
@@ -309,8 +308,7 @@ pub fn create_root_file(
         Err(error) => return Err(error),
     }
 
-    let (directory_lba, directory_offset) =
-        find_free_root_slot(device, &geometry)?;
+    let (directory_lba, directory_offset) = find_free_root_slot(device, &geometry)?;
     let cluster_bytes = usize::from(geometry.sectors_per_cluster) * SECTOR_SIZE;
     let needed_clusters = contents.len().div_ceil(cluster_bytes);
     if needed_clusters > geometry.cluster_count as usize {
@@ -326,13 +324,7 @@ pub fn create_root_file(
         if previous_cluster != 0 {
             write_fat_entry(device, &geometry, previous_cluster, cluster)?;
         }
-        write_cluster_contents(
-            device,
-            &geometry,
-            cluster,
-            contents,
-            &mut data_offset,
-        )?;
+        write_cluster_contents(device, &geometry, cluster, contents, &mut data_offset)?;
         if first_cluster == 0 {
             first_cluster = cluster;
         }
@@ -357,11 +349,7 @@ pub fn create_root_file(
     Ok(())
 }
 
-
-fn find_free_root_slot(
-    device: u32,
-    geometry: &Geometry,
-) -> Result<(u64, usize), Fat32Error> {
+fn find_free_root_slot(device: u32, geometry: &Geometry) -> Result<(u64, usize), Fat32Error> {
     let mut cluster = geometry.root_cluster;
     let mut traversed = 0_u32;
     loop {
