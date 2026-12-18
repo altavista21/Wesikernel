@@ -82,12 +82,19 @@ fn authorize_driver_endpoint(
 /// with RCX as destination capacity. Call 10 submits a bounded block request
 /// (RDI=user pointer to the 48-byte request); the kernel broker validates the
 /// device capability and copies data through a bounded kernel staging buffer.
+fn reject_invalid_syscall_frame() -> *mut UserSyscallFrame {
+    if crate::scheduler::current_task_is_user_mode() {
+        crate::scheduler::exit_current();
+    }
+    core::ptr::null_mut()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn wesikernel_syscall_handler(
     frame: *mut UserSyscallFrame,
 ) -> *mut UserSyscallFrame {
     if frame.is_null() {
-        return core::ptr::null_mut();
+        return reject_invalid_syscall_frame();
     }
 
     // SAFETY: The dedicated assembly stub passes the saved frame on the
@@ -100,24 +107,24 @@ pub extern "C" fn wesikernel_syscall_handler(
         || saved.instruction_pointer == 0
         || saved.user_stack_pointer < 4096
     {
-        return core::ptr::null_mut();
+        return reject_invalid_syscall_frame();
     }
 
     let user_limit = match crate::vmm::user_address_limit() {
         Ok(limit) => limit,
-        Err(_) => return core::ptr::null_mut(),
+        Err(_) => return reject_invalid_syscall_frame(),
     };
     if saved.instruction_pointer >= user_limit || saved.user_stack_pointer >= user_limit {
-        return core::ptr::null_mut();
+        return reject_invalid_syscall_frame();
     }
     let stack_byte = match saved.user_stack_pointer.checked_sub(1) {
         Some(address) => address,
-        None => return core::ptr::null_mut(),
+        None => return reject_invalid_syscall_frame(),
     };
     if crate::vmm::validate_active_user_page(saved.instruction_pointer, false, true).is_err()
         || crate::vmm::validate_active_user_page(stack_byte, true, false).is_err()
     {
-        return core::ptr::null_mut();
+        return reject_invalid_syscall_frame();
     }
 
     // Keep user mode non-interruptible until user-origin IRQ/exception frames
