@@ -174,7 +174,8 @@ pub extern "C" fn wesikernel_syscall_handler(
                 | Err(crate::ipc::IpcError::DeliveryFailed)
                 | Err(crate::ipc::IpcError::EndpointOwnerMismatch)
                 | Err(crate::ipc::IpcError::SelfCheckStaleEndpoint)
-                | Err(crate::ipc::IpcError::SelfCheckEndpointGeneration) => EINVAL,
+                | Err(crate::ipc::IpcError::SelfCheckEndpointGeneration)
+                | Err(crate::ipc::IpcError::SelfCheckQueueInvariant) => EINVAL,
                 Err(crate::ipc::IpcError::NoCurrentTask)
                 | Err(crate::ipc::IpcError::WaiterBusy)
                 | Err(crate::ipc::IpcError::WakeFailed)
@@ -411,7 +412,8 @@ pub extern "C" fn wesikernel_syscall_handler(
                 }
                 Err(crate::ipc::IpcError::EndpointOwnerMismatch)
                 | Err(crate::ipc::IpcError::SelfCheckStaleEndpoint)
-                | Err(crate::ipc::IpcError::SelfCheckEndpointGeneration) => {
+                | Err(crate::ipc::IpcError::SelfCheckEndpointGeneration)
+                | Err(crate::ipc::IpcError::SelfCheckQueueInvariant) => {
                     saved.rax = EINVAL;
                     saved.rsi = 0;
                     saved.rdx = 0;
