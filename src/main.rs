@@ -442,8 +442,7 @@ fn run_gpt_fat32_format_qemu_self_test(
     }
 
 
-    let payload =
-        installer_kernel_payload().map_err(|_| "installer kernel payload unavailable")?;
+    let payload = installer_kernel_payload().map_err(|_| "installer kernel payload unavailable")?;
     fat32::create_root_file(
         device.block_device_id as usize,
         partition.first_lba,
