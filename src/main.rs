@@ -501,15 +501,19 @@ fn run_gpt_fat32_format_qemu_self_test(
 }
 
 fn verify_installed_kernel_payload(expected: &[u8]) -> Result<(), &'static str> {
+    let _ = serial::write_emergency("[TEST] installer readback: checking file metadata\n");
     let metadata =
         vfs::stat(b"/installer/KERNEL.ELF").map_err(|_| "installed kernel file stat failed")?;
     if metadata.node_type != vfs::NodeType::File || metadata.size != expected.len() as u64 {
         return Err("installed kernel file metadata mismatch");
     }
+    let _ = serial::write_emergency("[TEST] installer readback: opening file\n");
     let mut file = vfs::open(b"/installer/KERNEL.ELF", vfs::OpenFlags::READ_ONLY)
         .map_err(|_| "installed kernel file open failed")?;
+    let _ = serial::write_emergency("[TEST] installer readback: file opened\n");
     let mut buffer = [0_u8; 4096];
     let mut offset = 0_usize;
+    let mut reported_megabytes = 0_usize;
     while offset < expected.len() {
         let count = file
             .read(offset as u64, &mut buffer)
@@ -519,9 +523,20 @@ fn verify_installed_kernel_payload(expected: &[u8]) -> Result<(), &'static str> 
             return Err("installed kernel payload readback mismatch");
         }
         offset += count;
+        let completed_megabytes = offset / (1024 * 1024);
+        if completed_megabytes > reported_megabytes {
+            reported_megabytes = completed_megabytes;
+            let _ = writeln!(
+                serial::SerialWriter,
+                "[TEST] installer readback: verified {} of {} bytes",
+                offset,
+                expected.len()
+            );
+        }
     }
     file.close()
         .map_err(|_| "installed kernel file close failed")?;
+    let _ = serial::write_emergency("[TEST] installer readback: file close completed\n");
     Ok(())
 }
 
