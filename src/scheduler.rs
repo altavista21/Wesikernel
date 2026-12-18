@@ -565,6 +565,11 @@ pub fn current_task_id() -> Option<TaskId> {
     })
 }
 
+/// Returns whether the task currently executing on this CPU is a Ring 3 task.
+pub(crate) fn current_task_is_user_mode() -> bool {
+    current_task_id().is_some_and(|task_id| TASKS[task_id.index].user_mode.load(Ordering::Acquire))
+}
+
 /// Returns a temporary handle to the current task's address space.
 /// The task must remain running while the handle is used.
 pub(crate) fn current_task_address_space() -> Option<crate::vmm::AddressSpace> {
