@@ -461,11 +461,7 @@ fn run_gpt_fat32_format_qemu_self_test(
         return Err("FAT32 FAT copies or reserved entries are invalid");
     }
 
-    let _ = serial::write_emergency("[TEST] GPT/FAT32: BPB/FSInfo/FAT validation passed\n");
-    let _ = serial::write_emergency("[TEST] GPT/FAT32: parsing installer ELF payload\n");
     let payload = installer_kernel_payload().map_err(|_| "installer kernel payload unavailable")?;
-    let _ = serial::write_emergency("[TEST] GPT/FAT32: installer ELF payload ready\n");
-    let _ = serial::write_emergency("[TEST] GPT/FAT32: creating KERNEL.ELF on data partition\n");
     fat32::create_root_file(
         device.block_device_id as usize,
         partition.first_lba,
@@ -473,8 +469,6 @@ fn run_gpt_fat32_format_qemu_self_test(
         payload,
     )
     .map_err(|_| "writing kernel payload to FAT32 data partition failed")?;
-    let _ = serial::write_emergency("[TEST] GPT/FAT32: KERNEL.ELF file creation completed\n");
-    let _ = serial::write_emergency("[TEST] GPT/FAT32: mounting installer volume\n");
     fat32::mount(
         device.block_device_id as usize,
         partition.first_lba,
@@ -482,11 +476,8 @@ fn run_gpt_fat32_format_qemu_self_test(
         &QEMU_INSTALLER_VOLUME,
     )
     .map_err(|_| "mounting installer target FAT32 partition failed")?;
-    let _ = serial::write_emergency("[TEST] GPT/FAT32: installer volume mounted\n");
     verify_installed_kernel_payload(payload)?;
-    let _ = serial::write_emergency("[TEST] GPT/FAT32: installer payload readback verified\n");
 
-    let _ = serial::write_emergency("[TEST] GPT/FAT32: mounting formatted volume automatically\n");
     fat32::mount_auto(
         device.block_device_id as usize,
         b"/formatted",
@@ -501,19 +492,15 @@ fn run_gpt_fat32_format_qemu_self_test(
 }
 
 fn verify_installed_kernel_payload(expected: &[u8]) -> Result<(), &'static str> {
-    let _ = serial::write_emergency("[TEST] installer readback: checking file metadata\n");
     let metadata =
         vfs::stat(b"/installer/KERNEL.ELF").map_err(|_| "installed kernel file stat failed")?;
     if metadata.node_type != vfs::NodeType::File || metadata.size != expected.len() as u64 {
         return Err("installed kernel file metadata mismatch");
     }
-    let _ = serial::write_emergency("[TEST] installer readback: opening file\n");
     let mut file = vfs::open(b"/installer/KERNEL.ELF", vfs::OpenFlags::READ_ONLY)
         .map_err(|_| "installed kernel file open failed")?;
-    let _ = serial::write_emergency("[TEST] installer readback: file opened\n");
     let mut buffer = [0_u8; 4096];
     let mut offset = 0_usize;
-    let mut reported_megabytes = 0_usize;
     while offset < expected.len() {
         let count = file
             .read(offset as u64, &mut buffer)
@@ -523,20 +510,9 @@ fn verify_installed_kernel_payload(expected: &[u8]) -> Result<(), &'static str> 
             return Err("installed kernel payload readback mismatch");
         }
         offset += count;
-        let completed_megabytes = offset / (1024 * 1024);
-        if completed_megabytes > reported_megabytes {
-            reported_megabytes = completed_megabytes;
-            let _ = writeln!(
-                serial::SerialWriter,
-                "[TEST] installer readback: verified {} of {} bytes",
-                offset,
-                expected.len()
-            );
-        }
     }
     file.close()
         .map_err(|_| "installed kernel file close failed")?;
-    let _ = serial::write_emergency("[TEST] installer readback: file close completed\n");
     Ok(())
 }
 
