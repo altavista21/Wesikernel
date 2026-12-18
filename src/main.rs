@@ -461,7 +461,11 @@ fn run_gpt_fat32_format_qemu_self_test(
         return Err("FAT32 FAT copies or reserved entries are invalid");
     }
 
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: BPB/FSInfo/FAT validation passed\n");
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: parsing installer ELF payload\n");
     let payload = installer_kernel_payload().map_err(|_| "installer kernel payload unavailable")?;
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: installer ELF payload ready\n");
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: creating KERNEL.ELF on data partition\n");
     fat32::create_root_file(
         device.block_device_id as usize,
         partition.first_lba,
@@ -469,6 +473,8 @@ fn run_gpt_fat32_format_qemu_self_test(
         payload,
     )
     .map_err(|_| "writing kernel payload to FAT32 data partition failed")?;
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: KERNEL.ELF file creation completed\n");
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: mounting installer volume\n");
     fat32::mount(
         device.block_device_id as usize,
         partition.first_lba,
@@ -476,8 +482,11 @@ fn run_gpt_fat32_format_qemu_self_test(
         &QEMU_INSTALLER_VOLUME,
     )
     .map_err(|_| "mounting installer target FAT32 partition failed")?;
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: installer volume mounted\n");
     verify_installed_kernel_payload(payload)?;
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: installer payload readback verified\n");
 
+    let _ = serial::write_emergency("[TEST] GPT/FAT32: mounting formatted volume automatically\n");
     fat32::mount_auto(
         device.block_device_id as usize,
         b"/formatted",
