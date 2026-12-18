@@ -491,8 +491,8 @@ fn update_fat_write_cache(
         return Err(Fat32Error::OutOfRange);
     }
     let offset_bytes = u64::from(cluster) * 4;
-    let sector_index = u32::try_from(offset_bytes / SECTOR_SIZE as u64)
-        .map_err(|_| Fat32Error::OutOfRange)?;
+    let sector_index =
+        u32::try_from(offset_bytes / SECTOR_SIZE as u64).map_err(|_| Fat32Error::OutOfRange)?;
     if sector_index >= geometry.fat_sectors {
         return Err(Fat32Error::CorruptFilesystem);
     }
