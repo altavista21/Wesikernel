@@ -1490,7 +1490,7 @@ pub fn initialize_sata_device(
     if initialization.is_err()
         && AHCI_DMA_STATE[port_index].load(Ordering::Acquire) != AHCI_DMA_STATE_EMPTY
     {
-        quarantine_failed_initialization(window, controller.pci_address, port_base, port_index);
+        quarantine_failed_initialization(window, port_base, port_index);
     }
     initialization
 }
@@ -1500,7 +1500,6 @@ pub fn initialize_sata_device(
 /// stop and both outstanding-command masks are observed clear.
 fn quarantine_failed_initialization(
     window: &AhciRegisterWindow,
-    requester: pci::PciAddress,
     port_base: u64,
     port_index: usize,
 ) {
@@ -1522,9 +1521,9 @@ fn quarantine_failed_initialization(
         return;
     }
 
-    // On any uncertainty, retain pinned DMA pages and leave bus mastering alone.
-    // A successful verified disable makes the failed port inert for this boot.
-    let _ = pci::disable_bus_mastering(requester);
+    // Bus mastering is controller-wide. Once it is disabled, every port must
+    // stop accepting I/O and retain its DMA pages in quarantine.
+    quarantine_controller_dma_after_recovery_failure();
 }
 
 /// Exercises an idle command-engine stop/start on the isolated QEMU test disk.
