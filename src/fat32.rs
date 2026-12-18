@@ -947,8 +947,8 @@ fn next_cluster_cached(
         return Err(Fat32Error::CorruptFilesystem);
     }
     let fat_offset = u64::from(cluster) * 4;
-    let sector_index = u32::try_from(fat_offset / SECTOR_SIZE as u64)
-        .map_err(|_| Fat32Error::OutOfRange)?;
+    let sector_index =
+        u32::try_from(fat_offset / SECTOR_SIZE as u64).map_err(|_| Fat32Error::OutOfRange)?;
     if sector_index >= geometry.fat_sectors {
         return Err(Fat32Error::CorruptFilesystem);
     }
@@ -1289,9 +1289,7 @@ fn vfs_read(
         return Err(VfsError::Io);
     }
 
-    let cached_first = volume
-        .read_cursor_first_cluster
-        .load(Ordering::Relaxed);
+    let cached_first = volume.read_cursor_first_cluster.load(Ordering::Relaxed);
     let cached_index = volume.read_cursor_index.load(Ordering::Relaxed);
     let cached_cluster = volume.read_cursor_cluster.load(Ordering::Relaxed);
     let mut cluster = first_cluster;
@@ -1320,9 +1318,7 @@ fn vfs_read(
     volume
         .read_cursor_index
         .store(cluster_index, Ordering::Relaxed);
-    volume
-        .read_cursor_cluster
-        .store(cluster, Ordering::Relaxed);
+    volume.read_cursor_cluster.store(cluster, Ordering::Relaxed);
 
     let cluster_bytes = cluster_bytes as usize;
     let mut in_cluster_offset = (offset % cluster_bytes as u64) as usize;
@@ -1340,9 +1336,7 @@ fn vfs_read(
             volume
                 .read_cursor_index
                 .store(cluster_index, Ordering::Relaxed);
-            volume
-                .read_cursor_cluster
-                .store(cluster, Ordering::Relaxed);
+            volume.read_cursor_cluster.store(cluster, Ordering::Relaxed);
         }
 
         if in_cluster_offset == 0 && remaining - copied >= SECTOR_SIZE {
@@ -1384,9 +1378,7 @@ fn vfs_read(
                 volume
                     .read_cursor_index
                     .store(cluster_index, Ordering::Relaxed);
-                volume
-                    .read_cursor_cluster
-                    .store(cluster, Ordering::Relaxed);
+                volume.read_cursor_cluster.store(cluster, Ordering::Relaxed);
 
                 if copied < remaining {
                     cluster = match next_after_run {
@@ -1403,9 +1395,7 @@ fn vfs_read(
                     volume
                         .read_cursor_index
                         .store(cluster_index, Ordering::Relaxed);
-                    volume
-                        .read_cursor_cluster
-                        .store(cluster, Ordering::Relaxed);
+                    volume.read_cursor_cluster.store(cluster, Ordering::Relaxed);
                 }
                 continue;
             }
