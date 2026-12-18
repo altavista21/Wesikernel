@@ -651,8 +651,7 @@ pub fn queue_boundary_self_check() -> Result<(), IpcError> {
     for expected in (QUEUE_CAPACITY / 2)..(QUEUE_CAPACITY + QUEUE_CAPACITY / 2) {
         match channel.receive() {
             Some(message)
-                if message.sender == expected as u64
-                    && message.as_bytes() == [expected as u8] => {}
+                if message.sender == expected as u64 && message.as_bytes() == [expected as u8] => {}
             _ => return Err(IpcError::SelfCheckQueueInvariant),
         }
     }
