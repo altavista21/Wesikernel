@@ -275,6 +275,7 @@ fn run_gpt_fat32_format_qemu_self_test(
         return Err("GPT/FAT32 formatter test selected an unexpected disk");
     }
 
+    let _ = serial::write_line("[TEST] GPT/FAT32: starting GPT EFI/data layout write");
     let partitions = gpt::create_efi_system_layout(
         device.block_device_id as usize,
         [
@@ -306,6 +307,7 @@ fn run_gpt_fat32_format_qemu_self_test(
         .and_then(|sectors| sectors.checked_add(1))
         .and_then(|sectors| u32::try_from(sectors).ok())
         .ok_or("GPT EFI partition size is invalid")?;
+    let _ = serial::write_line("[TEST] GPT/FAT32: GPT layout verified; starting EFI FAT32 format");
     let efi_clusters = fat32::format(
         device.block_device_id as usize,
         efi_partition.first_lba,
@@ -342,6 +344,7 @@ fn run_gpt_fat32_format_qemu_self_test(
         return Err("EFI FAT32 primary/backup BPB validation failed");
     }
 
+    let _ = serial::write_line("[TEST] GPT/FAT32: EFI FAT32 format and BPB verification passed; starting data FAT32 format");
     let partition_sectors = partition
         .last_lba
         .checked_sub(partition.first_lba)
@@ -358,6 +361,7 @@ fn run_gpt_fat32_format_qemu_self_test(
     if cluster_count < 65_525 {
         return Err("FAT32 formatter produced too few clusters");
     }
+    let _ = serial::write_line("[TEST] GPT/FAT32: data FAT32 format completed; validating BPB, FSInfo, and FAT copies");
 
     let mut boot = [0_u8; 512];
     let mut backup_boot = [0_u8; 512];
