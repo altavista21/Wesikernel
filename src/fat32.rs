@@ -296,14 +296,14 @@ pub fn create_root_file(
     if contents.is_empty() || contents.len() > u32::MAX as usize {
         return Err(Fat32Error::OutOfRange);
     }
-    let name = short_name(name)?;
+    let short = short_name(name)?;
     let (device, geometry) = initialize_geometry(device_id, partition_lba)?;
     let mut boot = [0_u8; SECTOR_SIZE];
     read_sector(device, partition_lba, &mut boot)?;
     if boot[16] != 2 {
         return Err(Fat32Error::UnsupportedGeometry);
     }
-    match find_entry(device, &geometry, geometry.root_cluster, name_bytes(&name)) {
+    match find_entry(device, &geometry, geometry.root_cluster, name) {
         Ok(_) => return Err(Fat32Error::AlreadyExists),
         Err(Fat32Error::NotFound) => {}
         Err(error) => return Err(error),
@@ -346,7 +346,7 @@ pub fn create_root_file(
         return Err(Fat32Error::CorruptFilesystem);
     }
     entry.fill(0);
-    entry[..11].copy_from_slice(&name);
+    entry[..11].copy_from_slice(&short);
     entry[11] = 0x20;
     entry[20..22].copy_from_slice(&((first_cluster >> 16) as u16).to_le_bytes());
     entry[26..28].copy_from_slice(&(first_cluster as u16).to_le_bytes());
@@ -357,9 +357,6 @@ pub fn create_root_file(
     Ok(())
 }
 
-fn name_bytes(name: &[u8; 11]) -> &[u8] {
-    name
-}
 
 fn find_free_root_slot(
     device: u32,
