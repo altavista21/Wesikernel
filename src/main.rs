@@ -2107,6 +2107,18 @@ pub extern "C" fn _start() -> ! {
         "[OK] DRI-6 endpoint adversarial checks: generation exhaustion, forged IDs, owner spoofing, stale IDs, and 32 endpoint reuse cycles verified",
     );
 
+    if let Err(error) = ipc::queue_boundary_self_check() {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: IPC queue boundary self-check: {:?}",
+            error
+        );
+        halt_forever();
+    }
+    let _ = serial::write_line(
+        "[OK] IPC queue boundaries: maximum message size, oversized rejection, full queue, FIFO wraparound, and failed-delivery retention verified",
+    );
+
     let ap_tasks: [fn(); 3] = [
         scheduler_test_task_ap1,
         scheduler_test_task_ap2,
