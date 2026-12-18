@@ -344,7 +344,9 @@ fn run_gpt_fat32_format_qemu_self_test(
         return Err("EFI FAT32 primary/backup BPB validation failed");
     }
 
-    let _ = serial::write_line("[TEST] GPT/FAT32: EFI FAT32 format and BPB verification passed; starting data FAT32 format");
+    let _ = serial::write_line(
+        "[TEST] GPT/FAT32: EFI FAT32 format and BPB verification passed; starting data FAT32 format",
+    );
     let partition_sectors = partition
         .last_lba
         .checked_sub(partition.first_lba)
@@ -361,7 +363,9 @@ fn run_gpt_fat32_format_qemu_self_test(
     if cluster_count < 65_525 {
         return Err("FAT32 formatter produced too few clusters");
     }
-    let _ = serial::write_line("[TEST] GPT/FAT32: data FAT32 format completed; validating BPB, FSInfo, and FAT copies");
+    let _ = serial::write_line(
+        "[TEST] GPT/FAT32: data FAT32 format completed; validating BPB, FSInfo, and FAT copies",
+    );
 
     let mut boot = [0_u8; 512];
     let mut backup_boot = [0_u8; 512];
