@@ -77,6 +77,11 @@ pub struct Fat32Volume {
     root_cluster: AtomicU32,
     cluster_count: AtomicU32,
     write_lock: AtomicBool,
+    read_cursor_first_cluster: AtomicU32,
+    read_cursor_index: AtomicU32,
+    read_cursor_cluster: AtomicU32,
+    read_fat_cache_index: AtomicU32,
+    read_fat_cache: [AtomicU8; SECTOR_SIZE],
 }
 
 impl Fat32Volume {
@@ -93,6 +98,11 @@ impl Fat32Volume {
             root_cluster: AtomicU32::new(0),
             cluster_count: AtomicU32::new(0),
             write_lock: AtomicBool::new(false),
+            read_cursor_first_cluster: AtomicU32::new(0),
+            read_cursor_index: AtomicU32::new(0),
+            read_cursor_cluster: AtomicU32::new(0),
+            read_fat_cache_index: AtomicU32::new(u32::MAX),
+            read_fat_cache: [const { AtomicU8::new(0) }; SECTOR_SIZE],
         }
     }
 
@@ -723,6 +733,12 @@ pub fn mount(
     volume
         .cluster_count
         .store(geometry.cluster_count, Ordering::Relaxed);
+    volume.read_cursor_first_cluster.store(0, Ordering::Relaxed);
+    volume.read_cursor_index.store(0, Ordering::Relaxed);
+    volume.read_cursor_cluster.store(0, Ordering::Relaxed);
+    volume
+        .read_fat_cache_index
+        .store(u32::MAX, Ordering::Release);
     volume.state.store(2, Ordering::Release);
 
     let context = volume as *const Fat32Volume as usize;
@@ -910,6 +926,53 @@ fn next_cluster(device: u32, geometry: &Geometry, cluster: u32) -> Result<Option
     read_sector(device, lba, &mut sector)?;
     let offset = (fat_offset % SECTOR_SIZE as u64) as usize;
     let value = le32(&sector, offset)? & 0x0fff_ffff;
+    if value >= EOC_MIN {
+        Ok(None)
+    } else if value == 0 || value == 1 || value == BAD_CLUSTER || value >= 0x0fff_fff0 {
+        Err(Fat32Error::CorruptFilesystem)
+    } else if value >= geometry.cluster_count + 2 {
+        Err(Fat32Error::CorruptFilesystem)
+    } else {
+        Ok(Some(value))
+    }
+}
+
+fn next_cluster_cached(
+    volume: &Fat32Volume,
+    device: u32,
+    geometry: &Geometry,
+    cluster: u32,
+) -> Result<Option<u32>, Fat32Error> {
+    if cluster < 2 || cluster >= geometry.cluster_count + 2 {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    let fat_offset = u64::from(cluster) * 4;
+    let sector_index = u32::try_from(fat_offset / SECTOR_SIZE as u64)
+        .map_err(|_| Fat32Error::OutOfRange)?;
+    if sector_index >= geometry.fat_sectors {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+    if volume.read_fat_cache_index.load(Ordering::Acquire) != sector_index {
+        let lba = geometry
+            .fat_start
+            .checked_add(u64::from(sector_index))
+            .ok_or(Fat32Error::OutOfRange)?;
+        let mut sector = [0_u8; SECTOR_SIZE];
+        read_sector(device, lba, &mut sector)?;
+        for (slot, byte) in volume.read_fat_cache.iter().zip(sector) {
+            slot.store(byte, Ordering::Relaxed);
+        }
+        volume
+            .read_fat_cache_index
+            .store(sector_index, Ordering::Release);
+    }
+    let offset = (fat_offset % SECTOR_SIZE as u64) as usize;
+    let value = u32::from_le_bytes([
+        volume.read_fat_cache[offset].load(Ordering::Relaxed),
+        volume.read_fat_cache[offset + 1].load(Ordering::Relaxed),
+        volume.read_fat_cache[offset + 2].load(Ordering::Relaxed),
+        volume.read_fat_cache[offset + 3].load(Ordering::Relaxed),
+    ]) & 0x0fff_ffff;
     if value >= EOC_MIN {
         Ok(None)
     } else if value == 0 || value == 1 || value == BAD_CLUSTER || value >= 0x0fff_fff0 {
@@ -1212,32 +1275,142 @@ fn vfs_read(
     if offset >= u64::from(file_size) || buffer.is_empty() {
         return Ok(0);
     }
-    if first_cluster == 0 {
+    if first_cluster < 2 {
         return Err(VfsError::Io);
     }
 
-    // Serialize reads with in-place writes so callers never observe a sector
-    // while it is being modified by the FAT32 backend.
+    // Serialize reads with in-place writes and protect the per-volume FAT/read
+    // cursors from concurrent access.
     let _guard = WriteGuard::acquire(&volume.write_lock);
     let remaining = (u64::from(file_size) - offset).min(buffer.len() as u64) as usize;
     let cluster_bytes = u64::from(geometry.sectors_per_cluster) * SECTOR_SIZE as u64;
-    let mut cluster_index = offset / cluster_bytes;
+    let target_cluster_index = (offset / cluster_bytes) as u32;
+    if target_cluster_index >= geometry.cluster_count {
+        return Err(VfsError::Io);
+    }
+
+    let cached_first = volume
+        .read_cursor_first_cluster
+        .load(Ordering::Relaxed);
+    let cached_index = volume.read_cursor_index.load(Ordering::Relaxed);
+    let cached_cluster = volume.read_cursor_cluster.load(Ordering::Relaxed);
     let mut cluster = first_cluster;
-    let mut traversed = 0_u32;
-    while cluster_index != 0 {
-        cluster = next_cluster(device, &geometry, cluster)
+    let mut cluster_index = 0_u32;
+    if cached_first == first_cluster
+        && cached_index <= target_cluster_index
+        && cached_cluster >= 2
+        && cached_cluster < geometry.cluster_count + 2
+    {
+        cluster = cached_cluster;
+        cluster_index = cached_index;
+    }
+
+    while cluster_index < target_cluster_index {
+        cluster = next_cluster_cached(volume, device, &geometry, cluster)
             .map_err(map_error)?
             .ok_or(VfsError::Io)?;
-        cluster_index -= 1;
-        traversed += 1;
-        if traversed > geometry.cluster_count {
+        cluster_index += 1;
+        if cluster_index >= geometry.cluster_count {
             return Err(VfsError::Io);
         }
     }
+    volume
+        .read_cursor_first_cluster
+        .store(first_cluster, Ordering::Relaxed);
+    volume
+        .read_cursor_index
+        .store(cluster_index, Ordering::Relaxed);
+    volume
+        .read_cursor_cluster
+        .store(cluster, Ordering::Relaxed);
 
-    let mut in_cluster_offset = (offset % cluster_bytes) as usize;
+    let cluster_bytes = cluster_bytes as usize;
+    let mut in_cluster_offset = (offset % cluster_bytes as u64) as usize;
     let mut copied = 0_usize;
     while copied < remaining {
+        if in_cluster_offset == cluster_bytes {
+            cluster = next_cluster_cached(volume, device, &geometry, cluster)
+                .map_err(map_error)?
+                .ok_or(VfsError::Io)?;
+            cluster_index = cluster_index.checked_add(1).ok_or(VfsError::Io)?;
+            if cluster_index >= geometry.cluster_count {
+                return Err(VfsError::Io);
+            }
+            in_cluster_offset = 0;
+            volume
+                .read_cursor_index
+                .store(cluster_index, Ordering::Relaxed);
+            volume
+                .read_cursor_cluster
+                .store(cluster, Ordering::Relaxed);
+        }
+
+        if in_cluster_offset == 0 && remaining - copied >= SECTOR_SIZE {
+            let max_sectors = ((remaining - copied) / SECTOR_SIZE).min(8);
+            let sectors_per_cluster = u32::from(geometry.sectors_per_cluster);
+            let max_clusters = (max_sectors as u32) / sectors_per_cluster;
+            if max_clusters != 0 {
+                let mut run_clusters = 1_u32;
+                let mut last_cluster = cluster;
+                let mut next_after_run = None;
+                while run_clusters < max_clusters {
+                    let next = next_cluster_cached(volume, device, &geometry, last_cluster)
+                        .map_err(map_error)?
+                        .ok_or(VfsError::Io)?;
+                    if next == last_cluster + 1 {
+                        last_cluster = next;
+                        run_clusters += 1;
+                    } else {
+                        next_after_run = Some(next);
+                        break;
+                    }
+                }
+                let run_sectors = run_clusters * sectors_per_cluster;
+                let run_bytes = run_sectors as usize * SECTOR_SIZE;
+                let lba = cluster_lba(&geometry, cluster).map_err(map_error)?;
+                block::read(
+                    device as usize,
+                    lba,
+                    run_sectors,
+                    &mut buffer[copied..copied + run_bytes],
+                )
+                .map_err(|_| VfsError::Io)?;
+                copied += run_bytes;
+                cluster_index = cluster_index
+                    .checked_add(run_clusters - 1)
+                    .ok_or(VfsError::Io)?;
+                cluster = last_cluster;
+                in_cluster_offset = cluster_bytes;
+                volume
+                    .read_cursor_index
+                    .store(cluster_index, Ordering::Relaxed);
+                volume
+                    .read_cursor_cluster
+                    .store(cluster, Ordering::Relaxed);
+
+                if copied < remaining {
+                    cluster = match next_after_run {
+                        Some(next) => next,
+                        None => next_cluster_cached(volume, device, &geometry, cluster)
+                            .map_err(map_error)?
+                            .ok_or(VfsError::Io)?,
+                    };
+                    cluster_index = cluster_index.checked_add(1).ok_or(VfsError::Io)?;
+                    if cluster_index >= geometry.cluster_count {
+                        return Err(VfsError::Io);
+                    }
+                    in_cluster_offset = 0;
+                    volume
+                        .read_cursor_index
+                        .store(cluster_index, Ordering::Relaxed);
+                    volume
+                        .read_cursor_cluster
+                        .store(cluster, Ordering::Relaxed);
+                }
+                continue;
+            }
+        }
+
         let sector_index = in_cluster_offset / SECTOR_SIZE;
         let sector_offset = in_cluster_offset % SECTOR_SIZE;
         let lba = cluster_lba(&geometry, cluster).map_err(map_error)? + sector_index as u64;
@@ -1248,17 +1421,6 @@ fn vfs_read(
             .copy_from_slice(&sector[sector_offset..sector_offset + count]);
         copied += count;
         in_cluster_offset += count;
-
-        if in_cluster_offset == cluster_bytes as usize && copied < remaining {
-            cluster = next_cluster(device, &geometry, cluster)
-                .map_err(map_error)?
-                .ok_or(VfsError::Io)?;
-            in_cluster_offset = 0;
-            traversed += 1;
-            if traversed > geometry.cluster_count {
-                return Err(VfsError::Io);
-            }
-        }
     }
     Ok(copied)
 }
