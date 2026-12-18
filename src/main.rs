@@ -595,8 +595,14 @@ struct LimineModuleResponse {
 
 #[used]
 #[unsafe(link_section = ".limine_requests")]
-static mut LIMINE_MODULE_REQUEST: [u64; 6] =
-    [0x3e7e_2797_02be_32af, 0xca1c_4f3b_d128_0cee, 0, 0, 0, 0];
+static mut LIMINE_MODULE_REQUEST: [u64; 6] = [
+    0xc7b1_dd30_df4c_8b88,
+    0x0a82_e883_a194_f07b,
+    0x3e7e_2797_02be_32af,
+    0xca1c_4f3b_d128_0cee,
+    0,
+    0,
+];
 
 fn verify_installer_kernel_payload() -> Result<u64, &'static str> {
     // SAFETY: Limine owns and initializes the response slot before _start.

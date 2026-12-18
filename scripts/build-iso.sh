@@ -59,6 +59,7 @@ iso_root="$work_dir/iso-root"
 mkdir -p "$iso_root/boot" "$iso_root/EFI/BOOT"
 
 install -m 0644 "$kernel_elf" "$iso_root/boot/wesikernel"
+install -m 0644 "$kernel_elf" "$iso_root/boot/installer-kernel"
 install -m 0644 "$bios_sys" "$iso_root/limine-bios.sys"
 install -m 0644 "$bios_cd" "$iso_root/boot/limine-bios-cd.bin"
 install -m 0644 "$uefi_cd" "$iso_root/boot/limine-uefi-cd.bin"
