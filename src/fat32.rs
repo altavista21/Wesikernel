@@ -320,6 +320,9 @@ pub fn create_root_file(
     let mut next_free_cluster = 2_u32;
     let mut cached_fat_sector_index = u32::MAX;
     let mut cached_fat_sector = [0_u8; SECTOR_SIZE];
+    let mut write_fat_sector_index = u32::MAX;
+    let mut write_fat_primary = [0_u8; SECTOR_SIZE];
+    let mut write_fat_secondary = [0_u8; SECTOR_SIZE];
     let mut data_offset = 0_usize;
     for _ in 0..needed_clusters {
         let cluster = find_free_cluster_from(
@@ -329,7 +332,15 @@ pub fn create_root_file(
             &mut cached_fat_sector_index,
             &mut cached_fat_sector,
         )?;
-        write_fat_entry(device, &geometry, cluster, 0x0fff_ffff)?;
+        update_fat_write_cache(
+            device,
+            &geometry,
+            cluster,
+            0x0fff_ffff,
+            &mut write_fat_sector_index,
+            &mut write_fat_primary,
+            &mut write_fat_secondary,
+        )?;
         update_cached_fat_entry(
             cluster,
             0x0fff_ffff,
@@ -337,7 +348,15 @@ pub fn create_root_file(
             &mut cached_fat_sector,
         );
         if previous_cluster != 0 {
-            write_fat_entry(device, &geometry, previous_cluster, cluster)?;
+            update_fat_write_cache(
+                device,
+                &geometry,
+                previous_cluster,
+                cluster,
+                &mut write_fat_sector_index,
+                &mut write_fat_primary,
+                &mut write_fat_secondary,
+            )?;
             update_cached_fat_entry(
                 previous_cluster,
                 cluster,
@@ -356,6 +375,13 @@ pub fn create_root_file(
             2
         };
     }
+    flush_fat_write_cache(
+        device,
+        &geometry,
+        write_fat_sector_index,
+        &write_fat_primary,
+        &write_fat_secondary,
+    )?;
 
     let mut directory_sector = [0_u8; SECTOR_SIZE];
     read_sector(device, directory_lba, &mut directory_sector)?;
@@ -450,6 +476,70 @@ fn update_cached_fat_entry(
         sector[offset + 3],
     ]);
     sector[offset..offset + 4].copy_from_slice(&((old & 0xf000_0000) | value).to_le_bytes());
+}
+
+fn update_fat_write_cache(
+    device: u32,
+    geometry: &Geometry,
+    cluster: u32,
+    value: u32,
+    cached_index: &mut u32,
+    primary: &mut [u8; SECTOR_SIZE],
+    secondary: &mut [u8; SECTOR_SIZE],
+) -> Result<(), Fat32Error> {
+    if cluster < 2 || cluster >= geometry.cluster_count + 2 || value > 0x0fff_ffff {
+        return Err(Fat32Error::OutOfRange);
+    }
+    let offset_bytes = u64::from(cluster) * 4;
+    let sector_index = u32::try_from(offset_bytes / SECTOR_SIZE as u64)
+        .map_err(|_| Fat32Error::OutOfRange)?;
+    if sector_index >= geometry.fat_sectors {
+        return Err(Fat32Error::CorruptFilesystem);
+    }
+
+    if *cached_index != sector_index {
+        flush_fat_write_cache(device, geometry, *cached_index, primary, secondary)?;
+        let primary_lba = geometry
+            .fat_start
+            .checked_add(u64::from(sector_index))
+            .ok_or(Fat32Error::OutOfRange)?;
+        let secondary_lba = primary_lba
+            .checked_add(u64::from(geometry.fat_sectors))
+            .ok_or(Fat32Error::OutOfRange)?;
+        read_sector(device, primary_lba, primary)?;
+        read_sector(device, secondary_lba, secondary)?;
+        *cached_index = sector_index;
+    }
+
+    let offset = (offset_bytes % SECTOR_SIZE as u64) as usize;
+    for sector in [primary, secondary] {
+        let old = le32(sector, offset)?;
+        let updated = (old & 0xf000_0000) | value;
+        sector[offset..offset + 4].copy_from_slice(&updated.to_le_bytes());
+    }
+    Ok(())
+}
+
+fn flush_fat_write_cache(
+    device: u32,
+    geometry: &Geometry,
+    cached_index: u32,
+    primary: &[u8; SECTOR_SIZE],
+    secondary: &[u8; SECTOR_SIZE],
+) -> Result<(), Fat32Error> {
+    if cached_index == u32::MAX {
+        return Ok(());
+    }
+    let primary_lba = geometry
+        .fat_start
+        .checked_add(u64::from(cached_index))
+        .ok_or(Fat32Error::OutOfRange)?;
+    let secondary_lba = primary_lba
+        .checked_add(u64::from(geometry.fat_sectors))
+        .ok_or(Fat32Error::OutOfRange)?;
+    block::write(device as usize, primary_lba, 1, primary)?;
+    block::write(device as usize, secondary_lba, 1, secondary)?;
+    Ok(())
 }
 
 fn write_fat_entry(
