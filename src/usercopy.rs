@@ -118,7 +118,6 @@ pub unsafe fn copy_to_user(
     Ok(())
 }
 
-
 /// Exercises usercopy page-boundary, mapping, permission, and overflow checks.
 pub fn self_check() -> Result<(), UserCopyError> {
     const FIRST_PAGE: u64 = 0x0040_0000;
@@ -190,13 +189,8 @@ pub fn self_check() -> Result<(), UserCopyError> {
     }
     let mut across_missing_page = [0_u8; 8];
     // SAFETY: The first page remains mapped and the missing second page must be rejected.
-    if unsafe {
-        copy_from_user(
-            &address_space,
-            CROSS_PAGE_POINTER,
-            &mut across_missing_page,
-        )
-    } != Err(UserCopyError::NotMapped)
+    if unsafe { copy_from_user(&address_space, CROSS_PAGE_POINTER, &mut across_missing_page) }
+        != Err(UserCopyError::NotMapped)
     {
         return Err(UserCopyError::SelfCheckFailed);
     }
@@ -215,8 +209,8 @@ pub fn self_check() -> Result<(), UserCopyError> {
     }
 
     // SAFETY: The address space is inactive; the self-check owns both mappings.
-    let first_unmapped = unsafe { address_space.unmap_page(FIRST_PAGE) }
-        .map_err(|_| UserCopyError::AddressSpace)?;
+    let first_unmapped =
+        unsafe { address_space.unmap_page(FIRST_PAGE) }.map_err(|_| UserCopyError::AddressSpace)?;
     let second_unmapped = unsafe { address_space.unmap_page(SECOND_PAGE) }
         .map_err(|_| UserCopyError::AddressSpace)?;
     if first_unmapped != first_frame || second_unmapped != second_frame {
