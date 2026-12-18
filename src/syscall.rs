@@ -667,6 +667,19 @@ pub extern "C" fn wesikernel_syscall_handler(
                 return frame;
             }
 
+            if operation == crate::driver_protocol::DriverOperation::Read {
+                // Validate the complete writable destination before issuing
+                // device I/O. This prevents a bad user pointer from causing
+                // an irreversible read before copy_to_user rejects it.
+                if address_space
+                    .validate_user_range(request.buffer_address, length as u64, true, false)
+                    .is_err()
+                {
+                    saved.rax = EFAULT;
+                    return frame;
+                }
+            }
+
             let mut staging = [0_u8; crate::driver_protocol::MAX_DRIVER_TRANSFER as usize];
             if operation == crate::driver_protocol::DriverOperation::Write {
                 // SAFETY: The request is bound to the current address space and
