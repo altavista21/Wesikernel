@@ -2480,15 +2480,16 @@ fn run_ring3_invalid_syscall_frame_test() {
     const USER_STACK_PAGE: u64 = 0x007f_f000;
     const USER_STACK_TOP: u64 = 0x0080_0000;
     const INVALID_STACK_PROGRAM: [u8; 23] = [
-        0xc7, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00,
-        0x48, 0x31, 0xe4,
-        0xb8, 0x00, 0x00, 0x00, 0x00,
-        0xcd, 0x80,
-        0x0f, 0x0b,
+        0xc7, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48, 0x31, 0xe4, 0xb8,
+        0x00, 0x00, 0x00, 0x00, 0xcd, 0x80, 0x0f, 0x0b,
     ];
 
     let mut address_space = vmm::create_address_space().unwrap_or_else(|error| {
-        let _ = writeln!(serial::SerialWriter, "ERROR: invalid-syscall address space: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: invalid-syscall address space: {:?}",
+            error
+        );
         halt_forever();
     });
     let code_frame = allocate_ring3_test_frame("invalid-syscall code");
@@ -2499,45 +2500,75 @@ fn run_ring3_invalid_syscall_frame_test() {
     let mapped = unsafe {
         address_space
             .map_page(USER_CODE, code_frame, vmm::PageFlags::USER_CODE)
-            .and_then(|()| address_space.map_page(USER_STATUS, status_frame, vmm::PageFlags::USER_DATA))
-            .and_then(|()| address_space.map_page(USER_STACK_PAGE, stack_frame, vmm::PageFlags::USER_DATA))
+            .and_then(|()| {
+                address_space.map_page(USER_STATUS, status_frame, vmm::PageFlags::USER_DATA)
+            })
+            .and_then(|()| {
+                address_space.map_page(
+                    USER_STACK_PAGE,
+                    stack_frame,
+                    vmm::PageFlags::USER_DATA,
+                )
+            })
     };
     if let Err(error) = mapped {
-        let _ = writeln!(serial::SerialWriter, "ERROR: invalid-syscall mappings: {:?}", error);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: invalid-syscall mappings: {:?}",
+            error
+        );
         halt_forever();
     }
 
-    let task_id = unsafe {
-        scheduler::spawn_user_in_address_space(USER_CODE, USER_STACK_TOP, &address_space)
-    }
-    .unwrap_or_else(|error| {
-        let _ = writeln!(serial::SerialWriter, "ERROR: invalid-syscall task: {:?}", error);
-        halt_forever();
-    });
+    let task_id =
+        unsafe { scheduler::spawn_user_in_address_space(USER_CODE, USER_STACK_TOP, &address_space) }
+            .unwrap_or_else(|error| {
+                let _ = writeln!(
+                    serial::SerialWriter,
+                    "ERROR: invalid-syscall task: {:?}",
+                    error
+                );
+                halt_forever();
+            });
 
     match scheduler::run() {
         Ok(1) => {}
         Ok(completed) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: invalid-syscall completed {} tasks, expected 1", completed);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: invalid-syscall completed {} tasks, expected 1",
+                completed
+            );
             halt_forever();
         }
         Err(error) => {
-            let _ = writeln!(serial::SerialWriter, "ERROR: invalid-syscall scheduler: {:?}", error);
+            let _ = writeln!(
+                serial::SerialWriter,
+                "ERROR: invalid-syscall scheduler: {:?}",
+                error
+            );
             halt_forever();
         }
     }
 
-    let status = hhdm::physical_range_to_virtual(status_frame, 4096)
-        .unwrap_or_else(|error| {
-            let _ = writeln!(serial::SerialWriter, "ERROR: invalid-syscall status HHDM: {:?}", error);
-            halt_forever();
-        }) as *const u32;
+    let status = hhdm::physical_range_to_virtual(status_frame, 4096).unwrap_or_else(|error| {
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: invalid-syscall status HHDM: {:?}",
+            error
+        );
+        halt_forever();
+    }) as *const u32;
     // SAFETY: The task has exited and the scheduler has returned to the kernel address space.
     let status = unsafe { core::ptr::read_volatile(status) };
     if status != 1
         || !matches!(scheduler::task_statistics(task_id), Some(stats) if stats.completed)
     {
-        let _ = writeln!(serial::SerialWriter, "ERROR: invalid user syscall frame did not terminate only its task: status={}", status);
+        let _ = writeln!(
+            serial::SerialWriter,
+            "ERROR: invalid user syscall frame did not terminate only its task: status={}",
+            status
+        );
         halt_forever();
     }
 
