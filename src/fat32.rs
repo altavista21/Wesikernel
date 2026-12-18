@@ -449,8 +449,7 @@ fn update_cached_fat_entry(
         sector[offset + 2],
         sector[offset + 3],
     ]);
-    sector[offset..offset + 4]
-        .copy_from_slice(&((old & 0xf000_0000) | value).to_le_bytes());
+    sector[offset..offset + 4].copy_from_slice(&((old & 0xf000_0000) | value).to_le_bytes());
 }
 
 fn write_fat_entry(
