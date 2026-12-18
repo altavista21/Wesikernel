@@ -1527,11 +1527,11 @@ fn quarantine_failed_initialization(
     let _ = pci::disable_bus_mastering(requester);
 }
 
-/// Exercises an idle command-engine stop/start on the isolated QEMU test disk.
+/// Exercises a real SATA COMRESET and link recovery on the isolated QEMU test disk.
 ///
-/// This does not simulate an in-flight timeout or claim to validate COMRESET;
-/// those recovery paths remain fail-closed and require device-model/hardware tests.
-pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
+/// This validates the HBA register sequence and post-reset I/O, but does not
+/// simulate an in-flight ATA command timeout.
+pub fn run_qemu_comreset_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
     if !device.is_qemu_test_disk || device.serial != *b"WESIKERNEL-TEST-DISK" {
         return Err(AhciError::UnsupportedDmaDevice);
     }
@@ -1556,7 +1556,7 @@ pub fn run_qemu_link_reset_self_test(device: &AhciSataDeviceInfo) -> Result<(), 
     };
 
     AHCI_IO_READY[port_index].store(false, Ordering::Release);
-    match restart_idle_port_engine(&window, device.port) {
+    match recover_port_engine(&window, device.port) {
         Ok(()) => {
             AHCI_IO_READY[port_index].store(true, Ordering::Release);
             Ok(())
