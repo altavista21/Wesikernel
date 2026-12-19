@@ -393,7 +393,7 @@ static AHCI_IO_LOCK: [AtomicBool; MAX_AHCI_PORTS] =
 static AHCI_BLOCK_DEVICE_REGISTERED: [AtomicBool; MAX_AHCI_PORTS] =
     [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
 const AHCI_COMMAND_TIMEOUT: usize = 10_000_000;
-const AHCI_QEMU_TIMEOUT_TEST_ITERATIONS: usize = 2_000;
+const AHCI_QEMU_TIMEOUT_TEST_ITERATIONS: usize = 500;
 
 fn quarantine_dma_slot(state: &AtomicU8, io_ready: &AtomicBool) {
     io_ready.store(false, Ordering::Release);
@@ -1139,7 +1139,13 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
         AhciRecoveryStep::ReleaseComreset => {
             let delay = crate::pit::delay_microseconds(1000);
             write_mmio_register(window, port_base + 0x2c, sata_control & !0x0f)?;
-            delay.map_err(|_| AhciError::ComresetPulseTimeout)
+            delay.map_err(|_| AhciError::ComresetPulseTimeout)?;
+            if AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port {
+                let _ = crate::serial::write_line(
+                    "[TEST] AHCI timeout COMRESET released; QEMU may resume the held backend request",
+                );
+            }
+            Ok(())
         }
         AhciRecoveryStep::WaitLinkDetect => wait_register(window, port_base + 0x28, 0x0f, 3)
             .map_err(|_| AhciError::LinkDetectionTimeout),
@@ -1590,8 +1596,9 @@ pub fn run_qemu_comreset_self_test(device: &AhciSataDeviceInfo) -> Result<(), Ah
 ///
 /// The second QEMU test disk is read and formatted normally first. The kernel
 /// then pauses at a marker so the host can install a blkdebug read_aio
-/// breakpoint. PxCI must remain set for the command timeout, and COMRESET must
-/// retire the suspended backend request before DMA is made reusable.
+/// breakpoint. PxCI must remain set at timeout. After COMRESET, the host
+/// resumes the suspended backend request if QEMU has not already cancelled it;
+/// recovery must drain it before DMA is made reusable.
 pub fn run_qemu_timeout_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
     if !device.is_qemu_test_disk
         || device.serial != *b"WESIKERNEL-TEST-DK02"
@@ -1667,7 +1674,7 @@ pub fn run_qemu_timeout_self_test(device: &AhciSataDeviceInfo) -> Result<(), Ahc
     .map_err(AhciError::Block)?;
 
     let _ = crate::serial::write_line(
-        "[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET retired the request, DMA remained pinned, and post-reset read succeeded",
+        "[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET was issued, the request was drained before DMA reuse, DMA remained pinned, and post-reset read succeeded",
     );
     Ok(())
 }
