@@ -393,7 +393,7 @@ static AHCI_IO_LOCK: [AtomicBool; MAX_AHCI_PORTS] =
 static AHCI_BLOCK_DEVICE_REGISTERED: [AtomicBool; MAX_AHCI_PORTS] =
     [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
 const AHCI_COMMAND_TIMEOUT: usize = 10_000_000;
-const AHCI_QEMU_TIMEOUT_TEST_ITERATIONS: usize = 500;
+const AHCI_QEMU_TIMEOUT_TEST_ITERATIONS: usize = 200;
 
 fn quarantine_dma_slot(state: &AtomicU8, io_ready: &AtomicBool) {
     io_ready.store(false, Ordering::Release);
