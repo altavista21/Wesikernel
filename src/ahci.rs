@@ -1388,7 +1388,9 @@ fn execute_ata_command(
 
         if interrupt_status & (1 << 30) != 0 || task_file & 1 != 0 {
             if timeout_test {
-                let _ = crate::serial::write_line("[TEST] AHCI timeout poll entered device-error drain");
+                let _ = crate::serial::write_line(
+                    "[TEST] AHCI timeout poll entered device-error drain",
+                );
             }
             // PxTFD can report ERR before the HBA clears PxCI. Do not stop
             // the command engine or reuse DMA memory until both activity
