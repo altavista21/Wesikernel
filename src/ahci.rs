@@ -1166,9 +1166,7 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
             wait_register(window, port_base + 0x38, u32::MAX, 0)
                 .map_err(|_| AhciError::PortBusy)?;
             if timeout_test {
-                let _ = crate::serial::write_line(
-                    "[TEST] AHCI timeout PxCI drain completed",
-                );
+                let _ = crate::serial::write_line("[TEST] AHCI timeout PxCI drain completed");
             }
             Ok(())
         }
