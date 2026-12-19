@@ -111,7 +111,7 @@ run_qemu_with_timeout_test() {
         "$@" \
         -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \
         -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
-        -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
+        -drive "file=blkdebug::$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
         -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \
         -boot d \
         -display none \
