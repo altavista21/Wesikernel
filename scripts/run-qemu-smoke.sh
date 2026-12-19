@@ -189,8 +189,11 @@ try:
     command('qemu-io wesikernel-disk-2 "break read_aio AHCI_TIMEOUT"')
     wait_for_marker("[TEST] AHCI timeout request issued; awaiting QEMU blkdebug suspension")
     wait_for_qemu_log_marker("blkdebug: Suspended request 'AHCI_TIMEOUT'")
+    wait_for_marker("[TEST] AHCI timeout COMRESET asserted")
+    # Release the backend as soon as COMRESET is asserted. Waiting for the
+    # guest's post-COMRESET marker here can deadlock the guest behind QEMU's
+    # suspended block request.
     wait_for_marker("[TEST] AHCI timeout COMRESET released; QEMU may resume the held backend request")
-    wait_for_marker("[TEST] AHCI timeout PxCMD.CR")
     with open(serial_path, "r", encoding="utf-8", errors="replace") as log:
         recovery_log = log.read()
     command_engine_was_stopped = (
