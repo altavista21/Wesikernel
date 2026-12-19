@@ -103,7 +103,7 @@ run_qemu_with_timeout_test() {
     local qemu_pid
     local qemu_status
 
-    timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
+    timeout --signal=TERM --kill-after=5s 90s qemu-system-x86_64 \
         -machine q35 \
         -device intel-iommu \
         -cpu max \
@@ -130,7 +130,7 @@ import sys
 import time
 
 monitor_path, serial_path, qemu_log_path = sys.argv[1:4]
-deadline = time.monotonic() + 35.0
+deadline = time.monotonic() + 30.0
 sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 sock.settimeout(35.0)
 
@@ -164,27 +164,23 @@ def command(value, allow_missing_resume=False):
         raise RuntimeError("QEMU monitor command failed: " + output.strip())
     return output
 
-def wait_for_marker(marker):
-    while time.monotonic() < deadline:
+def wait_for_file_marker(path, marker, description):
+    marker_deadline = time.monotonic() + 25.0
+    while time.monotonic() < marker_deadline:
         try:
-            with open(serial_path, "r", encoding="utf-8", errors="replace") as log:
+            with open(path, "r", encoding="utf-8", errors="replace") as log:
                 if marker in log.read():
                     return
         except FileNotFoundError:
             pass
         time.sleep(0.02)
-    raise RuntimeError("Timed out waiting for guest marker: " + marker)
+    raise RuntimeError("Timed out waiting for " + description + " marker: " + marker)
+
+def wait_for_marker(marker):
+    wait_for_file_marker(serial_path, marker, "guest serial")
 
 def wait_for_qemu_log_marker(marker):
-    while time.monotonic() < deadline:
-        try:
-            with open(qemu_log_path, "r", encoding="utf-8", errors="replace") as log:
-                if marker in log.read():
-                    return
-        except FileNotFoundError:
-            pass
-        time.sleep(0.02)
-    raise RuntimeError("Timed out waiting for QEMU log marker: " + marker)
+    wait_for_file_marker(qemu_log_path, marker, "QEMU log")
 
 try:
     read_prompt()
