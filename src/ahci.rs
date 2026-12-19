@@ -1182,7 +1182,11 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
         AhciRecoveryStep::StopEngines => stop_port_engine_for_recovery(window, port, port_base),
         AhciRecoveryStep::AssertComreset => {
             sata_control = read_mmio_register(window, port_base + 0x2c)?;
-            write_mmio_register(window, port_base + 0x2c, (sata_control & !0x0f) | 1)
+            write_mmio_register(window, port_base + 0x2c, (sata_control & !0x0f) | 1)?;
+            if AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port {
+                let _ = crate::serial::write_line("[TEST] AHCI timeout COMRESET asserted");
+            }
+            Ok(())
         }
         AhciRecoveryStep::ReleaseComreset => {
             let delay = crate::pit::delay_microseconds(1000);
