@@ -77,8 +77,10 @@ xorriso -as mkisofs \
 
 disk_image="$work_dir/wesikernel-sata-1.raw"
 disk_image_2="$work_dir/wesikernel-sata-2.raw"
+timeout_disk_image="$work_dir/wesikernel-timeout.raw"
 truncate -s 128M "$disk_image"
 truncate -s 128M "$disk_image_2"
+truncate -s 128M "$timeout_disk_image"
 
 sgdisk --clear --new=1:2048:0 --typecode=1:0700 --change-name=1:WESIKERNEL "$disk_image"
 sgdisk --verify "$disk_image"
@@ -94,33 +96,122 @@ mmd -i "$disk_image@@$partition_offset_bytes" ::/docs
 mcopy -i "$disk_image@@$partition_offset_bytes" "$work_dir/inside.txt" ::/docs/inside.txt
 mcopy -i "$disk_image@@$partition_offset_bytes" "$work_dir/multi-cluster.bin" ::/MULTI.BIN
 
-serial_log="$work_dir/serial-bios.log"
-set +e
-timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
-    -machine q35 \
-    -device intel-iommu \
-    -cpu max \
-    -smp 4 \
-    -m 512M \
-    -cdrom "$iso" \
-    -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \
-    -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
-    -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
-    -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \
-    -boot d \
-    -display none \
-    -serial "file:$serial_log" \
-    -monitor none \
-    -no-reboot \
-    -no-shutdown
-qemu_status=$?
-set -e
+run_qemu_with_timeout_test() {
+    local label="$1"
+    local serial_log="$2"
+    shift 2
+    local monitor_socket="$work_dir/qemu-$label-monitor.sock"
+    local qemu_pid
+    local qemu_status
 
-if [[ "$qemu_status" -ne 124 ]]; then
-    printf 'ERROR: QEMU BIOS exited unexpectedly with status %s\n' "$qemu_status" >&2
-    [[ -f "$serial_log" ]] && cat "$serial_log" >&2
-    exit 1
-fi
+    timeout --signal=TERM --kill-after=5s 60s qemu-system-x86_64 \
+        -machine q35 \
+        -device intel-iommu \
+        -cpu max \
+        -smp 4 \
+        -m 512M \
+        "$@" \
+        -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \
+        -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
+        -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
+        -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \
+        -drive "file=blkdebug::$timeout_disk_image,format=raw,if=none,id=wesikernel-timeout-disk" \
+        -device ide-hd,drive=wesikernel-timeout-disk,bus=ide.2,serial="WESIKERNEL-TIMEOUT  " \
+        -boot d \
+        -display none \
+        -serial "file:$serial_log" \
+        -monitor "unix:$monitor_socket,server=on,wait=off" \
+        -no-reboot \
+        -no-shutdown \
+        -S &
+    qemu_pid=$!
+
+    if ! python3 - "$monitor_socket" "$serial_log" <<'PY'
+import os
+import socket
+import sys
+import time
+
+monitor_path, serial_path = sys.argv[1:3]
+deadline = time.monotonic() + 55.0
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+sock.settimeout(55.0)
+
+while True:
+    try:
+        sock.connect(monitor_path)
+        break
+    except OSError:
+        if time.monotonic() >= deadline:
+            raise SystemExit("ERROR: QEMU monitor socket did not become ready")
+        time.sleep(0.05)
+
+def read_prompt():
+    data = bytearray()
+    while b"(qemu)" not in data:
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise RuntimeError("QEMU monitor closed unexpectedly")
+        data.extend(chunk)
+    return data.decode("utf-8", errors="replace")
+
+def command(value):
+    sock.sendall((value + "\n").encode("utf-8"))
+    output = read_prompt()
+    if "Could not" in output or "Error:" in output:
+        raise RuntimeError("QEMU monitor command failed: " + output.strip())
+    return output
+
+def wait_for_marker(marker):
+    while time.monotonic() < deadline:
+        try:
+            with open(serial_path, "r", encoding="utf-8", errors="replace") as log:
+                if marker in log.read():
+                    return
+        except FileNotFoundError:
+            pass
+        time.sleep(0.02)
+    raise RuntimeError("Timed out waiting for guest marker: " + marker)
+
+try:
+    read_prompt()
+    command('qemu-io wesikernel-timeout-disk "break read_aio AHCI_TIMEOUT"')
+    command("cont")
+    wait_for_marker("[TEST] AHCI timeout request issued; awaiting QEMU blkdebug suspension")
+    command('qemu-io wesikernel-timeout-disk "wait_break AHCI_TIMEOUT"')
+    wait_for_marker("[TEST] AHCI timeout recovery reached; QEMU may remove the blkdebug breakpoint")
+    command('qemu-io wesikernel-timeout-disk "remove_break AHCI_TIMEOUT"')
+    wait_for_marker("[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET retired the request, DMA remained pinned, and post-reset read succeeded")
+except Exception as error:
+    print(str(error), file=sys.stderr)
+    sock.close()
+    raise SystemExit(1)
+
+sock.close()
+print("QEMU blkdebug held and released the dedicated AHCI timeout request.")
+PY
+    then
+        kill "$qemu_pid" 2>/dev/null || true
+        wait "$qemu_pid" 2>/dev/null || true
+        printf 'ERROR: QEMU %s timeout-injection control failed.\n' "$label" >&2
+        [[ -f "$serial_log" ]] && cat "$serial_log" >&2
+        return 1
+    fi
+
+    set +e
+    wait "$qemu_pid"
+    qemu_status=$?
+    set -e
+
+    if [[ "$qemu_status" -ne 124 ]]; then
+        printf 'ERROR: QEMU %s exited unexpectedly with status %s\n' "$label" "$qemu_status" >&2
+        [[ -f "$serial_log" ]] && cat "$serial_log" >&2
+        return 1
+    fi
+}
+
+serial_log="$work_dir/serial-bios.log"
+run_qemu_with_timeout_test bios "$serial_log" -cdrom "$iso"
 
 ovmf_code=""
 ovmf_vars=""
@@ -131,7 +222,7 @@ for firmware_suffix in _4M ""; do
     fi
 done
 if [[ -z "$ovmf_code" || -z "$ovmf_vars" ]]; then
-    printf '%s\n' "ERROR: matching OVMF_CODE and OVMF_VARS firmware pair not found." >&2
+    printf '%s\\n' "ERROR: matching OVMF_CODE and OVMF_VARS firmware pair not found." >&2
     find /usr/share -maxdepth 3 -iname '*ovmf*' -print >&2
     exit 1
 fi
@@ -139,34 +230,10 @@ fi
 uefi_vars="$work_dir/OVMF_VARS.fd"
 cp "$ovmf_vars" "$uefi_vars"
 uefi_serial_log="$work_dir/serial-uefi.log"
-set +e
-timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
-    -machine q35 \
-    -device intel-iommu \
-    -cpu max \
-    -smp 4 \
-    -m 512M \
+run_qemu_with_timeout_test uefi "$uefi_serial_log" \
     -drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_code" \
     -drive "if=pflash,format=raw,unit=1,file=$uefi_vars" \
-    -cdrom "$iso" \
-    -drive "file=$disk_image,format=raw,if=none,id=wesikernel-disk" \
-    -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
-    -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
-    -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \
-    -boot d \
-    -display none \
-    -serial "file:$uefi_serial_log" \
-    -monitor none \
-    -no-reboot \
-    -no-shutdown
-uefi_status=$?
-set -e
-
-if [[ "$uefi_status" -ne 124 ]]; then
-    printf 'ERROR: QEMU UEFI exited unexpectedly with status %s\n' "$uefi_status" >&2
-    [[ -f "$uefi_serial_log" ]] && cat "$uefi_serial_log" >&2
-    exit 1
-fi
+    -cdrom "$iso"
 
 if [[ ! -s "$serial_log" ]]; then
     printf '%s\n' "ERROR: QEMU BIOS produced no serial output." >&2
@@ -246,6 +313,7 @@ required_markers=(
     "[OK] AHCI DMA retirement gate: all 15 unsafe fence combinations reject frame release"
     "[OK] AHCI DMA failure containment: READY/PREPARING slots quarantined and EMPTY slots preserved"
     "[OK] AHCI COMRESET integration: COMRESET, link re-detection, engine restart, and post-reset block read verified"
+    "[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET retired the request, DMA remained pinned, and post-reset read succeeded"
     "[OK] AHCI quiescence token verified; requester DMA mappings fenced and 8 pinned pages retired"
 )
 
@@ -259,8 +327,8 @@ for marker in "${required_markers[@]}"; do
 done
 
 registered_disk_count="$(grep -Fc '[OK] AHCI block device registered:' "$serial_log")"
-if [[ "$registered_disk_count" -lt 2 ]]; then
-    printf 'ERROR: expected at least 2 AHCI block devices, found %s\n' "$registered_disk_count" >&2
+if [[ "$registered_disk_count" -lt 3 ]]; then
+    printf 'ERROR: expected at least 3 AHCI block devices, found %s\n' "$registered_disk_count" >&2
     cat "$serial_log" >&2
     exit 1
 fi
@@ -273,4 +341,4 @@ fi
 
 cat "$serial_log"
 done
-printf '%s\n' "QEMU BIOS and UEFI smoke tests passed: BSP/AP boot, interrupts, scheduler, DMAR, runtime QI invalidation fences, staged per-page DMA permissions, safe unmap, and fail-closed device DMA policy verified."
+printf '%s\n' "QEMU BIOS and UEFI smoke tests passed: BSP/AP boot, interrupts, scheduler, DMAR, VT-d DMA fencing, AHCI COMRESET, and real in-flight timeout recovery verified."
