@@ -1437,26 +1437,48 @@ pub extern "C" fn _start() -> ! {
                                                             device_info.block_device_id
                                                         );
 
-                                                        let mut sector = [0_u8; 4096];
                                                         let sector_length =
                                                             device_info.sector_size as usize;
-                                                        match block::read(
-                                                            device_info.block_device_id,
-                                                            0,
-                                                            1,
-                                                            &mut sector[..sector_length],
-                                                        ) {
-                                                            Ok(()) => {
-                                                                let _ = serial::write_line(
-                                                                    "[OK] AHCI block read: LBA 0, one sector transferred",
-                                                                );
+                                                        if device_info.serial
+                                                            != *b"WESIKERNEL-TIMEOUT  "
+                                                        {
+                                                            let mut sector = [0_u8; 4096];
+                                                            match block::read(
+                                                                device_info.block_device_id,
+                                                                0,
+                                                                1,
+                                                                &mut sector[..sector_length],
+                                                            ) {
+                                                                Ok(()) => {
+                                                                    let _ = serial::write_line(
+                                                                        "[OK] AHCI block read: LBA 0, one sector transferred",
+                                                                    );
+                                                                }
+                                                                Err(error) => {
+                                                                    let _ = writeln!(
+                                                                        serial::SerialWriter,
+                                                                        "[WARN] AHCI block read self-check failed: {:?}",
+                                                                        error
+                                                                    );
+                                                                }
                                                             }
-                                                            Err(error) => {
-                                                                let _ = writeln!(
-                                                                    serial::SerialWriter,
-                                                                    "[WARN] AHCI block read self-check failed: {:?}",
-                                                                    error
-                                                                );
+                                                        }
+
+                                                        if device_info.serial
+                                                            == *b"WESIKERNEL-TIMEOUT  "
+                                                        {
+                                                            match ahci::run_qemu_timeout_self_test(
+                                                                &device_info,
+                                                            ) {
+                                                                Ok(()) => {}
+                                                                Err(error) => {
+                                                                    let _ = writeln!(
+                                                                        serial::SerialWriter,
+                                                                        "ERROR: AHCI in-flight timeout recovery self-test failed: {:?}",
+                                                                        error
+                                                                    );
+                                                                    halt_forever();
+                                                                }
                                                             }
                                                         }
 
