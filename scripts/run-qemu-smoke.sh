@@ -77,10 +77,8 @@ xorriso -as mkisofs \
 
 disk_image="$work_dir/wesikernel-sata-1.raw"
 disk_image_2="$work_dir/wesikernel-sata-2.raw"
-timeout_disk_image="$work_dir/wesikernel-timeout.raw"
 truncate -s 128M "$disk_image"
 truncate -s 128M "$disk_image_2"
-truncate -s 128M "$timeout_disk_image"
 
 sgdisk --clear --new=1:2048:0 --typecode=1:0700 --change-name=1:WESIKERNEL "$disk_image"
 sgdisk --verify "$disk_image"
@@ -115,8 +113,6 @@ run_qemu_with_timeout_test() {
         -device ide-hd,drive=wesikernel-disk,bus=ide.0,serial=WESIKERNEL-TEST-DISK \
         -drive "file=$disk_image_2,format=raw,if=none,id=wesikernel-disk-2" \
         -device ide-hd,drive=wesikernel-disk-2,bus=ide.1,serial=WESIKERNEL-TEST-DK02 \
-        -drive "file=blkdebug::$timeout_disk_image,format=raw,if=none,id=wesikernel-timeout-disk" \
-        -device ide-hd,drive=wesikernel-timeout-disk,bus=ide.2,serial="WESIKERNEL-TIMEOUT01" \
         -boot d \
         -display none \
         -serial "file:$serial_log" \
@@ -175,12 +171,13 @@ def wait_for_marker(marker):
 
 try:
     read_prompt()
-    command('qemu-io wesikernel-timeout-disk "break read_aio AHCI_TIMEOUT"')
     command("cont")
+    wait_for_marker("[TEST] AHCI timeout breakpoint ready; waiting for QEMU monitor")
+    command('qemu-io wesikernel-disk-2 "break read_aio AHCI_TIMEOUT"')
     wait_for_marker("[TEST] AHCI timeout request issued; awaiting QEMU blkdebug suspension")
-    command('qemu-io wesikernel-timeout-disk "wait_break AHCI_TIMEOUT"')
+    command('qemu-io wesikernel-disk-2 "wait_break AHCI_TIMEOUT"')
     wait_for_marker("[TEST] AHCI timeout recovery reached; QEMU may remove the blkdebug breakpoint")
-    command('qemu-io wesikernel-timeout-disk "remove_break AHCI_TIMEOUT"')
+    command('qemu-io wesikernel-disk-2 "remove_break AHCI_TIMEOUT"')
     wait_for_marker("[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET retired the request, DMA remained pinned, and post-reset read succeeded")
 except Exception as error:
     print(str(error), file=sys.stderr)
@@ -188,7 +185,7 @@ except Exception as error:
     raise SystemExit(1)
 
 sock.close()
-print("QEMU blkdebug held and released the dedicated AHCI timeout request.")
+print("QEMU blkdebug held and released the second-disk AHCI timeout request.")
 PY
     then
         kill "$qemu_pid" 2>/dev/null || true
@@ -327,8 +324,8 @@ for marker in "${required_markers[@]}"; do
 done
 
 registered_disk_count="$(grep -Fc '[OK] AHCI block device registered:' "$serial_log")"
-if [[ "$registered_disk_count" -lt 3 ]]; then
-    printf 'ERROR: expected at least 3 AHCI block devices, found %s\n' "$registered_disk_count" >&2
+if [[ "$registered_disk_count" -lt 2 ]]; then
+    printf 'ERROR: expected at least 2 AHCI block devices, found %s\n' "$registered_disk_count" >&2
     cat "$serial_log" >&2
     exit 1
 fi
