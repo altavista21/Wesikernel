@@ -1381,8 +1381,15 @@ fn execute_ata_command(
         let task_file = read_mmio_register(window, port_base + 0x20)?;
         let command_issue = read_mmio_register(window, port_base + 0x38)?;
         last_command_issue = command_issue;
+        let timeout_test = AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port;
+        if timeout_test {
+            let _ = crate::serial::write_line("[TEST] AHCI timeout poll register reads completed");
+        }
 
         if interrupt_status & (1 << 30) != 0 || task_file & 1 != 0 {
+            if timeout_test {
+                let _ = crate::serial::write_line("[TEST] AHCI timeout poll entered device-error drain");
+            }
             // PxTFD can report ERR before the HBA clears PxCI. Do not stop
             // the command engine or reuse DMA memory until both activity
             // masks prove that the failed command has fully retired.
@@ -1400,6 +1407,9 @@ fn execute_ata_command(
 
     if !completed {
         AHCI_LAST_TIMEOUT_COMMAND_ISSUE[port_index].store(last_command_issue, Ordering::Release);
+        if AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port {
+            let _ = crate::serial::write_line("[TEST] AHCI timeout polling budget exhausted");
+        }
         return Err(AhciError::Timeout);
     }
     fence(Ordering::SeqCst);
