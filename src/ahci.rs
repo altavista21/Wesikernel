@@ -1610,9 +1610,8 @@ pub fn run_qemu_timeout_self_test(device: &AhciSataDeviceInfo) -> Result<(), Ahc
         return Err(AhciError::ControllerNotReady);
     }
 
-    let _ = crate::serial::write_line(
-        "[TEST] AHCI timeout breakpoint ready; waiting for QEMU monitor",
-    );
+    let _ =
+        crate::serial::write_line("[TEST] AHCI timeout breakpoint ready; waiting for QEMU monitor");
     for _ in 0..20 {
         crate::pit::delay_microseconds(50_000).map_err(|_| AhciError::Timeout)?;
     }
