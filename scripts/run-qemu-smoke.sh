@@ -99,6 +99,7 @@ run_qemu_with_timeout_test() {
     local serial_log="$2"
     shift 2
     local monitor_socket="$work_dir/qemu-$label-monitor.sock"
+    local qemu_log="$work_dir/qemu-$label.log"
     local qemu_pid
     local qemu_status
 
@@ -119,16 +120,16 @@ run_qemu_with_timeout_test() {
         -monitor "unix:$monitor_socket,server=on,wait=off" \
         -no-reboot \
         -no-shutdown \
-        -S &
+        -S 2>"$qemu_log" &
     qemu_pid=$!
 
-    if ! python3 - "$monitor_socket" "$serial_log" <<'PY'
+    if ! python3 - "$monitor_socket" "$serial_log" "$qemu_log" <<'PY'
 import os
 import socket
 import sys
 import time
 
-monitor_path, serial_path = sys.argv[1:3]
+monitor_path, serial_path, qemu_log_path = sys.argv[1:4]
 deadline = time.monotonic() + 35.0
 sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 sock.settimeout(35.0)
@@ -174,13 +175,24 @@ def wait_for_marker(marker):
         time.sleep(0.02)
     raise RuntimeError("Timed out waiting for guest marker: " + marker)
 
+def wait_for_qemu_log_marker(marker):
+    while time.monotonic() < deadline:
+        try:
+            with open(qemu_log_path, "r", encoding="utf-8", errors="replace") as log:
+                if marker in log.read():
+                    return
+        except FileNotFoundError:
+            pass
+        time.sleep(0.02)
+    raise RuntimeError("Timed out waiting for QEMU log marker: " + marker)
+
 try:
     read_prompt()
     command("cont")
     wait_for_marker("[TEST] AHCI timeout breakpoint ready; waiting for QEMU monitor")
     command('qemu-io wesikernel-disk-2 "break read_aio AHCI_TIMEOUT"')
     wait_for_marker("[TEST] AHCI timeout request issued; awaiting QEMU blkdebug suspension")
-    command('qemu-io wesikernel-disk-2 "wait_break AHCI_TIMEOUT"')
+    wait_for_qemu_log_marker("blkdebug: Suspended request 'AHCI_TIMEOUT'")
     wait_for_marker("[TEST] AHCI timeout COMRESET released; QEMU may resume the held backend request")
     wait_for_marker("[TEST] AHCI timeout PxCI")
     with open(serial_path, "r", encoding="utf-8", errors="replace") as log:
@@ -212,6 +224,7 @@ PY
         wait "$qemu_pid" 2>/dev/null || true
         printf 'ERROR: QEMU %s timeout-injection control failed.\n' "$label" >&2
         [[ -f "$serial_log" ]] && cat "$serial_log" >&2
+        [[ -f "$qemu_log" ]] && cat "$qemu_log" >&2
         return 1
     fi
 
