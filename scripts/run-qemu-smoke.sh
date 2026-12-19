@@ -120,7 +120,7 @@ run_qemu_with_timeout_test() {
         -monitor "unix:$monitor_socket,server=on,wait=off" \
         -no-reboot \
         -no-shutdown \
-        -S 2>"$qemu_log" &
+        -S >"$qemu_log" 2>&1 &
     qemu_pid=$!
 
     if ! python3 - "$monitor_socket" "$serial_log" "$qemu_log" <<'PY'
