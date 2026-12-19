@@ -1644,7 +1644,9 @@ pub fn run_qemu_timeout_self_test(device: &AhciSataDeviceInfo) -> Result<(), Ahc
     let _ = crate::serial::write_line(
         "[TEST] AHCI timeout recovery reached; QEMU may remove the blkdebug breakpoint",
     );
-    crate::pit::delay_microseconds(1_000_000).map_err(|_| AhciError::Timeout)?;
+    for _ in 0..20 {
+        crate::pit::delay_microseconds(50_000).map_err(|_| AhciError::Timeout)?;
+    }
 
     let mut recovered = [0_u8; 4096];
     crate::block::read(
