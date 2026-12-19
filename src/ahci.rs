@@ -1152,8 +1152,7 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
         AhciRecoveryStep::WaitLinkActive => wait_register(window, port_base + 0x28, 0x0f00, 0x0100)
             .map_err(|_| AhciError::LinkActiveTimeout),
         AhciRecoveryStep::DrainCommandIssue => {
-            let timeout_test =
-                AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port;
+            let timeout_test = AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port;
             if timeout_test {
                 let command_issue = read_mmio_register(window, port_base + 0x38)?;
                 let marker = if command_issue & 1 != 0 {
