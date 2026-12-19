@@ -1586,7 +1586,14 @@ fn quarantine_failed_initialization(
     AHCI_IO_READY[port_index].store(false, Ordering::Release);
     AHCI_DMA_STATE[port_index].store(AHCI_DMA_STATE_QUARANTINED, Ordering::Release);
 
-    if stop_port_engine_for_recovery(window, port_base).is_err() {
+    if stop_port_engine_for_recovery(window, port_index as u8, port_base).is_err() {
+        return;
+    }
+    let command = match read_mmio_register(window, port_base + 0x18) {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    if command & ((1 << 15) | (1 << 14)) != 0 {
         return;
     }
     let command_issue = match read_mmio_register(window, port_base + 0x38) {
