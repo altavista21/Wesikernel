@@ -1489,7 +1489,7 @@ pub fn initialize_sata_device(
 
         let is_qemu_test_disk = serial == *b"WESIKERNEL-TEST-DISK"
             || serial == *b"WESIKERNEL-TEST-DK02"
-            || serial == *b"WESIKERNEL-TIMEOUT  ";
+            || serial == *b"WESIKERNEL-TIMEOUT01";
         Ok(AhciSataDeviceInfo {
             port: port.port,
             sector_count,
@@ -1591,7 +1591,7 @@ pub fn run_qemu_comreset_self_test(device: &AhciSataDeviceInfo) -> Result<(), Ah
 /// recovery marker, then this test verifies a fresh read on the same port.
 pub fn run_qemu_timeout_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
     if !device.is_qemu_test_disk
-        || device.serial != *b"WESIKERNEL-TIMEOUT  "
+        || device.serial != *b"WESIKERNEL-TIMEOUT01"
         || device.sector_count == 0
     {
         return Err(AhciError::UnsupportedDmaDevice);
