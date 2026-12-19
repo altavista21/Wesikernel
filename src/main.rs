@@ -1535,17 +1535,20 @@ pub extern "C" fn _start() -> ! {
                                                                 &device_info,
                                                             ) {
                                                                 Ok(()) => {
-                                                                    let mut recovery_sector = [0_u8; 4096];
+                                                                    let mut recovery_sector =
+                                                                        [0_u8; 4096];
                                                                     match block::read(
                                                                         device_info.block_device_id,
                                                                         0,
                                                                         1,
-                                                                        &mut recovery_sector[..sector_length],
+                                                                        &mut recovery_sector
+                                                                            [..sector_length],
                                                                     ) {
                                                                         Ok(()) => {
-                                                                            let _ = serial::write_line(
-                                                                                "[OK] AHCI COMRESET integration: COMRESET, link re-detection, engine restart, and post-reset block read verified",
-                                                                            );
+                                                                            let _ =
+                                                                                serial::write_line(
+                                                                                    "[OK] AHCI COMRESET integration: COMRESET, link re-detection, engine restart, and post-reset block read verified",
+                                                                                );
                                                                         }
                                                                         Err(error) => {
                                                                             let _ = writeln!(
