@@ -1152,7 +1152,25 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
         AhciRecoveryStep::WaitLinkActive => wait_register(window, port_base + 0x28, 0x0f00, 0x0100)
             .map_err(|_| AhciError::LinkActiveTimeout),
         AhciRecoveryStep::DrainCommandIssue => {
-            wait_register(window, port_base + 0x38, u32::MAX, 0).map_err(|_| AhciError::PortBusy)
+            let timeout_test =
+                AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port;
+            if timeout_test {
+                let command_issue = read_mmio_register(window, port_base + 0x38)?;
+                let marker = if command_issue & 1 != 0 {
+                    "[TEST] AHCI timeout PxCI still set after COMRESET; draining held backend request"
+                } else {
+                    "[TEST] AHCI timeout PxCI clear after COMRESET; checking backend cancellation"
+                };
+                let _ = crate::serial::write_line(marker);
+            }
+            wait_register(window, port_base + 0x38, u32::MAX, 0)
+                .map_err(|_| AhciError::PortBusy)?;
+            if timeout_test {
+                let _ = crate::serial::write_line(
+                    "[TEST] AHCI timeout PxCI drain completed",
+                );
+            }
+            Ok(())
         }
         AhciRecoveryStep::DrainSataActive => {
             wait_register(window, port_base + 0x34, u32::MAX, 0).map_err(|_| AhciError::PortBusy)
