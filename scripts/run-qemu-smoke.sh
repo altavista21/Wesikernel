@@ -102,7 +102,7 @@ run_qemu_with_timeout_test() {
     local qemu_pid
     local qemu_status
 
-    timeout --signal=TERM --kill-after=5s 60s qemu-system-x86_64 \
+    timeout --signal=TERM --kill-after=5s 40s qemu-system-x86_64 \
         -machine q35 \
         -device intel-iommu \
         -cpu max \
@@ -129,9 +129,9 @@ import sys
 import time
 
 monitor_path, serial_path = sys.argv[1:3]
-deadline = time.monotonic() + 55.0
+deadline = time.monotonic() + 35.0
 sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-sock.settimeout(55.0)
+sock.settimeout(35.0)
 
 while True:
     try:
