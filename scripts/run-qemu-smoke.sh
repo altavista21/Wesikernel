@@ -194,10 +194,12 @@ try:
     wait_for_marker("[TEST] AHCI timeout request issued; awaiting QEMU blkdebug suspension")
     wait_for_qemu_log_marker("blkdebug: Suspended request 'AHCI_TIMEOUT'")
     wait_for_marker("[TEST] AHCI timeout COMRESET released; QEMU may resume the held backend request")
-    wait_for_marker("[TEST] AHCI timeout PxCI")
+    wait_for_marker("[TEST] AHCI timeout PxCMD.CR")
     with open(serial_path, "r", encoding="utf-8", errors="replace") as log:
         recovery_log = log.read()
-    pxci_was_clear = "[TEST] AHCI timeout PxCI clear after COMRESET" in recovery_log
+    command_engine_was_stopped = (
+        "[TEST] AHCI timeout PxCMD.CR clear after COMRESET" in recovery_log
+    )
     resume_output = command(
         'qemu-io wesikernel-disk-2 "resume AHCI_TIMEOUT"',
         allow_missing_resume=True,
@@ -206,10 +208,12 @@ try:
         "Could not resume request" in resume_output
         and "No such file or directory" in resume_output
     )
-    if pxci_was_clear and not resume_was_missing:
-        raise RuntimeError("AHCI cleared PxCI while the blkdebug request was still suspended")
+    if command_engine_was_stopped and not resume_was_missing:
+        raise RuntimeError(
+            "AHCI command engine stopped while the blkdebug request was still suspended"
+        )
     command('qemu-io wesikernel-disk-2 "remove_break AHCI_TIMEOUT"')
-    wait_for_marker("[TEST] AHCI timeout PxCI drain completed")
+    wait_for_marker("[TEST] AHCI timeout command engine and PxCI drain completed")
     wait_for_marker("[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET was issued, the request was drained before DMA reuse, DMA remained pinned, and post-reset read succeeded")
 except Exception as error:
     print(str(error), file=sys.stderr)
