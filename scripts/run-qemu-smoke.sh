@@ -316,7 +316,7 @@ required_markers=(
     "[OK] AHCI DMA retirement gate: all 15 unsafe fence combinations reject frame release"
     "[OK] AHCI DMA failure containment: READY/PREPARING slots quarantined and EMPTY slots preserved"
     "[OK] AHCI COMRESET integration: COMRESET, link re-detection, engine restart, and post-reset block read verified"
-    "[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET retired the request, DMA remained pinned, and post-reset read succeeded"
+    "[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET was issued, the request was drained before DMA reuse, DMA remained pinned, and post-reset read succeeded"
     "[OK] AHCI quiescence token verified; requester DMA mappings fenced and 8 pinned pages retired"
 )
 
