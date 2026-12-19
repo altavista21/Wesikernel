@@ -1316,8 +1316,7 @@ fn execute_ata_command(
     }
 
     if !completed {
-        AHCI_LAST_TIMEOUT_COMMAND_ISSUE[port_index]
-            .store(last_command_issue, Ordering::Release);
+        AHCI_LAST_TIMEOUT_COMMAND_ISSUE[port_index].store(last_command_issue, Ordering::Release);
         return Err(AhciError::Timeout);
     }
     fence(Ordering::SeqCst);
