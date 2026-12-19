@@ -786,6 +786,26 @@ fn wait_register(
     Err(AhciError::Timeout)
 }
 
+/// Gives an AHCI command engine up to the specification's 500 ms stop window.
+/// A still-running engine is treated as hung so recovery can proceed to COMRESET.
+fn wait_register_for_recovery_stop(
+    window: &AhciRegisterWindow,
+    offset: u64,
+    mask: u32,
+    expected: u32,
+    timeout_error: AhciError,
+) -> Result<bool, AhciError> {
+    for _ in 0..10 {
+        if read_mmio_register(window, offset).map_err(|_| timeout_error)? & mask == expected {
+            return Ok(true);
+        }
+        if crate::pit::delay_microseconds(50_000).is_err() {
+            return Ok(false);
+        }
+    }
+    Ok(read_mmio_register(window, offset).map_err(|_| timeout_error)? & mask == expected)
+}
+
 /// Waits for ATA BSY and DRQ to clear, retaining the final status on timeout.
 fn wait_task_file_ready(window: &AhciRegisterWindow, offset: u64) -> Result<u32, AhciError> {
     const BUSY_AND_DRQ: u32 = (1 << 7) | (1 << 3);
@@ -1039,18 +1059,27 @@ fn stop_port_engine_for_recovery(
     window: &AhciRegisterWindow,
     port_base: u64,
 ) -> Result<(), AhciError> {
-    // Unlike the normal stop path, recovery must be able to stop an engine
-    // whose command is still outstanding. Its DMA memory remains quarantined
-    // until COMRESET clears both PxCI and PxSACT below.
+    // AHCI permits COMRESET when CR remains set after the 500 ms stop window.
+    // Keep DMA quarantined and let the post-COMRESET drain prove quiescence.
     let command = read_mmio_register(window, port_base + 0x18)?;
     write_mmio_register(window, port_base + 0x18, command & !1)?;
-    wait_register(window, port_base + 0x18, 1 << 15, 0)
-        .map_err(|_| AhciError::StopCommandEngineTimeout)?;
+    let _command_engine_stopped = wait_register_for_recovery_stop(
+        window,
+        port_base + 0x18,
+        1 << 15,
+        0,
+        AhciError::StopCommandEngineTimeout,
+    )?;
 
     let command = read_mmio_register(window, port_base + 0x18)?;
     write_mmio_register(window, port_base + 0x18, command & !(1 << 4))?;
-    wait_register(window, port_base + 0x18, 1 << 14, 0)
-        .map_err(|_| AhciError::StopFisReceiveTimeout)?;
+    let _fis_receive_stopped = wait_register_for_recovery_stop(
+        window,
+        port_base + 0x18,
+        1 << 14,
+        0,
+        AhciError::StopFisReceiveTimeout,
+    )?;
     Ok(())
 }
 
@@ -1154,18 +1183,24 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
         AhciRecoveryStep::DrainCommandIssue => {
             let timeout_test = AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port;
             if timeout_test {
-                let command_issue = read_mmio_register(window, port_base + 0x38)?;
-                let marker = if command_issue & 1 != 0 {
-                    "[TEST] AHCI timeout PxCI still set after COMRESET; draining held backend request"
+                let command = read_mmio_register(window, port_base + 0x18)?;
+                let marker = if command & (1 << 15) != 0 {
+                    "[TEST] AHCI timeout PxCMD.CR still set after COMRESET; waiting for backend retirement"
                 } else {
-                    "[TEST] AHCI timeout PxCI clear after COMRESET; checking backend cancellation"
+                    "[TEST] AHCI timeout PxCMD.CR clear after COMRESET; checking backend cancellation"
                 };
                 let _ = crate::serial::write_line(marker);
             }
+            wait_register(window, port_base + 0x18, 1 << 15, 0)
+                .map_err(|_| AhciError::PortBusy)?;
+            wait_register(window, port_base + 0x18, 1 << 14, 0)
+                .map_err(|_| AhciError::PortBusy)?;
             wait_register(window, port_base + 0x38, u32::MAX, 0)
                 .map_err(|_| AhciError::PortBusy)?;
             if timeout_test {
-                let _ = crate::serial::write_line("[TEST] AHCI timeout PxCI drain completed");
+                let _ = crate::serial::write_line(
+                    "[TEST] AHCI timeout command engine and PxCI drain completed",
+                );
             }
             Ok(())
         }
