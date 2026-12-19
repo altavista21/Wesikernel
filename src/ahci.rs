@@ -27,6 +27,7 @@ static AHCI_MMIO_PHYSICAL_BASE: AtomicU64 = AtomicU64::new(0);
 static AHCI_CONTROLLER_BDF: AtomicU64 = AtomicU64::new(0);
 static AHCI_QEMU_TEST_CONTROLLER_BDF: AtomicU64 = AtomicU64::new(0);
 static AHCI_QEMU_TEST_QUIESCE_PENDING: AtomicBool = AtomicBool::new(false);
+static AHCI_QEMU_TIMEOUT_TEST_PORT: AtomicU8 = AtomicU8::new(u8::MAX);
 
 static AHCI_DRIVER: DriverDescriptor = DriverDescriptor {
     name: "ahci",
@@ -193,6 +194,8 @@ impl AhciRegisterWindow {
 }
 
 pub const MAX_AHCI_PORTS: usize = 32;
+static AHCI_LAST_TIMEOUT_COMMAND_ISSUE: [AtomicU32; MAX_AHCI_PORTS] =
+    [const { AtomicU32::new(0) }; MAX_AHCI_PORTS];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AhciDeviceType {
@@ -1281,12 +1284,20 @@ fn execute_ata_command(
     }
     fence(Ordering::SeqCst);
 
+    AHCI_LAST_TIMEOUT_COMMAND_ISSUE[port_index].store(0, Ordering::Release);
     write_mmio_register(window, port_base + 0x38, 1)?;
+    if AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port {
+        let _ = crate::serial::write_line(
+            "[TEST] AHCI timeout request issued; awaiting QEMU blkdebug suspension",
+        );
+    }
     let mut completed = false;
+    let mut last_command_issue = 0_u32;
     for _ in 0..AHCI_COMMAND_TIMEOUT {
         let interrupt_status = read_mmio_register(window, port_base + 0x10)?;
         let task_file = read_mmio_register(window, port_base + 0x20)?;
         let command_issue = read_mmio_register(window, port_base + 0x38)?;
+        last_command_issue = command_issue;
 
         if interrupt_status & (1 << 30) != 0 || task_file & 1 != 0 {
             // PxTFD can report ERR before the HBA clears PxCI. Do not stop
@@ -1305,6 +1316,8 @@ fn execute_ata_command(
     }
 
     if !completed {
+        AHCI_LAST_TIMEOUT_COMMAND_ISSUE[port_index]
+            .store(last_command_issue, Ordering::Release);
         return Err(AhciError::Timeout);
     }
     fence(Ordering::SeqCst);
@@ -1474,8 +1487,9 @@ pub fn initialize_sata_device(
         AHCI_IO_READY[port_index].store(true, Ordering::Release);
         AHCI_BLOCK_DEVICE_REGISTERED[port_index].store(true, Ordering::Release);
 
-        let is_qemu_test_disk =
-            serial == *b"WESIKERNEL-TEST-DISK" || serial == *b"WESIKERNEL-TEST-DK02";
+        let is_qemu_test_disk = serial == *b"WESIKERNEL-TEST-DISK"
+            || serial == *b"WESIKERNEL-TEST-DK02"
+            || serial == *b"WESIKERNEL-TIMEOUT  ";
         Ok(AhciSataDeviceInfo {
             port: port.port,
             sector_count,
@@ -1566,6 +1580,85 @@ pub fn run_qemu_comreset_self_test(device: &AhciSataDeviceInfo) -> Result<(), Ah
             Err(error)
         }
     }
+}
+
+/// Holds a real QEMU AHCI backend read in blkdebug until the command times out.
+///
+/// The dedicated test disk is not read during discovery. QEMU installs a
+/// read_aio breakpoint before boot, so PxCI must remain set for the full
+/// command timeout. COMRESET must cancel the suspended backend request before
+/// DMA is made reusable. The smoke harness removes the breakpoint after the
+/// recovery marker, then this test verifies a fresh read on the same port.
+pub fn run_qemu_timeout_self_test(device: &AhciSataDeviceInfo) -> Result<(), AhciError> {
+    if !device.is_qemu_test_disk
+        || device.serial != *b"WESIKERNEL-TIMEOUT  "
+        || device.sector_count == 0
+    {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+
+    let port_index = usize::from(device.port);
+    if port_index >= MAX_AHCI_PORTS {
+        return Err(AhciError::UnsupportedDmaDevice);
+    }
+    if !AHCI_IO_READY[port_index].load(Ordering::Acquire)
+        || AHCI_DMA_STATE[port_index].load(Ordering::Acquire) != AHCI_DMA_STATE_READY
+    {
+        return Err(AhciError::ControllerNotReady);
+    }
+
+    AHCI_LAST_TIMEOUT_COMMAND_ISSUE[port_index].store(0, Ordering::Release);
+    AHCI_QEMU_TIMEOUT_TEST_PORT.store(device.port, Ordering::Release);
+    let mut untouched = [0xa5_u8; 4096];
+    let failed_read = crate::block::read(
+        device.block_device_id,
+        0,
+        1,
+        &mut untouched[..device.sector_size as usize],
+    );
+    AHCI_QEMU_TIMEOUT_TEST_PORT.store(u8::MAX, Ordering::Release);
+
+    if failed_read.is_ok()
+        || AHCI_LAST_TIMEOUT_COMMAND_ISSUE[port_index].load(Ordering::Acquire) & 1 == 0
+        || AHCI_DMA_STATE[port_index].load(Ordering::Acquire) != AHCI_DMA_STATE_READY
+        || !AHCI_IO_READY[port_index].load(Ordering::Acquire)
+        || untouched[..device.sector_size as usize]
+            .iter()
+            .any(|byte| *byte != 0xa5)
+    {
+        return Err(AhciError::Timeout);
+    }
+
+    let dma_frames = [
+        AHCI_DMA_COMMAND_LIST[port_index].load(Ordering::Acquire),
+        AHCI_DMA_RECEIVED_FIS[port_index].load(Ordering::Acquire),
+        AHCI_DMA_COMMAND_TABLE[port_index].load(Ordering::Acquire),
+        AHCI_DMA_DATA_BUFFER[port_index].load(Ordering::Acquire),
+    ];
+    for frame in dma_frames {
+        if frame == 0 || crate::pmm::is_frame_pinned(frame) != Ok(true) {
+            return Err(AhciError::DmaQuarantined);
+        }
+    }
+
+    let _ = crate::serial::write_line(
+        "[TEST] AHCI timeout recovery reached; QEMU may remove the blkdebug breakpoint",
+    );
+    crate::pit::delay_microseconds(1_000_000).map_err(|_| AhciError::Timeout)?;
+
+    let mut recovered = [0_u8; 4096];
+    crate::block::read(
+        device.block_device_id,
+        0,
+        1,
+        &mut recovered[..device.sector_size as usize],
+    )
+    .map_err(AhciError::Block)?;
+
+    let _ = crate::serial::write_line(
+        "[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET retired the request, DMA remained pinned, and post-reset read succeeded",
+    );
+    Ok(())
 }
 
 fn transfer_block(
