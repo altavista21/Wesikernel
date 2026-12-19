@@ -1167,9 +1167,7 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
     let mut sata_control = 0_u32;
 
     execute_recovery_sequence(|step| match step {
-        AhciRecoveryStep::StopEngines => {
-            stop_port_engine_for_recovery(window, port, port_base)
-        }
+        AhciRecoveryStep::StopEngines => stop_port_engine_for_recovery(window, port, port_base),
         AhciRecoveryStep::AssertComreset => {
             sata_control = read_mmio_register(window, port_base + 0x2c)?;
             write_mmio_register(window, port_base + 0x2c, (sata_control & !0x0f) | 1)
