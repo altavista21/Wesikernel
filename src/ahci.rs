@@ -794,12 +794,14 @@ fn wait_register_for_recovery_stop(
     mask: u32,
     expected: u32,
     timeout_error: AhciError,
+    qemu_timeout_test: bool,
 ) -> Result<bool, AhciError> {
-    for _ in 0..10 {
+    let poll_budget = if qemu_timeout_test { 1 } else { 500 };
+    for _ in 0..poll_budget {
         if read_mmio_register(window, offset).map_err(|_| timeout_error)? & mask == expected {
             return Ok(true);
         }
-        if crate::pit::delay_microseconds(50_000).is_err() {
+        if qemu_timeout_test || crate::pit::delay_microseconds(1000).is_err() {
             return Ok(false);
         }
     }
@@ -1057,10 +1059,13 @@ fn restart_idle_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(),
 
 fn stop_port_engine_for_recovery(
     window: &AhciRegisterWindow,
+    port: u8,
     port_base: u64,
 ) -> Result<(), AhciError> {
     // AHCI permits COMRESET when CR remains set after the 500 ms stop window.
-    // Keep DMA quarantined and let the post-COMRESET drain prove quiescence.
+    // The QEMU timeout test shortens only this pre-COMRESET poll to one read.
+    // DMA remains quarantined until the post-COMRESET drain proves quiescence.
+    let qemu_timeout_test = AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port;
     let command = read_mmio_register(window, port_base + 0x18)?;
     write_mmio_register(window, port_base + 0x18, command & !1)?;
     let _command_engine_stopped = wait_register_for_recovery_stop(
@@ -1069,6 +1074,7 @@ fn stop_port_engine_for_recovery(
         1 << 15,
         0,
         AhciError::StopCommandEngineTimeout,
+        qemu_timeout_test,
     )?;
 
     let command = read_mmio_register(window, port_base + 0x18)?;
@@ -1079,6 +1085,7 @@ fn stop_port_engine_for_recovery(
         1 << 14,
         0,
         AhciError::StopFisReceiveTimeout,
+        qemu_timeout_test,
     )?;
     Ok(())
 }
@@ -1160,7 +1167,9 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
     let mut sata_control = 0_u32;
 
     execute_recovery_sequence(|step| match step {
-        AhciRecoveryStep::StopEngines => stop_port_engine_for_recovery(window, port_base),
+        AhciRecoveryStep::StopEngines => {
+            stop_port_engine_for_recovery(window, port, port_base)
+        }
         AhciRecoveryStep::AssertComreset => {
             sata_control = read_mmio_register(window, port_base + 0x2c)?;
             write_mmio_register(window, port_base + 0x2c, (sata_control & !0x0f) | 1)
