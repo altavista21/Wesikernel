@@ -1191,10 +1191,8 @@ fn recover_port_engine(window: &AhciRegisterWindow, port: u8) -> Result<(), Ahci
                 };
                 let _ = crate::serial::write_line(marker);
             }
-            wait_register(window, port_base + 0x18, 1 << 15, 0)
-                .map_err(|_| AhciError::PortBusy)?;
-            wait_register(window, port_base + 0x18, 1 << 14, 0)
-                .map_err(|_| AhciError::PortBusy)?;
+            wait_register(window, port_base + 0x18, 1 << 15, 0).map_err(|_| AhciError::PortBusy)?;
+            wait_register(window, port_base + 0x18, 1 << 14, 0).map_err(|_| AhciError::PortBusy)?;
             wait_register(window, port_base + 0x38, u32::MAX, 0)
                 .map_err(|_| AhciError::PortBusy)?;
             if timeout_test {
