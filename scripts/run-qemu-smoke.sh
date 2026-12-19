@@ -151,10 +151,15 @@ def read_prompt():
         data.extend(chunk)
     return data.decode("utf-8", errors="replace")
 
-def command(value):
+def command(value, allow_missing_resume=False):
     sock.sendall((value + "\n").encode("utf-8"))
     output = read_prompt()
-    if "Could not" in output or "Error:" in output:
+    missing_resume = (
+        allow_missing_resume
+        and "Could not resume request" in output
+        and "No such file or directory" in output
+    )
+    if ("Could not" in output or "Error:" in output) and not missing_resume:
         raise RuntimeError("QEMU monitor command failed: " + output.strip())
     return output
 
@@ -176,16 +181,17 @@ try:
     command('qemu-io wesikernel-disk-2 "break read_aio AHCI_TIMEOUT"')
     wait_for_marker("[TEST] AHCI timeout request issued; awaiting QEMU blkdebug suspension")
     command('qemu-io wesikernel-disk-2 "wait_break AHCI_TIMEOUT"')
-    wait_for_marker("[TEST] AHCI timeout recovery reached; QEMU may remove the blkdebug breakpoint")
+    wait_for_marker("[TEST] AHCI timeout COMRESET released; QEMU may resume the held backend request")
+    command('qemu-io wesikernel-disk-2 "resume AHCI_TIMEOUT"', allow_missing_resume=True)
     command('qemu-io wesikernel-disk-2 "remove_break AHCI_TIMEOUT"')
-    wait_for_marker("[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET retired the request, DMA remained pinned, and post-reset read succeeded")
+    wait_for_marker("[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET was issued, the request was drained before DMA reuse, DMA remained pinned, and post-reset read succeeded")
 except Exception as error:
     print(str(error), file=sys.stderr)
     sock.close()
     raise SystemExit(1)
 
 sock.close()
-print("QEMU blkdebug held and released the second-disk AHCI timeout request.")
+print("QEMU blkdebug held the second-disk request through timeout and resumed it after COMRESET.")
 PY
     then
         kill "$qemu_pid" 2>/dev/null || true
