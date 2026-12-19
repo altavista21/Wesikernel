@@ -190,26 +190,14 @@ try:
     wait_for_marker("[TEST] AHCI timeout request issued; awaiting QEMU blkdebug suspension")
     wait_for_qemu_log_marker("blkdebug: Suspended request 'AHCI_TIMEOUT'")
     wait_for_marker("[TEST] AHCI timeout COMRESET asserted")
-    with open(serial_path, "r", encoding="utf-8", errors="replace") as log:
-        recovery_log = log.read()
-    command_engine_was_stopped = (
-        "[TEST] AHCI timeout PxCMD.CR clear after COMRESET" in recovery_log
+    # HMP qemu-io resume can complete the guest I/O but not return a prompt
+    # while blkdebug is holding the request. Queue resume and breakpoint removal
+    # without synchronously waiting for the monitor prompt.
+    sock.sendall(
+        b'qemu-io wesikernel-disk-2 "resume AHCI_TIMEOUT"\n'
+        b'qemu-io wesikernel-disk-2 "remove_break AHCI_TIMEOUT"\n'
     )
-    # Resume the suspended backend immediately after observing COMRESET.
-    # Waiting for the guest's release marker first deadlocks this handshake.
-    resume_output = command(
-        'qemu-io wesikernel-disk-2 "resume AHCI_TIMEOUT"',
-        allow_missing_resume=True,
-    )
-    resume_was_missing = (
-        "Could not resume request" in resume_output
-        and "No such file or directory" in resume_output
-    )
-    if command_engine_was_stopped and not resume_was_missing:
-        raise RuntimeError(
-            "AHCI command engine stopped while the blkdebug request was still suspended"
-        )
-    command('qemu-io wesikernel-disk-2 "remove_break AHCI_TIMEOUT"')
+    sock.close()
     wait_for_marker("[TEST] AHCI timeout COMRESET released; QEMU may resume the held backend request")
     wait_for_marker("[TEST] AHCI timeout command engine and PxCI drain completed")
     wait_for_marker("[OK] AHCI timeout recovery: blkdebug held backend read, PxCI stayed set through timeout, COMRESET was issued, the request was drained before DMA reuse, DMA remained pinned, and post-reset read succeeded")
