@@ -393,6 +393,7 @@ static AHCI_IO_LOCK: [AtomicBool; MAX_AHCI_PORTS] =
 static AHCI_BLOCK_DEVICE_REGISTERED: [AtomicBool; MAX_AHCI_PORTS] =
     [const { AtomicBool::new(false) }; MAX_AHCI_PORTS];
 const AHCI_COMMAND_TIMEOUT: usize = 10_000_000;
+const AHCI_QEMU_TIMEOUT_TEST_ITERATIONS: usize = 100_000;
 
 fn quarantine_dma_slot(state: &AtomicU8, io_ready: &AtomicBool) {
     io_ready.store(false, Ordering::Release);
@@ -1293,7 +1294,12 @@ fn execute_ata_command(
     }
     let mut completed = false;
     let mut last_command_issue = 0_u32;
-    for _ in 0..AHCI_COMMAND_TIMEOUT {
+    let timeout_iterations = if AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port {
+        AHCI_QEMU_TIMEOUT_TEST_ITERATIONS
+    } else {
+        AHCI_COMMAND_TIMEOUT
+    };
+    for _ in 0..timeout_iterations {
         let interrupt_status = read_mmio_register(window, port_base + 0x10)?;
         let task_file = read_mmio_register(window, port_base + 0x20)?;
         let command_issue = read_mmio_register(window, port_base + 0x38)?;
