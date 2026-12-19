@@ -1483,6 +1483,25 @@ pub extern "C" fn _start() -> ! {
 
                                                         if device_info.is_qemu_test_disk
                                                             && device_info.serial
+                                                                == *b"WESIKERNEL-TEST-DK02"
+                                                        {
+                                                            match ahci::run_qemu_timeout_self_test(
+                                                                &device_info,
+                                                            ) {
+                                                                Ok(()) => {}
+                                                                Err(error) => {
+                                                                    let _ = writeln!(
+                                                                        serial::SerialWriter,
+                                                                        "ERROR: AHCI in-flight timeout recovery self-test failed: {:?}",
+                                                                        error
+                                                                    );
+                                                                    halt_forever();
+                                                                }
+                                                            }
+                                                        }
+
+                                                        if device_info.is_qemu_test_disk
+                                                            && device_info.serial
                                                                 == *b"WESIKERNEL-TEST-DISK"
                                                         {
                                                             qemu_test_controller = true;
@@ -1531,21 +1550,24 @@ pub extern "C" fn _start() -> ! {
                                                             let _ = serial::write_line(
                                                                 "[OK] AHCI DMA failure containment: READY/PREPARING slots quarantined and EMPTY slots preserved",
                                                             );
-                                                            match ahci::run_qemu_link_reset_self_test(
+                                                            match ahci::run_qemu_comreset_self_test(
                                                                 &device_info,
                                                             ) {
                                                                 Ok(()) => {
-                                                                    let mut recovery_sector = [0_u8; 4096];
+                                                                    let mut recovery_sector =
+                                                                        [0_u8; 4096];
                                                                     match block::read(
                                                                         device_info.block_device_id,
                                                                         0,
                                                                         1,
-                                                                        &mut recovery_sector[..sector_length],
+                                                                        &mut recovery_sector
+                                                                            [..sector_length],
                                                                     ) {
                                                                         Ok(()) => {
-                                                                            let _ = serial::write_line(
-                                                                                "[OK] AHCI command-engine restart: idle stop/start and subsequent block read verified",
-                                                                            );
+                                                                            let _ =
+                                                                                serial::write_line(
+                                                                                    "[OK] AHCI COMRESET integration: COMRESET, link re-detection, engine restart, and post-reset block read verified",
+                                                                                );
                                                                         }
                                                                         Err(error) => {
                                                                             let _ = writeln!(
@@ -1559,7 +1581,7 @@ pub extern "C" fn _start() -> ! {
                                                                 Err(error) => {
                                                                     let _ = writeln!(
                                                                         serial::SerialWriter,
-                                                                        "[WARN] AHCI SATA link-reset self-check failed: {:?}",
+                                                                        "[WARN] AHCI COMRESET integration self-check failed: {:?}",
                                                                         error
                                                                     );
                                                                 }
