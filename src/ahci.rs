@@ -1066,8 +1066,14 @@ fn stop_port_engine_for_recovery(
     // The QEMU timeout test shortens only this pre-COMRESET poll to one read.
     // DMA remains quarantined until the post-COMRESET drain proves quiescence.
     let qemu_timeout_test = AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port;
+    if qemu_timeout_test {
+        let _ = crate::serial::write_line("[TEST] AHCI timeout recovery entered engine stop");
+    }
     let command = read_mmio_register(window, port_base + 0x18)?;
     write_mmio_register(window, port_base + 0x18, command & !1)?;
+    if qemu_timeout_test {
+        let _ = crate::serial::write_line("[TEST] AHCI timeout ST cleared");
+    }
     let _command_engine_stopped = wait_register_for_recovery_stop(
         window,
         port_base + 0x18,
@@ -1076,6 +1082,9 @@ fn stop_port_engine_for_recovery(
         AhciError::StopCommandEngineTimeout,
         qemu_timeout_test,
     )?;
+    if qemu_timeout_test {
+        let _ = crate::serial::write_line("[TEST] AHCI timeout CR stop poll completed");
+    }
 
     let command = read_mmio_register(window, port_base + 0x18)?;
     write_mmio_register(window, port_base + 0x18, command & !(1 << 4))?;
@@ -1087,6 +1096,9 @@ fn stop_port_engine_for_recovery(
         AhciError::StopFisReceiveTimeout,
         qemu_timeout_test,
     )?;
+    if qemu_timeout_test {
+        let _ = crate::serial::write_line("[TEST] AHCI timeout FR stop poll completed");
+    }
     Ok(())
 }
 
@@ -1805,6 +1817,11 @@ fn transfer_block(
         )
         .is_err()
         {
+            if AHCI_QEMU_TIMEOUT_TEST_PORT.load(Ordering::Acquire) == port as u8 {
+                let _ = crate::serial::write_line(
+                    "[TEST] AHCI timeout observed; entering port recovery",
+                );
+            }
             // Block new I/O while recovery proves that DMA has stopped.
             quarantine_dma_slot(&AHCI_DMA_STATE[port_index], &AHCI_IO_READY[port_index]);
             if recover_port_engine(&window, port as u8).is_err() {
